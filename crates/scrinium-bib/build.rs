@@ -2,7 +2,8 @@ fn main() -> Result<(), String> {
     println!("cargo:rerun-if-changed=build.rs");
     if cfg!(feature = "library") {
         for input in [
-            "Cargo.lock",
+            "../../Cargo.lock",
+            "../../Cargo.toml",
             "Cargo.toml",
             "notices.py",
             "supplemental.json",

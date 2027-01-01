@@ -38,7 +38,7 @@ paths           = ["src/nbib.rs"]
 [[layers]]
 allow           = []
 dependency_mode = "opt-in"
-external_allow  = ["reference_application", "reference_domain", "thiserror"]
+external_allow  = ["reference_application", "reference_domain"]
 external_mode   = "opt-in"
 name            = "record"
 paths           = ["src/record.rs"]

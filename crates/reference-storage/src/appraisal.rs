@@ -9,16 +9,14 @@ use reference_application::AppraisalStore;
 use reference_domain::{
     ReferenceId,
     appraisal::{Appraisal, Entry},
-    research::{ResearchAction, ResearchEvent},
+    research::ResearchEvent,
     worksheet::SavedEvidence,
 };
 use rusqlite::{Connection, Row, params};
 use std::collections::HashMap;
 
 fn active(db: &Connection, member: &ResearchEvent) -> Result<ReferenceId> {
-    if member.action == ResearchAction::Removed
-        || latest(db, member.project, member.report)?.as_ref() != Some(member)
-    {
+    if !member.current(latest(db, member.project, member.report)?.as_ref()) {
         return Err(Error::Conflict);
     }
     evidence::owner(db, member.report)

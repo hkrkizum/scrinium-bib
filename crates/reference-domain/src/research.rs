@@ -147,3 +147,47 @@ pub struct ResearchRow {
     /// Publication year, when known.
     pub year: Option<i32>,
 }
+
+impl ResearchEvent {
+    /// A removal ends participation even when its previous assessment was positive.
+    pub fn active(&self) -> bool {
+        self.action != ResearchAction::Removed
+    }
+
+    /// A proposed edit must refer to the current active enrollment.
+    pub fn current(&self, latest: Option<&Self>) -> bool {
+        self.active() && latest == Some(self)
+    }
+
+    /// Only an explicit first-pass inclusion can advance to full review.
+    pub fn eligible_for_full_review(&self) -> bool {
+        matches!(&self.action, ResearchAction::Screened(a) if a.decision() == Decision::Include)
+    }
+}
+
+/// Case-insensitive search for a reference target in the same project.
+pub struct TargetQuery(Vec<String>);
+
+impl TargetQuery {
+    /// Split once for the full set of candidates.
+    pub fn new(query: &str) -> Self {
+        Self(
+            query
+                .to_lowercase()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
+    /// An empty query accepts every active candidate without reading its text.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each word may match the title, an author or the immutable citation ID.
+    pub fn matches(&self, title: &str, authors: &str, report: ReportId) -> bool {
+        let text = format!("{title} {authors} {}", report.citation_id()).to_lowercase();
+        self.0.iter().all(|word| text.contains(word))
+    }
+}

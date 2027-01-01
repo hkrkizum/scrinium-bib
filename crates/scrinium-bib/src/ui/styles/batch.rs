@@ -13,11 +13,12 @@ use gpui_kit::component::{
 use reference_domain::{Label, LabelKind};
 
 use super::LibraryView;
-pub(super) use crate::services::batch::{Source, Target, live_ids, rebind, targets};
+#[cfg(test)]
+use crate::services::batch::{LIMIT, live_ids};
+pub(super) use crate::services::batch::{Source, Target, rebind, targets};
 use crate::{
     config,
     contracts::{Query, Scope},
-    services::batch::LIMIT,
 };
 
 pub(super) fn text(key: &'static str) -> &'static str {
@@ -92,18 +93,12 @@ impl Picker {
         self.failure = None;
         cx.notify();
         let db = self.db.clone();
-        let mut source = Source {
+        let source = Source {
             target,
             query: self.query.clone(),
             scope: self.scope.clone(),
         };
-        let task = cx.background_spawn(async move {
-            let ids = source
-                .target
-                .read(&db, &source.query, source.scope.as_ref(), LIMIT)?;
-            source.target.bind(&db)?;
-            Ok((ids, source))
-        });
+        let task = cx.background_spawn(async move { super::formatting::bind_batch(&db, source) });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
             // Never open a new window after cancellation or a library switch.

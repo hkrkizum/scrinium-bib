@@ -6,7 +6,7 @@ root      = "."
 [[layers]]
 allow           = ["index", "predicates", "store"]
 dependency_mode = "opt-in"
-external_allow  = ["regex", "rusqlite", "tempfile"]
+external_allow  = ["reference_application", "regex", "rusqlite", "tempfile"]
 external_mode   = "opt-in"
 name            = "advanced"
 paths           = ["src/advanced.rs", "src/advanced/**"]
@@ -39,6 +39,7 @@ paths = [
 allow = ["attachments", "exports", "lineage", "migration", "store"]
 dependency_mode = "opt-in"
 external_allow = [
+  "reference_domain",
   "rusqlite",
   "serde",
   "serde_json",
@@ -63,7 +64,6 @@ paths           = ["src/connection.rs"]
 [[layers]]
 allow = [
   "attachments",
-  "index",
   "migration",
   "records",
   "research",
@@ -76,7 +76,6 @@ external_allow = [
   "reference_application",
   "reference_domain",
   "rusqlite",
-  "sha2",
 ]
 external_mode = "opt-in"
 name = "duplicates"
@@ -230,7 +229,6 @@ allow = [
   "attachments",
   "connection",
   "duplicates",
-  "index",
   "lineage",
   "migration",
   "records",
@@ -242,7 +240,6 @@ dependency_mode = "opt-in"
 external_allow = [
   "reference_application",
   "reference_domain",
-  "reference_import",
   "rusqlite",
   "sha2",
 ]
@@ -307,7 +304,7 @@ allow = ["attachments", "store", "transfer"]
 dependency_mode = "opt-in"
 external_allow = [
   "reference_application",
-  "reference_import",
+  "reference_domain",
   "rusqlite",
   "tempfile",
   "time",

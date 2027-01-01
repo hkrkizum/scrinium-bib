@@ -16,7 +16,12 @@ use std::{collections::BTreeSet, path::PathBuf};
 fn text(key: &'static str) -> &'static str {
     crate::i18n::duplicates(key).unwrap_or(key)
 }
-impl Impact {
+
+trait ImpactText {
+    fn summary(&self) -> String;
+}
+
+impl ImpactText for Impact {
     fn summary(&self) -> String {
         let number =
             |n: Option<usize>| n.map_or_else(|| text("unknown").to_owned(), |n| n.to_string());
@@ -120,10 +125,6 @@ impl Dialog {
         let Some(mut session) = self.state.take() else {
             return;
         };
-        let accession_id = session
-            .accession()
-            .filter(|_| action == Action::ApproveAccession)
-            .map(|candidate| candidate.work.id);
         let path = self.db.clone();
         let job = cx.background_spawn(async move {
             let result = session.perform(&path, action);
@@ -132,18 +133,12 @@ impl Dialog {
         cx.spawn(async move |view, cx| {
             let (state, result) = job.await;
             let committed = state.committed;
-            let edited = accession_id.filter(|_| committed);
             // The user may have exited while the worker was reading.
             let _ = view.update(cx, |this, cx| {
                 this.message = result.unwrap_or_else(std::convert::identity);
                 this.state = Some(state);
                 if committed && let Some(owner) = this.owner.upgrade() {
-                    owner.update(cx, |main, cx| {
-                        if let Some(id) = edited {
-                            main.project_edited(id, cx);
-                        }
-                        main.refresh_library(cx);
-                    });
+                    owner.update(cx, |main, cx| main.refresh_library(cx));
                 }
                 cx.notify();
             });

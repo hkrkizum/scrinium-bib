@@ -1,30 +1,15 @@
 //! Saved searches retain the exact expression; applying it is a separate step.
 
 use gpui::{App, Context, Window};
-use std::collections::BTreeMap;
 
 use super::{SearchDialog, SearchField, model};
-use crate::ui::{
-    config::LibraryConfig,
-    presets::{Owner, Presets},
-};
-
-fn saved_query(text: &str) -> Result<String, &'static str> {
-    if text.trim().is_empty() || !model::valid(text) {
-        Err("saved-search-error")
-    } else {
-        Ok(text.to_owned())
-    }
-}
+use crate::services::operations::presets::{Collection, SEARCHES, saved_query};
+use crate::ui::presets::{Owner, Presets};
 
 impl Owner for SearchDialog {
     type Value = String;
-    const IDENTITIES: Option<crate::ui::presets::IdentityMap> = Some(|cfg| &mut cfg.search_ids);
+    const COLLECTION: Collection<String> = SEARCHES;
     const TITLE: &'static str = "saved-searches";
-
-    fn entries(settings: &mut LibraryConfig) -> &mut BTreeMap<String, String> {
-        &mut settings.searches
-    }
 
     fn presets(&mut self) -> &mut Presets<String> {
         &mut self.presets

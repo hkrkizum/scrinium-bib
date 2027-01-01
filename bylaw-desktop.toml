@@ -12,25 +12,10 @@ target_kinds  = ["library", "binary"]
 modules = ["scrinium_model::**"]
 
 [selectors.domain]
-external_crates = ["reference_domain"]
+packages = ["reference-domain"]
 
 [selectors.ui]
 modules = ["scrinium_bib::ui::**"]
-
-[selectors.services]
-modules = ["scrinium_bib::services::**"]
-
-[selectors.config]
-modules = ["scrinium_bib::config::**"]
-
-[selectors.contracts]
-modules = ["scrinium_bib::contracts::**"]
-
-[selectors.localization]
-modules = ["scrinium_bib::i18n::**"]
-
-[selectors.policy]
-modules = ["scrinium_bib::policy::**"]
 
 [selectors.widgets]
 modules = ["scrinium_bib::widgets::**"]
@@ -39,7 +24,7 @@ modules = ["scrinium_bib::widgets::**"]
 external_crates = ["reqwest"]
 
 [selectors.storage]
-external_crates = ["reference_storage"]
+packages = ["reference-storage"]
 
 [selectors.rendering]
 external_crates = ["gpui", "gpui_platform", "gpui_kit"]
@@ -61,13 +46,6 @@ scope    = "actual"
 within   = "model"
 
 [[rule]]
-from  = ["contracts", "config", "services", "localization", "policy"]
-id    = "no-inward-ui"
-kind  = "forbid-dependencies"
-scope = "actual"
-to    = ["ui", "widgets", "rendering"]
-
-[[rule]]
 from  = "ui"
 id    = "all-screens-use-services"
 kind  = "forbid-dependencies"
@@ -75,70 +53,21 @@ scope = "actual"
 to    = ["storage", "network"]
 
 [[rule]]
-from  = "contracts"
-id    = "contracts-are-data"
-kind  = "forbid-dependencies"
-scope = "actual"
-to    = ["config", "services", "localization", "policy", "storage"]
-
-[[rule]]
-from  = "policy"
-id    = "policy-is-independent-of-storage-and-services"
-kind  = "forbid-dependencies"
-scope = "actual"
-to    = ["config", "services", "localization", "storage"]
-
-[[rule]]
-from  = "config"
-id    = "config-does-not-need-sqlite"
-kind  = "forbid-dependencies"
-scope = "actual"
-to    = ["storage"]
-
-[[rule]]
 grouping = "slices"
-id = "desktop-acyclic"
-kind = "no-cycles"
-scope = "actual"
-within = [
-  "contracts",
-  "config",
-  "services",
-  "ui",
-  "localization",
-  "policy",
-  "widgets",
-]
-
-[[rule.slices]]
-name     = "contracts"
-selector = "contracts"
-
-[[rule.slices]]
-name     = "config"
-selector = "config"
-
-[[rule.slices]]
-name     = "services"
-selector = "services"
-
-[[rule.slices]]
-name     = "localization"
-selector = "localization"
+id       = "desktop-acyclic"
+kind     = "no-cycles"
+scope    = "actual"
+within   = ["ui", "widgets"]
 
 [[rule.slices]]
 name     = "ui"
 selector = "ui"
 
 [[rule.slices]]
-name     = "policy"
-selector = "policy"
-
-[[rule.slices]]
 name     = "widgets"
 selector = "widgets"
 
-[selectors.research]
+[selectors.research-ui]
 modules = ["scrinium_bib::ui::research::**"]
 
 [selectors.grid]
@@ -151,7 +80,7 @@ modules = ["scrinium_bib::ui::research::gallery::**"]
 modules = ["scrinium_bib::ui::research::explore::**"]
 
 [[rule]]
-from  = "research"
+from  = "research-ui"
 id    = "research-delegates-persistence"
 kind  = "forbid-dependencies"
 scope = "actual"

@@ -25,12 +25,6 @@ thread_local! {
     static CURRENT: Cell<Mode> = const { Cell::new(Mode::Light) };
 }
 
-impl Mode {
-    fn activate(self) {
-        CURRENT.set(self);
-    }
-}
-
 /// Apply the device preference at startup and after a successful save.
 /// GPUI reloads its entire theme, including typography, on a mode change.
 pub(crate) fn install(config: &AppConfig, cx: &mut App) {
@@ -38,7 +32,7 @@ pub(crate) fn install(config: &AppConfig, cx: &mut App) {
         Mode::Light => ThemeMode::Light,
         Mode::Dark => ThemeMode::Dark,
     };
-    config.theme.activate();
+    CURRENT.set(config.theme);
     Theme::change(mode, None, cx);
     let family = fonts::for_display(&config.font_family, cx);
     Theme::update(cx, |theme| {
@@ -152,19 +146,19 @@ mod tests {
     #[test]
     fn feedback_toast_has_a_distinct_edge_and_readable_content_in_both_modes() {
         for mode in [Mode::Light, Mode::Dark] {
-            mode.activate();
+            CURRENT.set(mode);
             let surface = rgb(TOAST_SURFACE);
             assert_ne!(surface, rgb(0xffffff));
             assert_contrast(rgb(INK), surface, 4.5);
             assert_contrast(rgb(TOAST_BORDER), surface, 3.);
             assert_contrast(rgb(TOAST_BORDER), rgb(0xffffff), 3.);
         }
-        Mode::Light.activate();
+        CURRENT.set(Mode::Light);
     }
 
     #[test]
     fn dark_controls_use_contrasting_lancet_fills_and_a_visible_focus_ring() {
-        Mode::Dark.activate();
+        CURRENT.set(Mode::Dark);
         let mut theme = Theme::default();
         theme.mode = ThemeMode::Dark;
         set_palette(&mut theme);
@@ -181,12 +175,12 @@ mod tests {
         ] {
             assert_contrast(button.into(), raw(0xffffff), 4.5);
         }
-        Mode::Light.activate();
+        CURRENT.set(Mode::Light);
     }
 
     #[test]
     fn dark_text_and_focus_remain_legible_on_dialogs_and_selected_rows() {
-        Mode::Dark.activate();
+        CURRENT.set(Mode::Dark);
         for surface in [0xffffff, 0xf5f8fa, 0xf1f6fd, 0xe5f0fc] {
             assert!(luminance(rgb(surface)) < 0.09);
             for text in [0x1c303f, 0x566976, 0x00468b, 0xad002a] {
@@ -197,7 +191,7 @@ mod tests {
         for warning in [0xfff6e9, 0xffedbe, 0xfff7e6] {
             assert_contrast(rgb(warning), rgb(0x935319), 4.5);
         }
-        Mode::Light.activate();
+        CURRENT.set(Mode::Light);
         for original in [0xffffff, 0xf5f8fa, 0x00468b, 0xed0000] {
             assert_eq!(rgb(original), gpui::rgb(original));
         }

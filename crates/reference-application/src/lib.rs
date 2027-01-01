@@ -1,6 +1,8 @@
 //! Registration, editing, classification, trash and search use cases.
 
+pub mod advanced;
 mod appraisal;
+pub mod duplicates;
 pub mod identifiers;
 mod labels;
 mod library;
@@ -25,13 +27,11 @@ pub use crate::library::{
 pub use crate::research::{ResearchError, ResearchStore};
 pub use crate::review::ReviewStore;
 pub use crate::search::{
-    BrowsePage, IndexMaintenance, ReferenceSearch, SearchFilter, SearchPage, SearchRequest,
-    SearchResults,
+    BrowsePage, IndexMaintenance, ListScope, PdfFilter, ReferenceSearch, SearchFilter, SearchPage,
+    SearchRequest, SearchResults,
 };
 pub use crate::snapshot::{ResearchSnapshotReader, WorksheetSession};
 pub use crate::sort::{SearchSort, SortColumn, SortDirection};
 pub use crate::trash::{Cleanup, TrashEntry, TrashError, TrashStore};
-pub use crate::viewport::{
-    ListChunk, ListIndex, ListPdf, ListRow, ListScope, ListStore, ListWindow, PdfFilter,
-};
+pub use crate::viewport::{ListChunk, ListIndex, ListPdf, ListRow, ListStore, ListWindow};
 pub use crate::worksheet::{ThemeEdit, WorksheetStore};

@@ -15,53 +15,7 @@ use gpui_kit::component::{
     input::{Input, InputState},
     v_flex,
 };
-use std::{
-    collections::{HashMap, HashSet},
-    io,
-    sync::Arc,
-};
-
-// Repeated manuscript citations share one bibliography record in order of first use.
-fn unique_sources(mut works: Vec<Reference>) -> Vec<Reference> {
-    let mut seen = HashSet::new();
-    works.retain(|work| seen.insert(work.id));
-    works
-}
-
-fn path_label(format: Format) -> &'static str {
-    match format {
-        Format::CslJson => "quarto-path",
-        Format::BibLaTex | Format::BibTex => "quarto-bib-path",
-    }
-}
-
-/// Change only a matching suffix when the user changes export dialects.
-pub(crate) fn suggest_path(path: &Path, old: Format, new: Format) -> PathBuf {
-    if old.extension() != new.extension()
-        && path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(old.extension()))
-    {
-        path.with_extension(new.extension())
-    } else {
-        path.to_owned()
-    }
-}
-
-fn destination(path: &Path, format: Format) -> Result<PathBuf, &'static str> {
-    if !path.is_absolute()
-        || !path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(format.extension()))
-    {
-        return Err(path_label(format));
-    }
-    match path.symlink_metadata() {
-        Ok(_) => Err("quarto-exists"),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(path.to_owned()),
-        Err(_) => Err("quarto-write"),
-    }
-}
+use std::{collections::HashMap, sync::Arc};
 
 fn report(works: &[Reference], export: &quarto::Export) -> String {
     let mut lines = Vec::new();
@@ -103,7 +57,10 @@ fn report(works: &[Reference], export: &quarto::Export) -> String {
     lines.join("\n")
 }
 
-use crate::services::publishing::{Registry, Source};
+use crate::services::operations::formatting::quarto::{
+    Bibliography, Published, path_label, suggest_path,
+};
+use crate::services::publishing::Source;
 
 struct Review {
     track: bool,
@@ -112,10 +69,9 @@ struct Review {
     generation: u64,
     db: PathBuf,
     path: Entity<InputState>,
-    export: Arc<quarto::Export>,
+    snapshot: Arc<Bibliography>,
     summary: gpui::SharedString,
     keys: String,
-    works: Arc<Vec<Reference>>,
     busy: bool,
     error: Option<&'static str>,
 }
@@ -137,15 +93,10 @@ impl Manager {
         let generation = self.runtime.generation;
         let works = self.works.clone();
         let task = cx.background_spawn(async move {
-            let works = unique_sources(works);
-            let export = quarto::prepare(&works)?;
-            let summary = report(&works, &export);
-            let keys = works
-                .iter()
-                .map(|work| format!("@{}", quarto::citation_key(work.citation_key.publication())))
-                .collect::<Vec<_>>()
-                .join("; ");
-            reference_citation::Result::Ok((works, export, summary, format!("[{keys}]")))
+            let snapshot = Bibliography::prepare(works)?;
+            let summary = report(snapshot.works(), snapshot.export());
+            let keys = snapshot.citation();
+            reference_citation::Result::Ok((snapshot, summary, keys))
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
@@ -160,7 +111,7 @@ impl Manager {
                 if this.discard_stale(cx) {
                     return;
                 }
-                let Ok((works, export, summary, keys)) = result else {
+                let Ok((snapshot, summary, keys)) = result else {
                     this.status = label("quarto-read").into();
                     return;
                 };
@@ -185,7 +136,7 @@ impl Manager {
                 {
                     Source::Live(origin)
                 } else {
-                    Source::Fixed(works.iter().map(|work| work.id.0).collect())
+                    Source::Fixed(snapshot.works().iter().map(|work| work.id.0).collect())
                 };
                 let review = cx.new(|_| Review {
                     source,
@@ -194,10 +145,9 @@ impl Manager {
                     generation,
                     db: this.db.clone(),
                     path,
-                    export: Arc::new(export),
+                    snapshot: Arc::new(snapshot),
                     summary: summary.into(),
                     keys,
-                    works: Arc::new(works),
                     busy: false,
                     error: None,
                 });
@@ -220,7 +170,7 @@ impl Manager {
 
 impl Review {
     fn select(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
-        let old = self.export.format();
+        let old = self.snapshot.export().format();
         if self.busy || old == format || self.path.read(cx).is_composing() {
             return;
         }
@@ -228,11 +178,11 @@ impl Review {
         self.error = None;
         cx.notify();
         // Reuse the reviewed snapshot and keep only the requested dialect.
-        let works = self.works.clone();
+        let snapshot = self.snapshot.clone();
         let task = cx.background_spawn(async move {
-            let export = quarto::prepare_as(&works, format)?;
-            let summary = report(&works, &export);
-            reference_citation::Result::Ok((export, summary))
+            let next = snapshot.dialect(format)?;
+            let summary = report(next.works(), next.export());
+            reference_citation::Result::Ok((next, summary))
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
@@ -240,8 +190,8 @@ impl Review {
             let _ = view.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok((export, summary)) => {
-                        this.export = Arc::new(export);
+                    Ok((next, summary)) => {
+                        this.snapshot = Arc::new(next);
                         this.summary = summary.into();
                         this.path.update(cx, |input, cx| {
                             let current = input.value();
@@ -265,7 +215,7 @@ impl Review {
         if self.busy {
             return;
         }
-        let name = format!("references.{}", self.export.format().extension());
+        let name = format!("references.{}", self.snapshot.export().format().extension());
         let pick = cx.prompt_for_new_path(self.db.parent().unwrap_or(Path::new(".")), Some(&name));
         self.busy = true;
         self.error = None;
@@ -282,7 +232,7 @@ impl Review {
                                 input.set_value(path.to_owned(), window, cx)
                             });
                         } else {
-                            this.error = Some(path_label(this.export.format()));
+                            this.error = Some(path_label(this.snapshot.export().format()));
                         }
                     }
                     Ok(Ok(None)) => {}
@@ -295,7 +245,10 @@ impl Review {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || !self.export.errors().is_empty() || self.path.read(cx).is_composing() {
+        if self.busy
+            || !self.snapshot.export().errors().is_empty()
+            || self.path.read(cx).is_composing()
+        {
             return;
         }
         let Some(owner) = self.owner.upgrade() else {
@@ -307,8 +260,7 @@ impl Review {
             cx.notify();
             return;
         }
-        let works = self.works.clone();
-        let export = self.export.clone();
+        let snapshot = self.snapshot.clone();
         let source = self.track.then(|| self.source.clone());
         let db = self.db.clone();
         let path = PathBuf::from(self.path.read(cx).value().as_str());
@@ -316,27 +268,9 @@ impl Review {
         self.error = None;
         cx.notify();
         let task = cx.background_spawn(async move {
-            let dest = destination(&path, export.format())?;
-            if !writing::unchanged(&db, &works) {
-                return Err("paper-stale");
-            }
-            export.save(&dest).map_err(|err| match err {
-                reference_citation::Error::Io(ref error)
-                    if error.kind() == io::ErrorKind::AlreadyExists =>
-                {
-                    "quarto-exists"
-                }
-                _ => "quarto-write",
-            })?;
-            let status = if let Some(source) = source {
-                Registry::local(&db)
-                    .and_then(|registry| registry.track(&dest, source, &works, &export))
-                    .map_err(|_| "sync-track-failed")?;
-                "sync-tracked"
-            } else {
-                "quarto-saved"
-            };
-            Ok((dest, status))
+            snapshot
+                .publish(&db, &path, source)
+                .map(|saved| (path, saved))
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
@@ -344,7 +278,12 @@ impl Review {
             let _ = view.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok((path, status)) => {
+                    Ok((path, saved)) => {
+                        let status = match saved {
+                            Published::Saved => "quarto-saved",
+                            Published::Tracked => "sync-tracked",
+                            Published::TrackingFailed => "sync-track-failed",
+                        };
                         let _ = this.owner.update(cx, |manager, cx| {
                             manager.status = format!("{}  {}", label(status), path.display());
                             cx.notify();
@@ -362,7 +301,7 @@ impl Review {
 
 impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let blocked = self.busy || !self.export.errors().is_empty();
+        let blocked = self.busy || !self.snapshot.export().errors().is_empty();
         v_flex()
             .w_full()
             .text_size(px(14.))
@@ -381,7 +320,7 @@ impl Render for Review {
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.select(format, window, cx)
                                     }));
-                                if self.export.format() == format {
+                                if self.snapshot.export().format() == format {
                                     button.primary()
                                 } else {
                                     button.outline()
@@ -391,12 +330,12 @@ impl Render for Review {
                     .child(div().flex_1())
                     .child(format!(
                         "{} {}     {} {}     {} {}",
-                        self.works.len(),
+                        self.snapshot.works().len(),
                         label("style-count"),
                         label("quarto-error"),
-                        self.export.errors().len(),
+                        self.snapshot.export().errors().len(),
                         label("quarto-warning"),
-                        self.export.warnings().len()
+                        self.snapshot.export().warnings().len()
                     )),
             )
             .child(label("quarto-help"))
@@ -414,7 +353,7 @@ impl Render for Review {
                         div().flex_1().min_w_0().child(
                             Input::new(&self.path)
                                 .small()
-                                .aria_label(label(path_label(self.export.format())))
+                                .aria_label(label(path_label(self.snapshot.export().format())))
                                 .disabled(self.busy),
                         ),
                     )

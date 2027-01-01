@@ -6,7 +6,10 @@ use gpui_kit::{
     component::input::{Copy, Cut},
 };
 
-impl gpui::Global for Copies {}
+#[derive(Default)]
+struct ClipboardState(Copies);
+
+impl gpui::Global for ClipboardState {}
 
 /// Observe built-in clipboard actions in every window, including dialog inputs.
 pub(crate) fn init(cx: &mut App) {
@@ -37,7 +40,7 @@ impl RootPlugin for ClipboardActions {
 
 /// Track the latest library copy across all application windows.
 pub(crate) fn copies(cx: &mut App) -> &mut Copies {
-    cx.default_global::<Copies>()
+    &mut cx.default_global::<ClipboardState>().0
 }
 
 /// A synchronous copy takes precedence over queued work.

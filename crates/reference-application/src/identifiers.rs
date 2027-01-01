@@ -36,6 +36,30 @@ pub fn duplicates(
     reference_domain::relations::duplicates_by(papers, vectors, identity)
 }
 
+/// The index separates individual authors with line breaks. Collapse whitespace
+/// inside names and queries so a match cannot span two authors.
+pub fn author(text: &str) -> String {
+    normalized(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Keep original qualifiers (e.g. "(Electronic)") in the bibliography.
+/// Exact identifier comparisons ignore only presentation differences.
+pub fn number(text: &str) -> String {
+    let token = trimmed(text);
+    let value = token
+        .strip_prefix("https://orcid.org/")
+        .or_else(|| token.strip_prefix("http://orcid.org/"))
+        .unwrap_or(&token);
+    let digits = value.split_once('(').map_or(value, |(v, _)| v);
+    digits
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

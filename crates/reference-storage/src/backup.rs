@@ -26,7 +26,8 @@ mod recovery;
 mod retention;
 mod review;
 mod snapshot;
-pub use crate::backup::review::{BackupReview, MissingPdf};
+pub use crate::backup::review::BackupReview;
+pub use reference_domain::backup::{MissingPdf, RestoreOptions};
 
 /// Counts include works in the trash. Byte sizes exclude directory overhead.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,19 +61,6 @@ pub struct BackupStats {
     pub pdf_hashes: Vec<String>,
     /// Bytes for each digest in PDF order, zero when unavailable.
     pub pdf_sizes: Vec<u64>,
-}
-
-/// Recovery sources and explicit exceptions to complete managed recovery.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RestoreOptions {
-    /// Live library database whose PDF files may be used.
-    pub library: Option<PathBuf>,
-    /// Another full backup containing matching PDFs.
-    pub rescue: Option<PathBuf>,
-    /// Keep verified original external links instead of making managed copies.
-    pub relink: bool,
-    /// Retain unresolved attachments when their bytes cannot be recovered.
-    pub allow_partial: bool,
 }
 
 const DATABASE: &str = "library.sqlite3";

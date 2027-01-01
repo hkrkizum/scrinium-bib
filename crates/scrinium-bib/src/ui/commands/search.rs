@@ -82,8 +82,12 @@ impl Command {
     }
 }
 
-impl Keymap {
-    pub(super) fn filter(&self, query: &str) -> Vec<Action> {
+pub(super) trait CommandSearch {
+    fn filter(&self, query: &str) -> Vec<Action>;
+}
+
+impl CommandSearch for Keymap {
+    fn filter(&self, query: &str) -> Vec<Action> {
         let normalized = normalize(query.trim());
         let query = normalized
             .strip_suffix("...")

@@ -54,14 +54,6 @@ pub trait LabelStore {
     ) -> Result<(), LabelError<Self::Error>>;
 }
 
-fn checked_name<E>(name: &str) -> Result<&str, LabelError<E>> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() || name.chars().any(char::is_control) {
-        return Err(LabelError::InvalidName);
-    }
-    Ok(trimmed)
-}
-
 impl<S: LabelStore> Library<S> {
     /// List all collections and tags, including those with no members.
     pub fn labels(&self) -> Result<Vec<Label>, S::Error> {
@@ -74,7 +66,10 @@ impl<S: LabelStore> Library<S> {
         kind: LabelKind,
         name: &str,
     ) -> Result<Label, LabelError<S::Error>> {
-        self.0.create_label(kind, checked_name(name)?)
+        self.0.create_label(
+            kind,
+            Label::checked_name(name).ok_or(LabelError::InvalidName)?,
+        )
     }
 
     /// Rename a label without changing its identity or memberships.
@@ -83,7 +78,10 @@ impl<S: LabelStore> Library<S> {
         original: &Label,
         name: &str,
     ) -> Result<Label, LabelError<S::Error>> {
-        self.0.rename_label(original, checked_name(name)?)
+        self.0.rename_label(
+            original,
+            Label::checked_name(name).ok_or(LabelError::InvalidName)?,
+        )
     }
 
     /// Assign or remove a label for every selected work without copying or deleting works.

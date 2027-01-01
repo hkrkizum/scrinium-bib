@@ -8,7 +8,12 @@ use super::{Failure, Reader, Request, selection::Layer};
 pub(super) use crate::services::renderer::Tile;
 use crate::services::renderer::{EDGE, MAX_AXIS};
 const MAX_TILES: usize = 20;
-impl Tile {
+
+trait TileBounds {
+    fn bounds(self, page: Bounds<Pixels>) -> Option<Bounds<Pixels>>;
+}
+
+impl TileBounds for Tile {
     fn bounds(self, page: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         let (w, h) = self.size()?;
         let sx = f32::from(page.size.width) / self.page_width as f32;

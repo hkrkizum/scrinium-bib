@@ -7,15 +7,8 @@ use gpui_kit::component::v_flex;
 
 const PAGE: usize = 30;
 
-pub(super) enum Action {
-    Preview(store::Change),
-    Write(Box<store::Review>),
-    Set(store::Setting),
-}
-enum Update {
-    Review(Box<store::Review>),
-    Saved(store::Catalog, Option<&'static str>),
-}
+pub(super) use crate::services::operations::projects::Action;
+use crate::services::operations::projects::{Update, registered_citation};
 
 impl Writing {
     pub(super) fn displayed(&self) -> Option<&store::Project> {
@@ -159,46 +152,6 @@ impl LibraryView {
         )
     }
 
-    pub(crate) fn project_edited(&mut self, id: ReferenceId, cx: &mut Context<Self>) {
-        if !self
-            .writing
-            .catalog
-            .projects
-            .iter()
-            .any(|p| p.ids.contains(&id))
-        {
-            return;
-        }
-        let db = self.database.clone();
-        let job = cx.background_spawn(async move { store::after_edit(&db, id) });
-        cx.spawn(async move |view, cx| {
-            let result = job.await;
-            // A closed window cannot present an update notice.
-            let _ = view.update(cx, |this, cx| {
-                match result {
-                    Ok((_, waiting)) => {
-                        this.writing.waiting.retain(|name| {
-                            !this
-                                .writing
-                                .catalog
-                                .projects
-                                .iter()
-                                .any(|p| p.name == *name && p.ids.contains(&id))
-                        });
-                        if !waiting.is_empty() {
-                            this.results.notice = Some("project-pending");
-                        }
-                        this.writing.waiting.extend(waiting);
-                    }
-                    Err(key) => this.results.notice = Some(key),
-                }
-                this.load_projects(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn action_on_project(&mut self, action: Action, cx: &mut Context<Self>) {
         self.update_project(action, None, cx);
     }
@@ -223,29 +176,7 @@ impl LibraryView {
         let manuscript = p.is_manuscript();
         self.writing.changing = true;
         self.writing.message = None;
-        let job = cx.background_spawn(async move {
-            match action {
-                Action::Preview(change) => store::preview(&db, &p, change)
-                    .map(Box::new)
-                    .map(Update::Review),
-                Action::Write(review) => {
-                    let catalog = store::apply(&db, &review)?;
-                    let status = review.repair_inputs().map(|files| {
-                        catalog
-                            .projects
-                            .iter()
-                            .find(|entry| entry.name == p.name)
-                            .map_or("repair36-incomplete", |entry| {
-                                repair::recheck(&db, entry, &files)
-                            })
-                    });
-                    Ok(Update::Saved(catalog, status))
-                }
-                Action::Set(setting) => {
-                    store::configure(&db, &p, setting).map(|catalog| Update::Saved(catalog, None))
-                }
-            }
-        });
+        let job = cx.background_spawn(async move { action.run(&db, &p) });
         cx.spawn(async move |view, cx| {
             let result = job.await;
             // A successful write still stands if the window or inputs went away.
@@ -296,6 +227,7 @@ impl LibraryView {
                 if visible && w.review.is_none() {
                     this.check_project_keys(cx);
                 }
+                this.reload_projects_if_idle(cx);
                 cx.notify();
             });
             if repaired && let Some((handle, inputs)) = returning {
@@ -698,13 +630,7 @@ impl LibraryView {
         let key = key.to_owned();
         let ticket = style_clipboard::copies(cx).start();
         let job = cx.background_spawn(async move {
-            let result = store::load(&db).and_then(|catalog| {
-                if !catalog.projects.contains(&p) {
-                    return Err("project-changed");
-                }
-                p.verify_registered(&db, &key)?;
-                p.citation_for(&db, &[key], None)
-            });
+            let result = registered_citation(&db, &p, key);
             (p, result)
         });
         cx.spawn(async move |view, cx| {

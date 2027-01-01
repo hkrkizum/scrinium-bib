@@ -15,7 +15,13 @@ use gpui_kit::component::{
     spinner::Spinner,
     v_flex,
 };
-impl Report {
+
+trait AuditView {
+    fn confirm(&self, answer: Option<usize>) -> Option<Action>;
+    fn row(&self, index: usize, busy: bool, cx: &Context<Files>) -> Option<Div>;
+}
+
+impl AuditView for Report {
     fn confirm(&self, answer: Option<usize>) -> Option<Action> {
         answer
             .filter(|index| *index == 1)
@@ -263,6 +269,7 @@ mod tests {
         tests::{TestResult, seed_work},
         text,
     };
+    use super::AuditView as _;
     use crate::services::operations::fixtures::{AttachmentMode, AttachmentRole, SqliteStore};
     use std::fs;
 

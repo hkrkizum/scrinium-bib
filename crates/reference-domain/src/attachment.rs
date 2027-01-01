@@ -13,6 +13,47 @@ pub enum AttachmentRole {
     Other,
 }
 
+impl AttachmentRole {
+    /// Imports designate the first source slot as primary even when its file is missing.
+    pub fn imported(slot: usize) -> Self {
+        if slot == 0 {
+            Self::Main
+        } else {
+            Self::Supplement
+        }
+    }
+}
+
+/// A source that may supply verified PDF bytes during library recovery.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RecoverySource {
+    /// Reconnect the external file after explicit permission and digest verification.
+    Original,
+    /// Recover the managed copy inside this backup.
+    Archive,
+    /// Find matching bytes in verified recovery sources.
+    Rescue,
+}
+
+/// Prefer approved external links. Automatic generations store sizes without
+/// bytes, so their recorded sizes never make them a source of managed copies.
+pub fn recovery_sources(
+    relink: bool,
+    external: bool,
+    automatic: bool,
+    recorded: bool,
+) -> impl Iterator<Item = RecoverySource> {
+    let copy = if !automatic && recorded {
+        RecoverySource::Archive
+    } else {
+        RecoverySource::Rescue
+    };
+    (relink && external)
+        .then_some(RecoverySource::Original)
+        .into_iter()
+        .chain([copy])
+}
+
 /// Whether the library owns the copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentMode {
@@ -80,6 +121,43 @@ pub enum AttachmentMatch {
     Ambiguous,
     /// Exactly one safe PDF matches the recorded SHA-256.
     Unique(PathBuf),
+}
+
+impl Attachment {
+    /// Replacing recorded bytes or accepting edits to a managed copy needs consent.
+    pub fn relink_requires_confirmation(&self, previous: Option<&str>, candidate: &str) -> bool {
+        let expected = self.sha256.as_deref();
+        expected.is_some_and(|value| value != candidate)
+            || previous.is_some_and(|value| Some(value) != expected)
+    }
+
+    /// A changed managed copy stays attached as a separate non-primary file.
+    pub fn preserve_on_relink(&self, previous: Option<&str>, candidate: &str) -> bool {
+        self.mode == AttachmentMode::Managed
+            && previous.is_some()
+            && self.relink_requires_confirmation(previous, candidate)
+    }
+}
+
+impl AttachmentReview {
+    /// Only missing external links on active records may be repaired in bulk.
+    pub fn repair_digest(&self) -> Option<&str> {
+        if self.in_trash || self.file.mode != AttachmentMode::External || !self.file.missing {
+            return None;
+        }
+        self.file.sha256.as_deref()
+    }
+}
+
+impl AttachmentMatch {
+    /// A second file with matching bytes makes the proposal ambiguous.
+    pub fn observe(&mut self, path: PathBuf) {
+        *self = if *self == Self::Absent {
+            Self::Unique(path)
+        } else {
+            Self::Ambiguous
+        };
+    }
 }
 
 /// Whether this snapshot describes an available PDF.

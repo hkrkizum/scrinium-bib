@@ -1,9 +1,6 @@
 //! Reusable named settings for the import and detailed-search dialogs.
 
-#[path = "changes.rs"]
-mod changes;
-
-use std::{collections::BTreeMap, io, path::Path};
+use std::path::Path;
 
 use crate::ui::theme::rgb;
 use gpui::{App, Context, Div, Entity, Window, div, prelude::*, px};
@@ -16,71 +13,13 @@ use gpui_kit::component::{
     v_flex,
 };
 
-use self::changes::{Edit, change};
-use crate::ui::{
-    config::{self, LibraryConfig},
-    label,
-};
-
-type Entries<T> = BTreeMap<String, T>;
-pub(crate) type IdentityMap = fn(&mut LibraryConfig) -> &mut Entries<String>;
-
-fn persist<T: Eq + Clone>(
-    db: &Path,
-    shown: &mut Entries<T>,
-    entries: fn(&mut LibraryConfig) -> &mut Entries<T>,
-    mut identities: Option<(IdentityMap, &mut Entries<String>)>,
-    edit: Edit<'_, T>,
-) -> Result<Option<String>, &'static str> {
-    let mut failure = "preset-write-error";
-    let mut selected = None;
-    let mut updated = Entries::new();
-    let mut updated_ids = Entries::new();
-    config::update_library(db, |settings| {
-        let old = match &edit {
-            Edit::New(..) => None,
-            Edit::Rename(name, _) | Edit::Delete(name) | Edit::Update(name, _) => Some(*name),
-        };
-        let values = entries(settings);
-        selected = change(values, shown, edit).map_err(|message| {
-            failure = message;
-            io::Error::other(message)
-        })?;
-        updated = values.clone();
-        if let Some((map, shown_ids)) = &mut identities {
-            let ids = map(settings);
-            if let Some(name) = old
-                && ids.get(name) != shown_ids.get(name)
-            {
-                failure = "preset-stale";
-                return Err(io::Error::other(failure));
-            }
-            let previous = old.and_then(|name| ids.remove(name));
-            if let Some(name) = &selected {
-                let id = match previous {
-                    Some(id) => id,
-                    None => crate::ui::papers::new_identity()?,
-                };
-                ids.insert(name.clone(), id);
-            }
-            updated_ids = ids.clone();
-        }
-        Ok(())
-    })
-    .map_err(|_| failure)?;
-    // Publish both fields together, only after the new settings are durable.
-    if let Some((_, shown_ids)) = identities {
-        *shown_ids = updated_ids;
-    }
-    *shown = updated;
-    Ok(selected)
-}
+use crate::services::operations::presets::{Collection, Edit, Snapshot};
+use crate::ui::label;
 
 pub(crate) trait Owner: Sized + 'static {
     type Value: Clone + Eq + 'static;
-    const IDENTITIES: Option<IdentityMap> = None;
+    const COLLECTION: Collection<Self::Value>;
     const TITLE: &'static str;
-    fn entries(settings: &mut LibraryConfig) -> &mut Entries<Self::Value>;
     fn presets(&mut self) -> &mut Presets<Self::Value>;
     fn current(&self, cx: &App) -> Result<Self::Value, &'static str>;
     fn restore(
@@ -115,14 +54,11 @@ impl Task {
 }
 
 pub(crate) struct Presets<T> {
-    db: std::path::PathBuf,
-    shown: Entries<T>,
-    identities: Entries<String>,
+    snapshot: Option<Snapshot<T>>,
     selected: Option<String>,
     operation: Option<Task>,
     input: Entity<InputState>,
     message: Option<&'static str>,
-    unavailable: bool,
 }
 
 impl<T: Clone + Eq + 'static> Presets<T> {
@@ -131,20 +67,8 @@ impl<T: Clone + Eq + 'static> Presets<T> {
         window: &mut Window,
         cx: &mut Context<O>,
     ) -> Self {
-        let entries = config::library(db).map(|mut cfg| {
-            let shown = std::mem::take(O::entries(&mut cfg));
-            let identities = O::IDENTITIES
-                .map(|ids| std::mem::take(ids(&mut cfg)))
-                .unwrap_or_default();
-            (shown, identities)
-        });
-        let unavailable = entries.is_err();
-        let (shown, identities) = entries.unwrap_or_default();
         Self {
-            db: db.to_owned(),
-            unavailable,
-            shown,
-            identities,
+            snapshot: O::COLLECTION.load(db).ok(),
             selected: None,
             operation: None,
             input: cx.new(|cx| InputState::new(window, cx).placeholder(label("preset-new"))),
@@ -153,12 +77,12 @@ impl<T: Clone + Eq + 'static> Presets<T> {
     }
 
     /// A selection is actionable only after any named edit has finished.
-    pub(crate) fn selected_entry(&self) -> Option<(&str, &T)> {
+    pub(crate) fn selection(&self) -> Option<(&str, &Snapshot<T>)> {
         if self.operation.is_some() {
             return None;
         }
         let name = self.selected.as_deref()?;
-        Some((name, self.shown.get(name)?))
+        Some((name, self.snapshot.as_ref()?))
     }
 
     pub(crate) fn composing(&self, cx: &App) -> bool {
@@ -204,13 +128,11 @@ impl<T: Clone + Eq + 'static> Presets<T> {
             Task::Delete => Edit::Delete(&selected),
         };
         let state = owner.presets();
-        state.selected = persist(
-            &state.db,
-            &mut state.shown,
-            O::entries,
-            O::IDENTITIES.map(|map| (map, &mut state.identities)),
-            edit,
-        )?;
+        state.selected = state
+            .snapshot
+            .as_mut()
+            .ok_or("preset-unavailable")?
+            .edit(edit)?;
         state.operation = None;
         state.message = Some(if task == Task::Delete {
             "preset-deleted"
@@ -275,7 +197,10 @@ impl<T: Clone + Eq + 'static> Presets<T> {
     fn picker<O: Owner<Value = T>>(&self, disabled: bool, cx: &Context<O>) -> Div {
         let selected = self.selected.clone();
         let view = cx.entity();
-        let names = self.shown.keys().cloned().collect::<Vec<_>>();
+        let Some(snapshot) = &self.snapshot else {
+            return div();
+        };
+        let names = snapshot.entries().keys().cloned().collect::<Vec<_>>();
         let empty = names.is_empty();
         let menu = Button::new("preset-picker")
             .small()
@@ -293,7 +218,13 @@ impl<T: Clone + Eq + 'static> Presets<T> {
                             .checked(selected.as_ref() == Some(&name))
                             .on_click(move |_, window, cx| {
                                 view.update(cx, |this, cx| {
-                                    if let Some(value) = this.presets().shown.get(&name).cloned() {
+                                    if let Some(value) = this
+                                        .presets()
+                                        .snapshot
+                                        .as_ref()
+                                        .and_then(|state| state.entries().get(&name))
+                                        .cloned()
+                                    {
                                         match this.restore(value, window, cx) {
                                             Ok(()) => {
                                                 this.presets().selected = Some(name.clone());
@@ -344,7 +275,7 @@ impl<T: Clone + Eq + 'static> Presets<T> {
     }
 
     pub(crate) fn render<O: Owner<Value = T>>(&self, disabled: bool, cx: &Context<O>) -> Div {
-        if self.unavailable {
+        if self.snapshot.is_none() {
             return div()
                 .text_color(rgb(crate::ui::theme::ERROR))
                 .child(label("preset-unavailable"));
@@ -369,123 +300,5 @@ impl<T: Clone + Eq + 'static> Presets<T> {
                         .child(label(message)),
                 )
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::changes::Edit::*;
-    use super::*;
-
-    #[test]
-    fn edits_persist_per_library_and_reload_unrelated_settings_before_write()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let folder = tempfile::tempdir()?;
-        let db = folder.path().join("source.sqlite3");
-        let other = folder.path().join("other.sqlite3");
-        let mut shown = Entries::new();
-        let searches: fn(&mut LibraryConfig) -> &mut Entries<String> =
-            |config| &mut config.searches;
-        persist(
-            &db,
-            &mut shown,
-            searches,
-            None,
-            New("One", "year:2010".to_owned()),
-        )?;
-        let mut stale = shown.clone();
-        config::update_library(&db, |config| {
-            config.copy_format = "at".into();
-            Ok(())
-        })?;
-        persist(
-            &db,
-            &mut shown,
-            searches,
-            None,
-            Update("One", "year:2024".to_owned()),
-        )?;
-        assert_eq!(
-            persist(&db, &mut stale, searches, None, Delete("One")),
-            Err("preset-stale")
-        );
-        assert_eq!(stale["One"], "year:2010");
-        persist(&db, &mut shown, searches, None, Rename("One", "Two"))?;
-        let reloaded = config::library(&db)?;
-        assert_eq!(reloaded.searches["Two"], "year:2024");
-        assert_eq!(reloaded.copy_format, "at");
-        assert!(config::library(&other)?.searches.is_empty());
-        persist(&db, &mut shown, searches, None, Delete("Two"))?;
-        assert!(config::library(&db)?.searches.is_empty());
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod identity_tests {
-    use super::changes::Edit::*;
-    use super::*;
-
-    #[test]
-    fn rename_and_update_keep_identity_but_stale_edits_cannot_target_recreated_values()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("library.sqlite3");
-        let mut shown = Entries::new();
-        let mut ids = Entries::new();
-        let searches: fn(&mut LibraryConfig) -> &mut Entries<String> = |cfg| &mut cfg.searches;
-        let identities: IdentityMap = |cfg| &mut cfg.search_ids;
-        persist(
-            &path,
-            &mut shown,
-            searches,
-            Some((identities, &mut ids)),
-            New("A", "year:2022".into()),
-        )?;
-        let original = ids["A"].clone();
-        persist(
-            &path,
-            &mut shown,
-            searches,
-            Some((identities, &mut ids)),
-            Rename("A", "B"),
-        )?;
-        persist(
-            &path,
-            &mut shown,
-            searches,
-            Some((identities, &mut ids)),
-            Update("B", "year:2021".into()),
-        )?;
-        assert_eq!(ids["B"], original);
-        let mut stale = ids.clone();
-        persist(
-            &path,
-            &mut shown,
-            searches,
-            Some((identities, &mut ids)),
-            Delete("B"),
-        )?;
-        assert!(ids.is_empty());
-        persist(
-            &path,
-            &mut shown,
-            searches,
-            Some((identities, &mut ids)),
-            New("B", "year:2021".into()),
-        )?;
-        assert_ne!(ids["B"], original);
-        assert_eq!(
-            persist(
-                &path,
-                &mut shown,
-                searches,
-                Some((identities, &mut stale)),
-                Delete("B")
-            ),
-            Err("preset-stale")
-        );
-        assert_eq!(config::library(&path)?.search_ids, ids);
-        Ok(())
     }
 }

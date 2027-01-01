@@ -1,0 +1,68 @@
+[project]
+languages = ["rust"]
+name      = "reference-services"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_application", "serde"]
+external_mode   = "opt-in"
+name            = "contracts"
+paths           = ["src/contracts/**"]
+
+[[layers]]
+allow           = ["contracts"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain"]
+external_mode   = "opt-in"
+name            = "catalog"
+paths           = ["src/catalog.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "attachments"
+paths           = ["src/attachments.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "protection"
+paths           = ["src/protection.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "publication"
+paths           = ["src/publication.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "review"
+paths           = ["src/review.rs"]
+
+[[layers]]
+allow           = ["contracts"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain"]
+external_mode   = "opt-in"
+name            = "research"
+paths           = ["src/research.rs"]

@@ -27,7 +27,10 @@ fn stale_consent_shows_the_changed_ids_and_requires_fresh_confirmation() -> Test
     std::fs::rename(&b, &a)?;
     assert!(before.execute(&db, true, |_, _| {}).is_err());
     assert!(!target.exists() && !target.with_added_extension("zip").exists());
-    let fresh = before.recheck(&db).ok_or("changed review")?;
+    let plan::Confirmation::Changed(fresh) = before.confirm(&db, |_, _| {})? else {
+        return Err("must renew consent".into());
+    };
+    assert!(!target.exists() && !target.with_added_extension("zip").exists());
     assert!(fresh.changes.contains("a.pdf"));
     assert!(fresh.changes.contains("b.pdf"));
     assert!(!fresh.changes.contains(root.to_string_lossy().as_ref()));
@@ -48,7 +51,7 @@ fn preflight_detects_missing_and_requires_specific_partial_permission() -> TestR
         mode: Mode::Backup { zip: true },
     };
     let preview = plan.check(&db)?;
-    assert_eq!(preview.review.stats().missing, 1);
+    assert_eq!(preview.review().stats().missing, 1);
     assert!(preview.execute(&db, false, |_, _| {}).is_err());
     assert!(!target.exists());
     let result = preview.execute(&db, true, |_, _| {})?;
@@ -64,7 +67,7 @@ fn preflight_detects_missing_and_requires_specific_partial_permission() -> TestR
         },
     }
     .check(&db)?;
-    assert_eq!(recovery.review.stats().missing, 1);
+    assert_eq!(recovery.review().stats().missing, 1);
     assert!(recovery.execute(&db, false, |_, _| {}).is_err());
     assert!(!restored.exists());
     let restored_report = recovery.execute(&db, true, |_, _| {})?;
@@ -91,7 +94,7 @@ fn destinations_must_not_replace_existing_work_or_be_inside_the_source() -> Test
     }
     .check(&db)?;
     SqliteStore::open(&db)?.full_backup(&target, false, |_, _| {})?;
-    assert!(preview.plan.check(&db).is_err());
+    assert!(preview.plan().check(&db).is_err());
     let nested = Plan {
         target: target.join("later"),
         mode: Mode::Backup { zip: false },
@@ -137,7 +140,7 @@ fn restoring_uses_the_selected_original_database_as_a_pdf_source() -> TestResult
             },
         }
         .check(&current)?;
-        assert_eq!(preview.review.stats().missing, missing);
+        assert_eq!(preview.review().stats().missing, missing);
     }
     assert!(original_path(&current, "../other.sqlite3").is_none());
     assert!(!live.exists());

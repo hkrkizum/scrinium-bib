@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use reference_domain::backup::{Coverage, CoverageKind};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
@@ -63,30 +64,14 @@ fn available(
 }
 
 impl BackupStats {
-    fn add_pdf(&mut self, pdf: &Pdf, include_missing: bool) -> Result<()> {
-        let hash = pdf
-            .sha256
-            .as_ref()
-            .filter(|_| include_missing || pdf.bytes.is_some());
-        self.record(pdf.external, pdf.bytes, hash.cloned())
-    }
-
-    fn record(&mut self, external: bool, bytes: Option<u64>, hash: Option<String>) -> Result<()> {
-        if external {
-            self.external += 1;
-        } else {
-            self.managed += 1;
-        }
-        if let Some(size) = bytes {
-            self.bytes = self.bytes.checked_add(size).ok_or(Snapshot)?;
-        } else {
-            self.missing += 1;
-        }
-        if let Some(digest) = hash {
-            self.pdf_hashes.push(digest);
-            self.pdf_sizes.push(bytes.unwrap_or_default());
-        }
-        Ok(())
+    pub(super) fn set_coverage(&mut self, coverage: Coverage, kind: CoverageKind) {
+        self.partial = coverage.partial(kind, self.partial);
+        self.managed = coverage.managed;
+        self.external = coverage.external;
+        self.bytes = coverage.bytes;
+        self.missing = coverage.missing;
+        self.pdf_hashes = coverage.pdf_hashes;
+        self.pdf_sizes = coverage.pdf_sizes;
     }
 }
 
@@ -116,7 +101,13 @@ impl Archive {
         let Catalog { works, mut pdfs } = catalog;
         let total = pdfs.len() as u64;
         let partial_allowed =
-            matches!(op, Operation::Full(Some(review)) if !review.missing().is_empty());
+            matches!(op, Operation::Full(Some(review)) if !review.permitted(false));
+        let mut coverage = Coverage::default();
+        let kind = match op {
+            Operation::Automatic => CoverageKind::Automatic,
+            Operation::Estimate => CoverageKind::Estimate,
+            Operation::Check | Operation::Full(_) => CoverageKind::Manual,
+        };
         for (i, pdf) in pdfs.iter_mut().enumerate() {
             // An inaccessible source counts as missing. A complete snapshot
             // still checks every copied byte against the recorded digest.
@@ -139,13 +130,12 @@ impl Archive {
             } else if full && !partial_allowed {
                 return Err(Snapshot);
             }
-            stats.add_pdf(
-                pdf,
-                matches!(op, Operation::Automatic | Operation::Estimate),
-            )?;
+            coverage
+                .record(kind, pdf.external, pdf.bytes, pdf.sha256.as_deref())
+                .ok_or(Snapshot)?;
             progress(i as u64 + 1, total);
         }
-        stats.partial = (full || op == Operation::Check) && stats.missing > 0;
+        stats.set_coverage(coverage, kind);
         let mut archive = Self {
             version: 2,
             stats,
@@ -253,6 +243,12 @@ impl Archive {
         if catalog.pdfs.len() != self.attachments.len() {
             return Err(Snapshot);
         }
+        let mut coverage = Coverage::default();
+        let kind = if self.stats.automatic {
+            CoverageKind::Automatic
+        } else {
+            CoverageKind::Manual
+        };
         for (mut expected, pdf) in catalog.pdfs.into_iter().zip(&self.attachments) {
             expected.bytes = pdf.bytes;
             if &expected != pdf || pdf.bytes.is_some() && pdf.sha256.is_none() {
@@ -269,9 +265,11 @@ impl Archive {
                 }
                 files.insert(expected.relative, sha);
             }
-            stats.add_pdf(pdf, stats.automatic)?;
+            coverage
+                .record(kind, pdf.external, pdf.bytes, pdf.sha256.as_deref())
+                .ok_or(Snapshot)?;
         }
-        stats.partial = !stats.automatic && stats.missing > 0;
+        stats.set_coverage(coverage, kind);
         let readme = source.join(README);
         require_file(&readme)?;
         files.insert(README.into(), digest(&readme)?);
@@ -322,13 +320,22 @@ impl SqliteStore {
             (database, stats, sources)
         };
         // Drop the reader before checking potentially slow or offline paths.
+        let mut coverage = Coverage::default();
         for source in sources {
             // Match preflight: inaccessible files count as missing.
             let size = available(&database, source.external, source.original.as_deref(), None)
                 .unwrap_or(None)
                 .map(|(_, bytes)| bytes);
-            stats.record(source.external, size, source.sha256)?;
+            coverage
+                .record(
+                    CoverageKind::Estimate,
+                    source.external,
+                    size,
+                    source.sha256.as_deref(),
+                )
+                .ok_or(Snapshot)?;
         }
+        stats.set_coverage(coverage, CoverageKind::Estimate);
         Ok(stats)
     }
 

@@ -1,0 +1,129 @@
+[project]
+languages = ["rust"]
+name      = "scrinium-qa"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "error"
+paths           = ["src/error.rs"]
+
+[[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["image", "tempfile"]
+external_mode   = "opt-in"
+name            = "images"
+paths           = ["src/images.rs"]
+
+[[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "plan"
+paths           = ["src/plan.rs"]
+
+[[layers]]
+allow           = ["error", "plan"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "baseline"
+paths           = ["src/baseline.rs", "src/baseline/**"]
+
+[[layers]]
+allow           = ["error", "baseline"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "metrics"
+paths           = ["src/metrics.rs", "src/metrics/**"]
+
+[[layers]]
+allow           = ["error", "baseline", "metrics"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "scenarios"
+paths           = ["src/scenarios.rs", "src/scenarios/**"]
+
+[[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["nix", "tempfile"]
+external_mode   = "opt-in"
+name            = "process"
+paths           = ["src/process.rs", "src/process_tests.rs"]
+
+[[layers]]
+allow           = ["error", "process", "scenarios"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json", "tempfile"]
+external_mode   = "opt-in"
+name            = "workloads"
+paths           = ["src/workloads.rs"]
+
+[[layers]]
+allow           = ["error", "workloads", "plan", "scenarios", "baseline", "metrics"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json", "tempfile"]
+external_mode   = "opt-in"
+name            = "performance"
+paths           = ["src/performance.rs", "src/performance/**"]
+
+[[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["regex", "serde", "serde_json", "toml"]
+external_mode   = "opt-in"
+name            = "architecture"
+paths           = ["src/architecture.rs", "src/architecture/**"]
+
+[[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["regex", "serde", "toml"]
+external_mode   = "opt-in"
+name            = "product"
+paths           = ["src/product.rs", "src/product/**"]
+
+[[layers]]
+allow = [
+  "error",
+  "images",
+  "baseline",
+  "metrics",
+  "performance",
+  "plan",
+  "process",
+  "scenarios",
+  "workloads",
+  "architecture",
+  "product",
+]
+dependency_mode = "opt-in"
+external_allow = []
+external_mode = "opt-in"
+name = "root"
+paths = ["src/lib.rs"]
+
+[[layers]]
+allow = [
+  "root",
+  "error",
+  "images",
+  "plan",
+  "performance",
+  "baseline",
+  "architecture",
+  "product",
+]
+dependency_mode = "opt-in"
+external_allow = ["scrinium_qa", "serde_json"]
+external_mode = "opt-in"
+name = "qa-tool"
+paths = ["src/bin/qa-tool.rs"]

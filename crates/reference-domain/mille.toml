@@ -122,3 +122,51 @@ external_allow  = []
 external_mode   = "opt-in"
 name            = "project"
 paths           = ["src/project.rs"]
+
+[[layers]]
+allow           = ["public_link", "root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "transfer"
+paths           = ["src/transfer.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "retention"
+paths           = ["src/retention.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "field"
+paths           = ["src/field.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "selection"
+paths           = ["src/selection.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "backup"
+paths           = ["src/backup.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "pdf_text"
+paths           = ["src/pdf_text.rs"]

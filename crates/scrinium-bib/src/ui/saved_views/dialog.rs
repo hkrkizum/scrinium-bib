@@ -1,5 +1,6 @@
 //! Compare the current table with a named view before applying it.
-use std::{collections::BTreeMap, path::PathBuf};
+use crate::services::operations::presets::{Collection, Snapshot, VIEWS};
+use std::path::PathBuf;
 
 use crate::ui::theme::rgb;
 use gpui::{App, Context, Div, FontWeight, WeakEntity, Window, div, prelude::*, px};
@@ -9,10 +10,10 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 
-use super::{Area, Label, Layout, PdfFilter, SavedView};
+use super::{Area, Label, Layout, PdfFilter, SavedView, ViewLayout as _};
+use crate::ui::labels::SearchLabels as _;
 use crate::ui::{
     LibraryView,
-    config::LibraryConfig,
     form::single_line,
     label,
     presets::{Owner, Presets},
@@ -63,7 +64,7 @@ impl LibraryView {
     fn apply_view(
         &mut self,
         name: &str,
-        view: &SavedView,
+        snapshot: &Snapshot<SavedView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
@@ -77,10 +78,9 @@ impl LibraryView {
         if self.classification.form.is_some() {
             return Err("finish-label");
         }
-        let mut query = view.query(&self.classification.labels)?;
-        // Check for stale settings and persist the new layout before replacing
-        // either the displayed controls or the active search.
-        self.layout = view.restore_layout(&self.database, &self.layout, name)?;
+        let (mut query, list) =
+            snapshot.open(name, &self.classification.labels, self.layout.saved())?;
+        self.layout = Layout::restore(&self.database, &list).ok_or("view-invalid")?;
         self.results.horizontal = Default::default();
         self.results.picks = Default::default();
         self.selected = None;
@@ -101,12 +101,8 @@ impl LibraryView {
 
 impl Owner for ViewDialog {
     type Value = SavedView;
-    const IDENTITIES: Option<crate::ui::presets::IdentityMap> = Some(|cfg| &mut cfg.view_ids);
+    const COLLECTION: Collection<SavedView> = VIEWS;
     const TITLE: &'static str = "saved-views";
-
-    fn entries(settings: &mut LibraryConfig) -> &mut BTreeMap<String, SavedView> {
-        &mut settings.views
-    }
 
     fn presets(&mut self) -> &mut Presets<SavedView> {
         &mut self.presets
@@ -131,14 +127,14 @@ impl Owner for ViewDialog {
 
 impl ViewDialog {
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((name, view)) = self.presets.selected_entry() else {
+        let Some((name, snapshot)) = self.presets.selection() else {
             return;
         };
         let result = self.library.update(cx, |main, cx| {
             if main.database != self.database {
                 return Err("preset-stale");
             }
-            main.apply_view(name, view, window, cx)
+            main.apply_view(name, snapshot, window, cx)
         });
         match result.unwrap_or(Err("preset-stale")) {
             Ok(()) => window.close_dialog(cx),
@@ -225,7 +221,10 @@ impl ViewDialog {
 
 impl Render for ViewDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.presets.selected_entry().map(|(_, view)| view);
+        let selected = self
+            .presets
+            .selection()
+            .and_then(|(name, snapshot)| snapshot.entries().get(name));
         let problem = selected.and_then(|view| view.query(&self.labels).err());
         v_flex()
             .w_full()

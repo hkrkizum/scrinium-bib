@@ -2,14 +2,24 @@
 use super::*;
 use crate::services::publishing::projects::ProjectFormat;
 use gpui_kit::component::WindowExt as _;
+use std::sync::Weak;
 
 type Choice = (Output, &'static str, &'static str);
 
-fn confirm_destination(path: Option<PathBuf>, allowed: bool) -> Result<Option<PathBuf>, Failure> {
-    if path.is_some() && !allowed {
-        return Err(Failure::Label("save-interrupted"));
-    }
-    Ok(path)
+fn confirm_destination<T>(
+    path: Option<PathBuf>,
+    prompt: &Weak<T>,
+    displayed: Option<&Arc<T>>,
+    composing: bool,
+) -> Result<Option<(Arc<T>, PathBuf)>, Failure> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let preview = prompt
+        .upgrade()
+        .filter(|p| !composing && displayed.is_some_and(|current| Arc::ptr_eq(current, p)))
+        .ok_or(Failure::Label("save-interrupted"))?;
+    Ok(Some((preview, path)))
 }
 
 // Keep format-specific actions visible even while a saved draft is unresolved.
@@ -36,24 +46,24 @@ pub(super) fn choices(source: &Path, draft: bool) -> &'static [Choice] {
 }
 
 impl Panel {
-    pub(super) fn allowed(&self, kind: Output) -> bool {
-        !self.blocked()
-            // During a save the last visible sheet can precede the new snapshot.
-            && !self.pages.loading()
-            && self.session.current
-            && self
-                .comparison
-                .as_ref()
-                .is_some_and(|c| c.preview.allowed.contains(&kind))
+    pub(super) fn preview_for(&self, kind: Output) -> Option<&Arc<Preview>> {
+        // During a save the last visible sheet can precede the new snapshot.
+        if self.blocked() || self.pages.loading() || !self.session.current {
+            return None;
+        }
+        let preview = &self.comparison.as_ref()?.preview;
+        preview.allowed.contains(&kind).then_some(preview)
     }
 
     pub(super) fn save(&mut self, kind: Output, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.allowed(kind) || self.path.read(cx).is_composing() {
+        if self.path.read(cx).is_composing() {
             return;
         }
-        let Some(source) = &self.source else {
+        let Some(preview) = self.preview_for(kind) else {
             return;
         };
+        let prompt = Arc::downgrade(preview);
+        let source = preview.source();
         let Some(parent) = source.parent() else {
             return;
         };
@@ -75,8 +85,13 @@ impl Panel {
                 let Ok(Ok(choice)) = answer else {
                     return this.notify(Notice::Key("save-prompt-error"), true, cx);
                 };
-                match confirm_destination(choice, this.allowed(kind)) {
-                    Ok(Some(path)) => this.publish(kind, path, cx),
+                match confirm_destination(
+                    choice,
+                    &prompt,
+                    this.preview_for(kind),
+                    this.path.read(cx).is_composing(),
+                ) {
+                    Ok(Some((preview, path))) => this.publish(preview, kind, path, cx),
                     Ok(None) => {}
                     Err(error) => {
                         // Auto-refresh can immediately replace the inline status.
@@ -92,66 +107,32 @@ impl Panel {
         .detach();
     }
 
-    fn publish(&mut self, kind: Output, destination: PathBuf, cx: &mut Context<Self>) {
-        let (Some(source), Some(comparison), Some(expected)) = (
-            self.source.clone(),
-            self.comparison.as_ref(),
-            self.observed.clone(),
-        ) else {
-            return;
-        };
-        let preview = comparison.preview.clone();
-        let target = self.target.clone().filter(|t| t.path == source);
+    fn publish(
+        &mut self,
+        preview: Arc<Preview>,
+        kind: Output,
+        destination: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         self.locked = true;
         self.notify(Notice::Key("saving"), false, cx);
-        let task = cx.background_spawn(async move {
-            let path_error = Failure::Document(reference_word_docx::Error::Destination);
-            let (_, extension) = kind.suffix().rsplit_once('.').ok_or(path_error)?;
-            state::fresh(&source, &destination, extension).map_err(|_| path_error)?;
-            if stamp(&source)? != expected.file {
-                return Err(Failure::Document(reference_word_docx::Error::Changed));
-            }
-            // The backend repeats the fingerprint check and publishes exclusively.
-            let mut warning = None;
-            let receipt = match (&target, preview.revision(), kind) {
-                (
-                    Some(t),
-                    Some(revision),
-                    Output::Submission | Output::Pdf | Output::Odt | Output::Csl,
-                ) => {
-                    let result = t.current().ok().and_then(|p| {
-                        crate::services::operations::record::rendered(t.database(), &p, revision)
-                            .ok()
-                    });
-                    if result.is_none() {
-                        warning = Some(crate::ui::label("record-not-rendered").to_owned());
-                    }
-                    result
-                }
-                _ => None,
-            };
-            preview.save(kind, &destination)?;
-            if let Some(save) = receipt
-                && (!preview.source_current() || save(&destination).is_err())
-            {
-                warning = Some(crate::ui::label("record-not-rendered").to_owned());
-            }
-            if !matches!(kind, Output::Pdf | Output::BibTex) {
-                let privacy = crate::services::word_documents::inspect_privacy(&destination)
-                    .unwrap_or_else(|_| Some(crate::ui::label("record-metadata").to_owned()));
-                if let Some(note) = privacy {
-                    warning = Some(format!("{} {note}", warning.unwrap_or_default()));
-                }
-            }
-            Ok((destination, warning))
-        });
+        let task = cx.background_spawn(async move { preview.publish(kind, &destination) });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             // Only the originating document window can display this result.
             let _ = view.update(cx, |this, cx| {
                 this.locked = false;
                 match result {
-                    Ok((path, warning)) => {
+                    Ok(published) => {
+                        let mut warnings = Vec::new();
+                        if published.rendering_unverified {
+                            warnings.push(crate::ui::label("record-not-rendered").to_owned());
+                        }
+                        match published.privacy {
+                            Ok(Some(note)) => warnings.push(note),
+                            Err(_) => warnings.push(crate::ui::label("record-metadata").to_owned()),
+                            Ok(None) => {}
+                        }
                         let saved = match kind {
                             Output::WordStandard => "word-standard-saved",
                             Output::BibTex => "bib-saved",
@@ -162,10 +143,10 @@ impl Panel {
                             Notice::Text(format!(
                                 "{}  {}  {}",
                                 label(saved),
-                                path.display(),
-                                warning.as_deref().unwrap_or_default()
+                                published.path.display(),
+                                warnings.join(" ")
                             )),
-                            warning.is_some(),
+                            !warnings.is_empty(),
                             cx,
                         );
                     }
@@ -191,7 +172,7 @@ mod tests {
     fn source_observation_keeps_the_reason_until_it_is_displayed() -> std::io::Result<()> {
         let folder = tempfile::tempdir()?;
         assert_eq!(
-            stamp(&folder.path().join("missing.docx")),
+            crate::services::operations::sources::stamp(&folder.path().join("missing.docx")),
             Err(Failure::Missing)
         );
         assert!(!matches!(
@@ -204,21 +185,50 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_save_cannot_survive_composition_a_replacement_or_a_closed_preview() {
+        let displayed = Arc::new("paper");
+        let prompt = Arc::downgrade(&displayed);
+        let choice = Some(PathBuf::from("paper.pdf"));
+        let interrupted = Err(Failure::Label("save-interrupted"));
+        assert_eq!(
+            confirm_destination(choice.clone(), &prompt, Some(&displayed), true),
+            interrupted
+        );
+        let refreshed = Arc::new("paper");
+        assert_eq!(
+            confirm_destination(choice.clone(), &prompt, Some(&refreshed), false),
+            interrupted
+        );
+        drop(displayed);
+        assert!(prompt.upgrade().is_none());
+        assert_eq!(
+            confirm_destination(choice, &prompt, None, false),
+            interrupted
+        );
+        assert_eq!(confirm_destination(None, &prompt, None, true), Ok(None));
+    }
+
+    #[test]
     fn a_save_invalidated_during_the_prompt_is_distinct_from_cancel() {
         let mut session = Session::default();
         let read = session.begin(Trigger::Changed).unwrap_or_default();
         assert!(session.finish(read, true));
         session.stop_poll();
-        let choice = Some(PathBuf::from("draft-formatted.pdf"));
+        let choice = PathBuf::from("draft-formatted.pdf");
+        let displayed = Arc::new("draft");
+        let prompt = Arc::downgrade(&displayed);
+        let confirm = |choice, current: bool| {
+            confirm_destination(choice, &prompt, current.then_some(&displayed), false)
+        };
         assert_eq!(
-            confirm_destination(choice.clone(), session.current),
-            Ok(choice.clone())
+            confirm(Some(choice.clone()), session.current),
+            Ok(Some((displayed.clone(), choice.clone())))
         );
         session.changed_on_disk();
         session.settled();
-        assert_eq!(confirm_destination(None, session.current), Ok(None));
+        assert_eq!(confirm(None, session.current), Ok(None));
         assert_eq!(
-            confirm_destination(choice, session.current),
+            confirm(Some(choice), session.current),
             Err(Failure::Label("save-interrupted"))
         );
         assert_ne!(label("save-interrupted"), "save-interrupted");

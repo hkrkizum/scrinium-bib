@@ -17,7 +17,7 @@
 ## 旧版からの更新
 
 > [!IMPORTANT]
-> **新版を初めて起動する前に，旧版で完全バックアップを作成してください。** v0.13.1 で v0.12.0 のライブラリを開くと，研究プロジェクトに必要なデータベース形式へ自動更新されます（スキーマ 9 → 17）。研究機能を使わない場合も更新されます。更新後のライブラリは旧版で開けません。
+> **新版を初めて起動する前に，旧版で完全バックアップを作成してください。** v0.13.2 で v0.12.0 のライブラリを開くと，研究プロジェクトに必要なデータベース形式へ自動更新されます（スキーマ 9 → 17）。研究機能を使わない場合も更新されます。更新後のライブラリは旧版で開けません。
 
 1. アプリ上部の「バックアップ」で[完全バックアップ](settings-ja.md#自動保存と完全バックアップ)を作ります。**端末の設定，執筆先の登録情報，作業中の原稿，書誌ファイルは別に保管してください。** 追加した CSL も[端末の設定フォルダー](settings-ja.md#端末の設定とライブラリの設定)にあります。
 2. アプリを終了してから，[Windows](installation-ja.md#windows) または [Linux](installation-ja.md#linux) の手順で新版をインストールするか，別の場所に展開します。旧版の実行ファイルを残す場合は，どちらの版を起動しているか確認してください。
@@ -25,20 +25,24 @@
 
 | 更新前の状態 | 執筆先の引き継ぎ |
 | --- | --- |
-| v0.12.0・v0.13.0 で登録済み | 固定の引用 ID は引き継がれます。同じライブラリを開き，執筆先と書誌ファイルの場所を確認してください。 |
+| v0.12.0・v0.13.0・v0.13.1 で登録済み | 固定の引用 ID は引き継がれます。同じライブラリを開き，執筆先と書誌ファイルの場所を確認してください。 |
 | v0.10.3〜v0.11.5 で登録済み | 同じ端末とライブラリで登録内容を確認し，旧原稿のキーと新しい引用 ID の対応を点検してください。 |
 | v0.10.2 以前で登録済み | v0.10.3 でプロジェクトの保存形式が変わり，以前の登録情報は読み込めません。環境変数 `SCRINIUM_CONFIG_DIR` に新しい空のフォルダーの絶対パスを指定して起動します。元のライブラリを開き，[執筆先を登録し直します](settings-ja.md#原稿と執筆先を移す)。 |
 | 執筆先の登録なし | 設定フォルダーを変える必要はありません。 |
 
+### v0.13.1 から更新する場合
+
+ライブラリ本体はスキーマ 17，意味検索用の索引は形式 2 のままです。更新のためにモデルを再取得したり，索引を作り直したりする必要はありません。表題が空欄の文献は，編集時に「表題」を入力してから保存してください。書誌ファイルを外部で編集した場合は，自動更新の前に変更内容を確認してください。
+
 ### v0.13.0 から更新する場合
 
-文献と研究記録を保存するライブラリ本体はスキーマ 17 のままです。意味検索の索引は，v0.13.1 が初めて書き込み用に開いた時点で形式 1 から 2 に更新されます。通常の更新で索引の作り直しは不要です。
+文献と研究記録を保存するライブラリ本体はスキーマ 17 のままです。意味検索の索引は，v0.13.1 以降のアプリが初めて書き込み用に開いた時点で形式 1 から 2 に更新されます。通常の更新で索引の作り直しは不要です。
 
 v0.13.0 は形式 2 の索引を読めません。戻す場合はアプリを終了し，ライブラリと同じ場所にある，名前が `.vectors.sqlite3` で終わる索引を別の場所に保管します。例えば `library.sqlite` の索引は `library.sqlite.vectors.sqlite3` です。ライブラリ本体はそのままにして，v0.13.0 でモデルを選び直して索引を作成してください。
 
 ### v0.12.0 に戻す場合
 
-v0.13.1 を終了し，更新後のライブラリも別に保管します。v0.12.0 で更新前の完全バックアップを別の場所に復元し，そのライブラリを開きます。更新後に追加した文献や研究記録は，更新前のバックアップには含まれません。
+v0.13.2 を終了し，更新後のライブラリも別に保管します。v0.12.0 で更新前の完全バックアップを別の場所に復元し，そのライブラリを開きます。更新後に追加した文献や研究記録は，更新前のバックアップには含まれません。
 
 初回移行時には元の DB の隣にもコピーが保存されます。例えば `library.sqlite` の場合は `library.sqlite.v9.sqlite3` です。このコピーには PDF ファイル本体は含まれません。
 
@@ -142,7 +146,7 @@ v0.5.1 以前に戻す際は，[配色とサイドバー](settings-ja.md#画面�
 
 ## 開発環境で検証する
 
-[開発環境](development-ja.md#linuxwsl2-で開発を始める)のある Linux または WSL2 で実行します。Linux 版は Ubuntu 22.04 のヘッダーとライブラリを一時フォルダーに展開してリンクします。初回は [固定した Ubuntu パッケージ](../scripts/ubuntu-22.04.sha256)と libxkbcommon のソースを取得し，SHA-256 を照合します。取得ファイルは `target/linux-downloads/` に保存し，再利用時にも検証します。ホストのシステムライブラリは置き換えません。
+[開発環境](development-ja.md#linuxwsl2-で開発を始める)のある Linux または WSL2 で実行します。Linux 版は Ubuntu 22.04 のヘッダーとライブラリを一時フォルダーに展開してリンクします。初回は [固定した Ubuntu パッケージ](../scripts/build/ubuntu-22.04.sha256)と libxkbcommon のソースを取得し，SHA-256 を照合します。取得ファイルは `target/linux-downloads/` に保存し，再利用時にも検証します。ホストのシステムライブラリは置き換えません。
 
 ```sh
 sudo apt-get install build-essential pkg-config curl xz-utils libxcb1
@@ -151,13 +155,13 @@ mise run dist:windows
 mise run dist:linux
 ```
 
-- `dist:plan` は [cargo-dist の設定](../dist-workspace.toml)と[配布計画](../scripts/test-dist.nu)を照合します。タグ，両アーカイブの名前と内容，チェックサムの名前，権利表示，Windows の DLL の許可リストを確認します。両 OS の実行ファイルはビルドしません。
-- `dist:windows` と `dist:linux` は Nix の `cross` シェルで [dist.nu](../scripts/dist.nu) から [build.nu](../scripts/build.nu) を呼び，デスクトップ版をビルドします。作業用の `target/dist-stage/` を共有するため，同じ作業ツリーでは順番に実行してください。
-- 出力先は `target/distrib/` です。アーカイブの SHA-256 と，展開したファイルがステージングした実行ファイル 1 個と一致することを確認します。Windows 版のインストーラは，照合済みの EXE を [NSIS の定義](../scripts/windows-installer.nsi)で包みます。Linux 版はシステムのローダーと共有ライブラリで動作することも検査します。
+- `dist:plan` は [cargo-dist の設定](../dist-workspace.toml)と[配布計画](../tests/distribution/test-dist.nu)を照合します。タグ，両アーカイブの名前と内容，チェックサムの名前，権利表示，Windows の DLL の許可リストを確認します。両 OS の実行ファイルはビルドしません。
+- `dist:windows` と `dist:linux` は Nix の `cross` シェルで [dist.nu](../scripts/release/dist.nu) から [build.nu](../scripts/build/build.nu) を呼び，ルートのワークスペースで `--package scrinium-bib --bin scrinium-bib` を指定してデスクトップ版をビルドします。CLI や検査ツールは配布物に含めません。作業用の `target/dist-stage/` を共有するため，同じ作業ツリーでは順番に実行してください。
+- 出力先は `target/distrib/` です。アーカイブの SHA-256 と，展開したファイルがステージングした実行ファイル 1 個と一致することを確認します。Windows 版のインストーラは，照合済みの EXE を [NSIS の定義](../scripts/release/windows-installer.nsi)で包みます。Linux 版はシステムのローダーと共有ライブラリで動作することも検査します。
 
 ### 実行ファイル単体で検査する
 
-Linux ではパッケージ作成時に，Windows では Actions の Windows ランナーで[配布物の検査](../tests/test_distribution.py)を実行します。検査に Word や LibreOffice は不要です。
+Linux ではパッケージ作成時に，Windows では Actions の Windows ランナーで[配布物の検査](../crates/scrinium-e2e/src/distribution/mod.rs)を実行します。検査に Word や LibreOffice は不要です。
 
 - PDF の全体表示，拡大表示，文字抽出，選択範囲，改行をまたぐ検索を検査します。
 - DOCX と ODT からページと PDF を生成し，リリース版に開発用の文書検査コマンドや旧アドインの機能が残っていないことを確認します。
@@ -166,16 +170,15 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 展開済みの配布候補を再検査するには，配布候補と同じコミットのリポジトリで，実行ファイルが 1 個だけ入ったフォルダーを指定します。たとえば，リポジトリ直下の `package` に実行ファイルを置いた場合は次のコマンドです。各 OS でその OS 用の実行ファイルを使ってください。
 
-| 環境 | リポジトリのルートで実行するコマンド |
-| --- | --- |
-| Linux | `python3 -B tests/test_distribution.py package` |
-| Windows | `python -B tests/test_distribution.py package` |
+```sh
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- distribution bundle package
+```
 
-`--attribution-only` は CSL の権利表示だけを確認するオプションです。配布候補の検査では付けずに実行し，DOCX・ODT と PDF の検査まで完了したことを確認します。
+CSL の権利表示だけを確認する場合は，末尾の `bundle package` を `attribution crates/reference-citation/assets` に置き換えます。配布候補の検証では `bundle` を使い，DOCX・ODT と PDF の検査まで完了したことを確認します。
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)の全検査では，Ubuntu 24.04 で `QA-full`（依存方向の検査を含む），`compare:check`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。[インストール試験](../tests/test_windows_installer.py)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
+[Build ワークフロー](../.github/workflows/build.yml)の Full では，Ubuntu 24.04 で [画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する) を含む `qa:full` と，Quarto・RTen を検証する `qa:external` を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../crates/scrinium-e2e/src/distribution/linux.rs)します。Windows 版は `windows-2025` で検査します。[インストール試験](../crates/scrinium-e2e/src/distribution/installer.rs)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
 
 | 実行のきっかけ | コードと画面の検査 | 配布物の作成と検査 | GitHub Releases で公開 |
 | --- | --- | --- | --- |
@@ -184,11 +187,13 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 | 手動実行（既定） | 実施 | 両 OS | なし |
 | `v` で始まるタグの push | 再利用できない場合に実施 | 検証済みの配布物を再利用するか，再ビルドして検査 | 配布物とタグの照合に合格した場合のみ |
 
-**タグを付けずに配布候補を試す場合**は，[Actions の Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) で「Run workflow」から対象ブランチを選び，直前のコミットだけを調べる選択肢はオフのまま実行します。成果物は `scrinium-bib-windows-x64` と `scrinium-bib-linux-x64` で，保存期間は 14 日間です。ダウンロードした外側の ZIP を展開すると，OS ごとの配布ファイルとそれぞれの `.sha256` が入っています。Windows 用には単体版 ZIP とインストーラの両方を収録しています。
+**タグを付けずに配布候補を試す場合**は，[Actions の Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) で「Run workflow」から対象ブランチを選び，`release_test` を `none` のまま実行します。成果物は `scrinium-bib-windows-x64` と `scrinium-bib-linux-x64` で，保存期間は 14 日間です。ダウンロードした外側の ZIP を展開すると，OS ごとの配布ファイルとそれぞれの `.sha256` が入っています。Windows 用には単体版 ZIP とインストーラの両方を収録しています。
 
 ### 検証済みのコミットにタグを付ける
 
-版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。本体の各クレートはこの値を継承します。デスクトップ版，PDF レンダラー，[cargo-dist](../dist-workspace.toml) の版番号と各 `Cargo.lock` のローカルパッケージは [更新タスク](../scripts/release_version.py) で同期します。比較ツール自身は `0.0.0` のままです。外部依存は更新しません。
+版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。[本体・CLI・QA の 15 パッケージ](development-ja.md#本体の構成とテスト)は `version.workspace = true` でこの値を継承し，ルートの [Cargo.lock](../Cargo.lock) を共有します。
+
+[更新タスク](../scripts/release/release_version.nu)はルートの版番号，[cargo-dist の配布設定](../dist-workspace.toml)，各ロックファイルにある本体の版番号を同期します。比較ツールが本体のクレートを参照する場合は，そのツールの `Cargo.lock` も更新します。比較ツール自身の版番号は `0.0.0` のままです。外部依存は更新しません。
 
 版番号には `0.12.0` や `0.12.0-rc.1` のような形式を使います。Windows のバージョン情報に合わせて各数値は 0 から 65535，投稿記録に合わせて全体で 128 文字以内とします。ビルドメタデータ（`+build` など）は使えません。
 
@@ -215,7 +220,7 @@ do {
 
 タグの push 後に，タグ名と配布バージョンが一致し，対象コミットが `main` の履歴にあることを確認します。次に，同じリポジトリの `main` への push で実行した Build のうち，コミットの SHA が完全に一致するものを探します。
 
-- 全検査と両 OS の起動試験に合格した実行があれば，その実行の ID と成果物の ID を指定して配布物を取得します。PR や手動実行の成果物は使いません。
+- [公開候補の選択](../scripts/ci/release.nu)では，Full の成功記録，検査一覧の版と内容，必須の検査 ID，両 OS の起動を含む全ジョブの結果を照合します。確認した実行と成果物の ID を指定して配布物を取得します。Fast，PR，手動実行の成果物は使いません。
 - 該当する実行がない場合や，検査の省略，成果物の欠落や期限切れがある場合は，タグのコミットから再ビルドして全検査を行います。
 - 成果物の出所やハッシュが一致しない場合は，公開を中止します。
 

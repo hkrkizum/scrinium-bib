@@ -2,25 +2,30 @@
 
 use crate::widgets::{dismiss, fonts, prompt, theme};
 use crate::{
-    config, contracts, i18n,
+    config, contracts,
     services::{word_documents, word_pages, worker},
 };
 
 mod backups;
 mod classification;
 mod commands;
-#[cfg(any(debug_assertions, test))]
+#[cfg(test)]
 use crate::services::research::samples as document_samples;
 use scrinium_model::{form, pagination, selection};
 mod dock;
 mod window;
-use self::window::{brand_image, window_options};
+use self::{
+    labels::{InstallLanguage as _, SearchLabels as _},
+    preferences::{WindowConfig as _, WindowPreferences as _},
+    window::{brand_image, window_options},
+};
 mod duplicates;
 mod editor_settings;
 mod feedback;
 mod files;
 mod imports;
 mod inspector;
+mod labels;
 mod layout;
 mod libraries;
 mod licenses;
@@ -462,12 +467,12 @@ impl LibraryView {
                 });
                 return;
             }
-            let worker = view.update(cx, |this, _| this.worker.take());
+            let (worker, refresh) = view.update(cx, |this, _| {
+                (this.worker.take(), this.style_session.refresh.take())
+            });
             let drained = cx.background_executor().spawn(async move {
-                if let Some(worker) = worker
-                    && worker.shutdown().is_err()
-                {
-                    eprintln!("Library worker failed.");
+                if let Err(error) = crate::services::operations::close_library(worker, refresh) {
+                    eprintln!("{error}");
                 }
             });
             cx.spawn(async move |cx| {
@@ -884,9 +889,6 @@ impl LibraryView {
     }
 
     fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
-        if let Event::Edited(Ok(id)) = &event {
-            self.project_edited(*id, cx);
-        }
         let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
@@ -1065,7 +1067,6 @@ impl LibraryView {
                     Err(error) => self.results.notice = Some(error.message("action-failed")),
                 }
             }
-            #[cfg(test)]
             Event::Searched { .. } => return,
             Event::Index { .. }
             | Event::Rows { .. }
@@ -1129,18 +1130,7 @@ fn launch() -> Result<(), &'static str> {
 }
 
 fn open_library(path: PathBuf, cx: &mut App) {
-    let Ok((worker, events)) =
-        Worker::start(path.clone(), crate::services::publishing::publish, |db| {
-            if config::app()
-                .map_err(|_| Failure::Backup)?
-                .backup
-                .before_bulk_delete
-            {
-                backups::before_change(db).map_err(|_| Failure::Backup)?;
-            }
-            Ok(())
-        })
-    else {
+    let Ok((worker, events)) = Worker::local(path.clone()) else {
         eprintln!("Library worker unavailable.");
         cx.quit();
         return;
@@ -1171,15 +1161,6 @@ fn open_library(path: PathBuf, cx: &mut App) {
 }
 
 pub(super) fn run() {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == word_pages::FLAG)
-    {
-        if word_pages::worker().is_err() {
-            std::process::exit(2);
-        }
-        return;
-    }
     #[cfg(debug_assertions)]
     if std::env::args_os()
         .nth(1)
@@ -1222,13 +1203,6 @@ pub(super) fn run() {
             eprintln!("{message}");
             std::process::exit(1);
         }
-        return;
-    }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--pdf-render-worker")
-    {
-        viewer::render_worker();
         return;
     }
     // A retired integration must never create a database named after its flag.

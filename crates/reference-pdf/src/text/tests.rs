@@ -27,6 +27,26 @@ fn infer_boundaries_from_advances_including_column_return() -> Result<(), Error>
 }
 
 #[test]
+fn explicit_padding_does_not_turn_a_line_into_columns() -> Result<(), Error> {
+    let mut layout = Layout::new((150, 50));
+    layout.push("A", horizontal(5., 15.))?;
+    // Five ordinary spaces cover more than one em, as in a padded label.
+    for x in [10., 15., 20., 25., 30.] {
+        layout.push(" ", horizontal(x, 15.))?;
+    }
+    layout.push("B", horizontal(35., 15.))?;
+    assert_eq!(text(&layout), "A B");
+    assert_eq!(layout.glyphs[1].1, [30, 7, 35, 17]);
+    // Spaces on both sides of a real gutter must not join the two columns.
+    layout.push(" ", horizontal(40., 15.))?;
+    layout.push(" ", horizontal(90., 15.))?;
+    layout.push("C", horizontal(95., 15.))?;
+    assert_eq!(text(&layout), "A B\u{c}C");
+    assert_eq!(layout.glyphs[3].1, [0; 4]);
+    Ok(())
+}
+
+#[test]
 fn explicit_spaces_and_clipped_marks() -> Result<(), Error> {
     let mut layout = Layout::new((60, 50));
     for (s, x) in [("A", -2.), (" ", 3.), ("B", 8.), ("C", 80.)] {

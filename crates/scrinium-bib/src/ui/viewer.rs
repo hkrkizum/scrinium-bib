@@ -5,11 +5,6 @@ mod capture;
 mod selection;
 mod tiles;
 
-/// Run just the isolated decoder before starting GPUI.
-pub(crate) fn render_worker() {
-    renderer::child_main();
-}
-
 use crate::services::renderer::{self, RenderTarget};
 #[cfg(test)]
 use crate::services::renderer::{MAX_PIXELS, THUMBNAIL, pixel_size, preview_size};
@@ -738,14 +733,18 @@ fn text_hint(error: Option<Failure>, text: Option<&str>) -> &'static str {
     }
 }
 
-impl Failure {
+trait PdfFailureText {
+    fn message(self) -> &'static str;
+}
+
+impl PdfFailureText for Failure {
     fn message(self) -> &'static str {
         match self {
             Self::Missing => "pdf-missing",
             Self::TooLarge => "pdf-large",
             Self::Locked => "pdf-locked",
             Self::Damaged => "pdf-invalid",
-            Self::Stopped => "pdf-stopped",
+            Self::Stopped | Self::Worker => "pdf-stopped",
         }
     }
 }

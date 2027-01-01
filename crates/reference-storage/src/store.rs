@@ -95,7 +95,7 @@ impl LibraryFile {
 }
 
 #[cfg(unix)]
-type FileId = (u64, u64);
+type FileId = (u64, u64, Option<std::time::SystemTime>);
 #[cfg(windows)]
 type FileId = std::sync::Arc<same_file::Handle>;
 
@@ -105,7 +105,9 @@ fn file_id(db: &Path) -> std::io::Result<FileId> {
     // Do not open and close an extra descriptor: closing it could release
     // SQLite's process-wide POSIX record locks on this file.
     let m = db.metadata()?;
-    Ok((m.dev(), m.ino()))
+    // Inode numbers may immediately be reused after unlink. Birth time
+    // remains stable on writes and renames, unlike ctime.
+    Ok((m.dev(), m.ino(), m.created().ok()))
 }
 
 #[cfg(windows)]

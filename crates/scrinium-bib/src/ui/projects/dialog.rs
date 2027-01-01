@@ -1,7 +1,6 @@
 //! Opt in to a new or reviewed bibliography. Never edit the manuscript or its YAML.
-use super::{
-    Format, LibraryView, Path, PathBuf, label, store, style_clipboard, suggest_path, yaml,
-};
+use super::{Format, LibraryView, Path, PathBuf, label, store, style_clipboard};
+use crate::services::operations::formatting::quarto::{detect, suggest_path, yaml};
 use crate::ui::theme::{ACCENT, ERROR, TINT, rgb};
 use gpui::{Context, Entity, WeakEntity, Window, div, prelude::*, px};
 use gpui_kit::component::{
@@ -13,6 +12,9 @@ use gpui_kit::component::{
 };
 use std::cell::Cell;
 
+use crate::services::operations::projects::{
+    Decision, Registration, change_syntax, impact::Impact, page_locator,
+};
 mod impact;
 mod markers;
 use self::markers::MarkerFields;
@@ -43,7 +45,7 @@ struct Create {
     mode: Mode,
     editing: Option<store::Project>,
     markers: MarkerFields,
-    impact: Option<impact::Impact>,
+    impact: Option<Impact>,
     seed: Option<store::Seed>,
     candidates: Vec<PathBuf>,
     busy: bool,
@@ -303,43 +305,15 @@ impl Create {
         let mode = self.mode;
         let seed = self.seed.clone();
         let job = cx.background_spawn(async move {
-            if let Some(p) = editing {
-                if syntax != p.syntax {
-                    if let Some(review) = approved.filter(|i| i.syntax == syntax) {
-                        review
-                            .proof
-                            .check_current()
-                            .map_err(|_| "project-syntax-stale")?;
-                    } else {
-                        let review = impact::compare(&p.path, &p.syntax, syntax.clone())?;
-                        if !review.rows.is_empty() {
-                            return Ok(Decision::Impact(review));
-                        }
-                    }
-                }
-                return store::set_syntax(&db, &p, syntax).map(Decision::Done);
+            if let Some(project) = editing {
+                return change_syntax(&db, &project, syntax, approved);
             }
-            if mode == Mode::Manuscript {
-                return store::create_manuscript_with(&db, &name, &path, syntax)
-                    .map(Decision::Done);
-            }
-            if mode == Mode::New {
-                return store::create(&db, &name, &path, format).map(Decision::Done);
-            }
-            if let Some(seed) = seed {
-                return store::adopt(&db, &name, &path, format, &seed).map(Decision::Done);
-            }
-            if ["qmd", "yaml", "yml"]
-                .iter()
-                .any(|s| path.extension().is_some_and(|x| x.eq_ignore_ascii_case(s)))
-            {
-                return reference_citation::quarto::scan::candidates(&path)
-                    .ok()
-                    .filter(|paths| !paths.is_empty())
-                    .map(Decision::Choose)
-                    .ok_or("project-no-candidates");
-            }
-            store::inspect(&path, format).map(Decision::Confirm)
+            let request = match mode {
+                Mode::Manuscript => Registration::Manuscript(syntax),
+                Mode::Existing => Registration::Existing(format, seed),
+                Mode::New => Registration::New(format),
+            };
+            request.run(&db, &name, &path)
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = job.await;
@@ -416,12 +390,9 @@ impl Render for Create {
                         .h(px(156.))
                         .overflow_y_scroll()
                         .child(
-                            v_flex().gap_1().children(
-                                review
-                                    .rows
-                                    .iter()
-                                    .map(|change| div().flex_none().child(change.description())),
-                            ),
+                            v_flex().gap_1().children(review.rows.iter().map(|change| {
+                                div().flex_none().child(impact::description(change))
+                            })),
                         ),
                 );
         } else if self.mode == Mode::Manuscript {
@@ -775,7 +746,7 @@ impl LibraryView {
                                     if input.is_composing() {
                                         return;
                                     }
-                                    let Some(page) = super::page_locator(&input.value()) else {
+                                    let Some(page) = page_locator(&input.value()) else {
                                         window.push_notification(
                                             crate::ui::feedback::Toast::warning(label(
                                                 "project-invalid-page",
@@ -810,21 +781,6 @@ impl LibraryView {
     }
 }
 
-enum Decision {
-    Impact(impact::Impact),
-    Confirm(store::Seed),
-    Choose(Vec<PathBuf>),
-    Done(store::Catalog),
-}
-
-fn detect(path: &Path, format: Format) -> Format {
-    match path.extension() {
-        Some(ext) if ext.eq_ignore_ascii_case("bib") && format == Format::CslJson => Format::BibTex,
-        Some(ext) if ext.eq_ignore_ascii_case("json") => Format::CslJson,
-        _ => format,
-    }
-}
-
 impl Create {
     fn set_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = path.to_str() {
@@ -840,20 +796,5 @@ impl Create {
             self.error = Some("quarto-manual");
         }
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod locator_tests {
-    use super::super::page_locator;
-
-    #[test]
-    fn chapter_or_section_can_be_copied_without_injecting_other_citations() {
-        for locator in ["chap. 4", "sec. 2.1"] {
-            assert_eq!(page_locator(locator).as_deref(), Some(locator));
-        }
-        for invalid in ["sec. -1", "sec. 4; B", "chap. 4 | suffix=test", "sec. .."] {
-            assert!(page_locator(invalid).is_none());
-        }
     }
 }

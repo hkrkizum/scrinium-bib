@@ -3,46 +3,22 @@
 //! Undo verifies the bytes before taking the SQLite write lock.
 pub(crate) mod history;
 pub use self::history::Merge;
-use crate::index::{contradictory, identifiers};
 use crate::{
-    Result, SqliteStore, index,
+    Result, SqliteStore,
     migration::check_schema,
     records::{read_records, replace_in},
     writers,
 };
-use reference_application::EditOutcome;
-use reference_domain::{Bibliography, Reference, ReferenceId, reconcile};
+use reference_application::{
+    EditOutcome,
+    duplicates::{self, Groups, Signal},
+};
+pub use reference_domain::identity::Evidence;
+use reference_domain::{Bibliography, Reference, ReferenceId};
 use rusqlite::{Transaction, params};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 
 use self::history::STALE;
-
-/// Independent matching signals, including contradictory known identifiers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Evidence {
-    /// Matching normalized digital object identifiers.
-    pub doi: bool,
-    /// Matching nonempty PubMed identifiers.
-    pub pmid: bool,
-    /// Same normalized title and known year.
-    pub title_year: bool,
-    /// A known pair of identifiers disagrees. Consolidation is not allowed.
-    pub conflict: bool,
-}
-fn evidence(a: &Bibliography, b: &Bibliography) -> Evidence {
-    let left = reference_application::identifiers::identity(a);
-    let right = reference_application::identifiers::identity(b);
-    Evidence {
-        doi: !left.doi.is_empty() && left.doi == right.doi,
-        pmid: !left.pmid.is_empty() && left.pmid == right.pmid,
-        title_year: a.year.is_some()
-            && a.year == b.year
-            && !a.title.trim().is_empty()
-            && index::normalized(&a.title) == index::normalized(&b.title),
-        conflict: left.conflicts(&right),
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Links {
@@ -104,98 +80,32 @@ impl Pair {
     }
     /// Signals that caused this pair to be proposed.
     pub fn evidence(&self) -> Evidence {
-        evidence(&self.works[0].bibliography, &self.works[1].bibliography)
+        duplicates::evidence(&self.works)
     }
     /// A local dismissal expires on a change to either source's identifying fields.
     pub fn signature(&self) -> String {
-        let mut h = Sha256::new();
-        for w in &self.works {
-            let b = &w.bibliography;
-            h.update(w.id.0.to_le_bytes());
-            let (d, p) = identifiers(b);
-            h.update([u8::from(contradictory(b))]);
-            for v in [
-                w.citation_key.as_str(),
-                &d,
-                &p,
-                &index::normalized(&b.title),
-                &b.year.map(|y| y.to_string()).unwrap_or_default(),
-            ] {
-                h.update((v.len() as u64).to_le_bytes());
-                h.update(v.as_bytes());
-            }
-        }
-        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+        duplicates::signature(&self.works)
     }
     /// Preview how filling missing fields affects the surviving work.
     pub fn combined(&self, keep: ReferenceId) -> Option<Bibliography> {
-        let k = self.works.iter().position(|r| r.id == keep)?;
-        let proof = self.evidence();
-        if proof.conflict || !(proof.doi || proof.pmid || proof.title_year) {
-            return None;
-        }
-        Some(reconcile::fill_missing(
-            &self.works[k].bibliography,
-            &self.works[1 - k].bibliography,
-        ))
+        duplicates::combined(&self.works, keep)
     }
 }
 
-/// Groups of IDs, enumerated lazily to avoid allocating quadratic pair lists.
-pub struct Scan {
-    groups: Vec<Vec<i64>>,
-    i: usize,
-    j: usize,
-    // A work belongs to at most one group per signal (DOI, PMID, title/year).
-    // Remember completed group memberships instead of every visited pair.
-    seen: HashMap<i64, Vec<usize>>,
-}
+/// Resolve the next proposed pair against the live database.
+pub struct Scan(Groups);
 
 impl Scan {
-    /// Number of records sharing the current signal in the original scan.
+    /// Number of records sharing the current signal.
     pub fn group_len(&self) -> usize {
-        self.groups.last().map_or(0, Vec::len)
+        self.0.group_len()
     }
 
-    /// Skip every member of this group for this scan only, including any
-    /// lower-priority matches. Never enumerate all pairs in a large group.
+    /// Defer every member of this group for the current scan.
     pub fn defer_group(&mut self) {
-        if let Some(group) = self.groups.pop() {
-            let deferred = group.into_iter().collect::<std::collections::HashSet<_>>();
-            for pending in &mut self.groups {
-                pending.retain(|id| !deferred.contains(id));
-            }
-            self.i = 0;
-            self.j = 1;
-        }
+        self.0.defer_group()
     }
 
-    fn next_ids(&mut self) -> Option<[i64; 2]> {
-        while let Some(group) = self.groups.last() {
-            if self.j >= group.len() {
-                self.i += 1;
-                self.j = self.i + 1;
-            }
-            if self.i + 1 >= group.len() {
-                let group_id = self.groups.len();
-                for id in self.groups.pop()? {
-                    self.seen.entry(id).or_default().push(group_id);
-                }
-                self.i = 0;
-                self.j = 1;
-                continue;
-            }
-            let ids = [group[self.i], group[self.j]];
-            self.j += 1;
-            if let (Some(a), Some(b)) = (self.seen.get(&ids[0]), self.seen.get(&ids[1]))
-                && a.iter().any(|group| b.contains(group))
-            {
-                continue;
-            }
-            return Some(ids);
-        }
-        None
-    }
     /// Resolve a pair on the current snapshot, skipping removed or dismissed works.
     pub fn next_pair(
         &mut self,
@@ -203,12 +113,12 @@ impl Scan {
         excluded: &BTreeSet<String>,
     ) -> Result<Option<Pair>> {
         let tx = store.db.transaction()?;
-        while let Some(ids) = self.next_ids() {
+        while let Some(ids) = self.0.next_ids() {
             let Some(pair) = Pair::load(&tx, ids)? else {
                 continue;
             };
             let e = pair.evidence();
-            if (e.doi || e.pmid || e.title_year)
+            if e.proposed()
                 && pair.links.iter().all(|l| l.trash.is_none())
                 && !excluded.contains(&pair.signature())
             {
@@ -231,18 +141,19 @@ pub struct Undo {
 
 // Walk the three existing indexes in key/rowid order. Only a title
 // needs a year lookup. No ordered group_concat or text-encoded ID lists.
-const SIGNALS: [&str; 3] = [
-    "SELECT s.title,w.year,s.id FROM search_index s CROSS JOIN works w ON w.id=s.id
+fn signal_sql(signal: Signal) -> &'static str {
+    match signal {
+    Signal::TitleYear=>"SELECT s.title,w.year,s.id FROM search_index s CROSS JOIN works w ON w.id=s.id
      WHERE s.title>'' AND w.year IS NOT NULL AND s.id NOT IN (SELECT work_id FROM trash)
      ORDER BY s.title,s.id",
-    "SELECT pmid,0,id FROM search_index WHERE pmid>'' AND id NOT IN (SELECT work_id FROM trash)
+    Signal::Pmid=>"SELECT pmid,0,id FROM search_index WHERE pmid>'' AND id NOT IN (SELECT work_id FROM trash)
      ORDER BY pmid,id",
-    "SELECT doi,0,id FROM search_index WHERE doi>'' AND id NOT IN (SELECT work_id FROM trash)
+    Signal::Doi=>"SELECT doi,0,id FROM search_index WHERE doi>'' AND id NOT IN (SELECT work_id FROM trash)
      ORDER BY doi,id",
-];
+}
+}
 
 fn append_groups(tx: &Transaction<'_>, sql: &str, groups: &mut Vec<Vec<i64>>) -> Result<()> {
-    let first = groups.len();
     let mut statement = tx.prepare(sql)?;
     let mut rows = statement.query([])?;
     let mut previous = Vec::new();
@@ -273,8 +184,6 @@ fn append_groups(tx: &Transaction<'_>, sql: &str, groups: &mut Vec<Vec<i64>>) ->
         }
     }
     groups.extend(years.into_values().filter(|ids| ids.len() > 1));
-    // The cursor pops from the end: prefer the earliest work within a signal.
-    groups[first..].sort_unstable_by_key(|ids| std::cmp::Reverse(ids[0]));
     Ok(())
 }
 
@@ -292,17 +201,11 @@ impl SqliteStore {
     fn scan_groups(&mut self, titles: bool) -> Result<Scan> {
         let tx = self.db.transaction()?;
         crate::migration::sync_index(&tx)?;
-        let mut groups = Vec::new();
-        for sql in SIGNALS.into_iter().skip(usize::from(!titles)) {
-            append_groups(&tx, sql, &mut groups)?;
-        }
+        let groups = Groups::scan(titles, |signal, groups| {
+            append_groups(&tx, signal_sql(signal), groups)
+        })?;
         tx.commit()?;
-        Ok(Scan {
-            groups,
-            i: 0,
-            j: 1,
-            seen: HashMap::new(),
-        })
+        Ok(Scan(groups))
     }
 
     /// Fill the survivor's gaps, add memberships, reparent PDFs, and trash the

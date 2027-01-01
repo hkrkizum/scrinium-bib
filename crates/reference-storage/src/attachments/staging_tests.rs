@@ -4,7 +4,8 @@ use super::paths::managed_dir;
 use super::staging::copy_hook::on_copy;
 use super::*;
 use crate::transfer::{Action, apply, preview};
-use reference_import::Format;
+use reference_application::transfer::{Format, ImportedRecord, ParseError, Parser};
+use reference_domain::ReferenceKind;
 use std::{
     sync::{
         Arc,
@@ -12,6 +13,24 @@ use std::{
     },
     time::Duration,
 };
+
+// Exercise the copy boundary with a fixed decoder. Format adapters are tested separately.
+fn fixture(format: Format, bytes: &[u8]) -> std::result::Result<Vec<ImportedRecord>, ParseError> {
+    let mut row = ImportedRecord::new(
+        std::str::from_utf8(bytes).map_err(|_| ParseError::InvalidEncoding)?,
+        ReferenceKind::JournalArticle,
+    );
+    row.work.title = "Article".into();
+    row.attachments = match format {
+        Format::EndNoteXml => vec![
+            "internal-pdf://one.pdf".into(),
+            "internal-pdf://two.pdf".into(),
+        ],
+        Format::Ris => vec!["paper.pdf".into()],
+        _ => return Err(ParseError::Malformed),
+    };
+    Ok(vec![row])
+}
 
 fn seeded(root: &Path) -> Result<(SqliteStore, Connection)> {
     let path = root.join("library");
@@ -102,22 +121,22 @@ fn cancellation_during_import_copy_can_resume_without_duplicates() -> Result<()>
     let xml = root.join("rows.xml");
     fs::write(root.join("one.pdf"), b"%PDF-1.7 first")?;
     fs::write(root.join("two.pdf"), b"%PDF-1.7 second")?;
-    fs::write(
-        &xml,
-        r#"<xml><records><record>
-        <rec-number>1</rec-number><ref-type name="Journal Article"/>
-        <titles><title>Article</title></titles>
-        <urls><pdf-urls><url>internal-pdf://one.pdf</url>
-        <url>internal-pdf://two.pdf</url></pdf-urls></urls>
-        </record></records></xml>"#,
-    )?;
+    fs::write(&xml, "two attachments")?;
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
     on_copy(move || {
         flag.store(true, Ordering::Relaxed);
         Ok(())
     });
-    let plan = || preview(&db, &xml, Format::EndNoteXml, "source", Some(root));
+    let plan = || {
+        preview(
+            &db,
+            &xml,
+            Parser::new(Format::EndNoteXml, fixture),
+            "source",
+            Some(root),
+        )
+    };
     let stopped = apply(&db, &plan()?, &[Action::Insert], &cancel, |_| {})?;
     assert!(cancel.load(Ordering::Relaxed));
     assert_eq!(
@@ -170,12 +189,15 @@ fn changed_lineage_during_import_staging_keeps_the_managed_directory_empty() -> 
     let store = SqliteStore::open(&db)?;
     let other = Connection::open(&db)?;
     let input = root.join("paper.ris");
-    fs::write(
-        &input,
-        "TY  - JOUR\nTI  - Article\nL1  - paper.pdf\nER  -\n",
-    )?;
+    fs::write(&input, "one attachment")?;
     fs::write(root.join("paper.pdf"), b"%PDF-1.7 paper")?;
-    let plan = preview(&db, &input, Format::Ris, "source", Some(root))?;
+    let plan = preview(
+        &db,
+        &input,
+        Parser::new(Format::Ris, fixture),
+        "source",
+        Some(root),
+    )?;
     on_copy(move || {
         other.execute(
             "UPDATE scrinium_backup_lineage SET token=randomblob(16)",
@@ -271,5 +293,247 @@ fn managed_retirement_measures_two_writer_leases_and_a_concurrent_tag()
         "\nPERF_PDF_RETIRE {{\"hashes\":{hashes},\"bytes\":{},\"writer_us\":{leases:?},\"tag_us\":{tag_us}}}",
         hashes * sample.len()
     );
+    Ok(())
+}
+
+#[path = "../../../../tests/fixtures/interruption.rs"]
+mod interruption;
+
+fn two_file_plan(root: &Path) -> Result<crate::transfer::Preview> {
+    preview(
+        &root.join("library"),
+        &root.join("input.xml"),
+        Parser::new(Format::EndNoteXml, fixture),
+        "source",
+        Some(root),
+    )
+}
+
+#[test]
+fn process_exit_during_second_copy_preserves_first_receipt_and_releases_staging()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::transfer::{PendingIndex, history};
+    use reference_application::ReferenceStore;
+
+    let cancel = AtomicBool::new(false);
+    if interruption::child() {
+        let root = std::env::current_dir()?;
+        SqliteStore::open(root.join("library"))?;
+        // Both files fit in a single chunk. The first commit precedes the
+        // second callback; its sibling's staging lease is still held on exit.
+        on_copy(|| {
+            on_copy(|| {
+                interruption::stop_at("second-copy");
+                Ok(())
+            });
+            Ok(())
+        });
+        apply(
+            &root.join("library"),
+            &two_file_plan(&root)?,
+            &[Action::Insert],
+            &cancel,
+            |_| {},
+        )?;
+        return Err("both copies finished".into());
+    }
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library");
+    fs::write(root.join("input.xml"), "two attachments")?;
+    fs::write(root.join("one.pdf"), b"%PDF-1.7 first")?;
+    fs::write(root.join("two.pdf"), b"%PDF-1.7 second")?;
+    interruption::interrupt(root, "second-copy")?;
+    assert_eq!(fs::read_dir(root.join("library.files.pending"))?.count(), 1);
+    let store = SqliteStore::open_existing(&db)?;
+    assert_eq!(fs::read_dir(staging_dir(&store.db)?)?.count(), 0);
+    let work = store.list()?.remove(0);
+    let saved = store.attachments(work.id)?;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(fs::read(&saved[0].path)?, b"%PDF-1.7 first");
+    let stopped = history(&db)?.remove(0);
+    assert!(stopped.stopped);
+    assert_eq!(
+        (stopped.added, stopped.attached, stopped.missing),
+        (1, 1, 1)
+    );
+    assert_eq!(
+        PendingIndex::read(&db)?.batches().next(),
+        Some(stopped.batch)
+    );
+
+    fs::remove_file(root.join("one.pdf"))?;
+    let retry = two_file_plan(root)?.resume(stopped.batch)?;
+    assert!(retry.recheck_copy(0, 0));
+    fs::write(root.join("two.pdf"), b"%PDF-1.7 changed")?;
+    let resume = |p| apply(&db, p, &[Action::Keep], &cancel, |_| {});
+    assert!(matches!(
+        resume(&retry),
+        Err(StorageError::ImportAttachmentChanged { row: 0, slot: 1 })
+    ));
+    assert_eq!(store.attachments(work.id)?, saved);
+    assert_eq!(history(&db)?, std::slice::from_ref(&stopped));
+    let done = resume(&two_file_plan(root)?.resume(stopped.batch)?)?;
+    assert_eq!((done.attached, done.missing, done.reused), (2, 0, 1));
+    let files = store.attachments(work.id)?;
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0], saved[0]);
+    assert_eq!(fs::read(&files[1].path)?, b"%PDF-1.7 changed");
+    assert_eq!(fs::read_dir(managed_dir(&store.db)?)?.count(), 2);
+    assert_eq!(store.list()?, [work]);
+    assert!(two_file_plan(root)?.resume(done.batch).is_err());
+    Ok(())
+}
+
+#[test]
+fn failed_copy_receipt_rolls_back_the_attachment_and_its_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library");
+    let store = SqliteStore::open(&db)?;
+    let input = root.join("input.ris");
+    fs::write(&input, "one attachment")?;
+    fs::write(root.join("paper.pdf"), b"%PDF-1.7 paper")?;
+    let plan = preview(
+        &db,
+        &input,
+        Parser::new(Format::Ris, fixture),
+        "source",
+        Some(root),
+    )?;
+    store.db.execute_batch(
+        "CREATE TRIGGER stop_copy BEFORE UPDATE OF attached ON import_lines
+         WHEN NEW.attached>0 BEGIN SELECT RAISE(ABORT,'receipt failure'); END;",
+    )?;
+    assert!(
+        apply(
+            &db,
+            &plan,
+            &[Action::Insert],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err()
+    );
+    let stopped = crate::transfer::history(&db)?.remove(0);
+    assert_eq!(
+        (stopped.added, stopped.attached, stopped.missing),
+        (1, 0, 1)
+    );
+    assert!(store.attachments(ReferenceId(1))?.is_empty());
+    assert_eq!(fs::read_dir(managed_dir(&store.db)?)?.count(), 0);
+    assert_eq!(fs::read_dir(staging_dir(&store.db)?)?.count(), 0);
+    Ok(())
+}
+
+fn interrupt_keep(inherited: bool) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::transfer::history;
+
+    let cancel = AtomicBool::new(false);
+    if interruption::child() {
+        let root = std::env::current_dir()?;
+        let db = root.join("library");
+        let mut plan = two_file_plan(&root)?;
+        if inherited {
+            plan = plan.resume(history(&db)?[0].batch)?;
+        }
+        assert_eq!(plan.recheck_copy(0, 0), inherited);
+        // Only the second file needs copying. The first was rehashed.
+        on_copy(|| {
+            interruption::stop_at("after-verification");
+            Ok(())
+        });
+        apply(&db, &plan, &[Action::Keep], &cancel, |_| {})?;
+        return Err("both attachments finished".into());
+    }
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library");
+    let first = root.join("one.pdf");
+    fs::write(root.join("input.xml"), "two attachments")?;
+    fs::write(&first, b"%PDF-1.7 first")?;
+    let store = SqliteStore::open(&db)?;
+    let initial = apply(
+        &db,
+        &two_file_plan(root)?,
+        &[Action::Insert],
+        &cancel,
+        |_| {},
+    )?;
+    assert_eq!((initial.attached, initial.missing), (1, 1));
+    let saved = store.attachments(ReferenceId(1))?;
+    drop(store);
+
+    fs::write(root.join("two.pdf"), b"%PDF-1.7 second")?;
+    if inherited {
+        fs::remove_file(&first)?;
+    }
+    interruption::interrupt(root, "after-verification")?;
+    if !inherited {
+        fs::remove_file(&first)?;
+    }
+    let store = SqliteStore::open_existing(&db)?;
+    assert_eq!(store.attachments(ReferenceId(1))?, saved);
+    let stopped = history(&db)?.remove(0);
+    assert!(stopped.stopped);
+    assert_eq!(stopped.resumed_from, inherited.then_some(initial.batch));
+    let retry = two_file_plan(root)?.resume(stopped.batch)?;
+    let done = apply(&db, &retry, &[Action::Keep], &cancel, |_| {})?;
+    assert_eq!((done.attached, done.missing, done.reused), (2, 0, 1));
+    assert_eq!(
+        (stopped.attached, stopped.missing, stopped.reused),
+        (1, 1, usize::from(inherited))
+    );
+    let files = store.attachments(ReferenceId(1))?;
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0], saved[0]);
+    assert_eq!(fs::read(&files[1].path)?, b"%PDF-1.7 second");
+    assert_eq!(fs::read_dir(managed_dir(&store.db)?)?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn process_exit_after_keep_retains_verification_in_a_fresh_batch()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    interrupt_keep(false)
+}
+
+#[test]
+fn process_exit_after_resume_counts_a_reverified_copy_without_its_source()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    interrupt_keep(true)
+}
+
+#[test]
+fn matching_external_link_cannot_issue_a_managed_copy_receipt() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library");
+    let store = SqliteStore::open(&db)?;
+    let first = root.join("one.pdf");
+    fs::write(root.join("input.xml"), "two attachments")?;
+    fs::write(&first, b"%PDF-1.7 first")?;
+    let import = |action| {
+        apply(
+            &db,
+            &two_file_plan(root)?,
+            &[action],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+    };
+    import(Action::Insert)?;
+    // A link can have the same origin and bytes, but it is not a managed copy.
+    store.db.execute(
+        "UPDATE attachments SET mode='external',path=?1 WHERE origin='one.pdf'",
+        [text(&first)?],
+    )?;
+    let kept = import(Action::Keep)?;
+    assert_eq!((kept.attached, kept.missing, kept.reused), (0, 2, 0));
+    fs::remove_file(&first)?;
+    let retry = two_file_plan(root)?.resume(kept.batch)?;
+    assert!(!retry.recheck_copy(0, 0));
     Ok(())
 }

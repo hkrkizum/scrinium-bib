@@ -1,0 +1,23 @@
+---
+name: Bootstrap Nushell
+description: Verify a pinned Linux Nushell before Nix or Cargo is available
+runs:
+  using: composite
+  steps:
+    - name: Install verified Nushell
+      shell: bash
+      run: |
+        echo "SCRINIUM_CI_STARTED_UTC=$(date +%s)" >> "$GITHUB_ENV"
+        version=0.118.0
+        stem="nu-$version-x86_64-unknown-linux-gnu"
+        base=https://github.com/nushell/nushell/releases/download/$version
+        sha=914a5c3ba77a5c9395400247fd132de523b94026c16ff26921434a7ecd67c010
+        bin=$(mktemp -d "$RUNNER_TEMP/nu-XXXXXXXX")
+        cd "$bin"
+        curl --fail --location --proto '=https' --proto-redir '=https' \
+          --retry 3 --max-time 120 "$base/$stem.tar.gz" -o nu.tar.gz
+        echo "$sha  nu.tar.gz" | sha256sum --check
+        tar -xzf nu.tar.gz --strip-components=1 "$stem/nu"
+        test "$(./nu --version)" = "$version"
+        echo "$bin" >> "$GITHUB_PATH"
+        echo "Nushell $version ready in ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"

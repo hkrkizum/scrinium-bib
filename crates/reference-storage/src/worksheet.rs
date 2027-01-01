@@ -12,8 +12,8 @@ use reference_application::{ThemeEdit, WorksheetStore};
 use reference_domain::{
     research::{ProjectId, ProjectSpec, ReportId, ResearchEvent, ResearchProject},
     worksheet::{
-        Cell, Cells, Column, Evidence, Field, FieldId, FieldSpec, Observation, Revisions,
-        SavedEvidence, View, ViewSpec,
+        Cell, Cells, Evidence, Field, FieldId, FieldSpec, Observation, Revisions, SavedEvidence,
+        View, ViewSpec,
     },
 };
 use rusqlite::params_from_iter;
@@ -31,7 +31,7 @@ fn save_definition(
         let saved = fields::read(tx, project)?;
         for view in views::read(tx, project, &saved)? {
             let mut spec = view.spec.clone();
-            spec.columns.push((Column::Field(field.id), 160));
+            spec.add_field(field.id);
             views::save(tx, project, &saved, Some(&view), spec)?;
         }
     }
@@ -53,7 +53,10 @@ impl WorksheetStore for SqliteStore {
                 .map(|spec| fields::save(tx, project.id, None, spec.clone()))
                 .collect::<Result<Vec<_>>>()?;
             for view in views {
-                let layout = views::template(view.clone(), &saved)?;
+                let layout = view
+                    .clone()
+                    .bind_fields(&saved)
+                    .ok_or(Error::InvalidValue)?;
                 views::save(tx, project.id, &saved, None, layout)?;
             }
             research::enroll_in(tx, project.id, reports)?;
@@ -82,16 +85,7 @@ impl WorksheetStore for SqliteStore {
         edit: &ThemeEdit<'_>,
         expected: Option<&reference_domain::project::ProjectRevision>,
     ) -> Result<Field> {
-        use reference_domain::worksheet::FieldKind;
-        let ThemeEdit {
-            field,
-            name,
-            members,
-            label,
-            revisions,
-        } = *edit;
-        let name = name.trim();
-        if members.is_empty() || label.trim().is_empty() {
+        if !edit.valid_for(project) {
             return Err(Error::InvalidValue);
         }
         write(self, |tx| {
@@ -106,29 +100,13 @@ impl WorksheetStore for SqliteStore {
                     return Err(Error::Conflict);
                 }
             }
-            let field = match field {
-                Some(f)
-                    if f.project == project && f.spec.kind == FieldKind::Text && !f.spec.hidden =>
-                {
-                    f.clone()
-                }
-                Some(_) => return Err(Error::InvalidValue),
-                None => save_definition(tx, project, None, FieldSpec::new(name, FieldKind::Text))?,
+            let field = match edit.field {
+                Some(field) => field.clone(),
+                None => save_definition(tx, project, None, edit.new_field())?,
             };
-            for member in members {
-                cells::update(
-                    tx,
-                    member,
-                    &field,
-                    &Observation {
-                        value: Cell::Empty,
-                        revision: revisions
-                            .get(&(member.report, field.id))
-                            .copied()
-                            .unwrap_or_default(),
-                    },
-                    Cell::Value(label.trim().into()),
-                )?;
+            for member in edit.members {
+                let (expected, value) = edit.change(member.report, field.id);
+                cells::update(tx, member, &field, &expected, value)?;
             }
             Ok(field)
         })

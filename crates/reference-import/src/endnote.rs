@@ -1,7 +1,7 @@
 //! EndNote XML defaults are type-dependent. Preserve the original record even
 //! when a custom field can be mapped to a standard field.
 
-use crate::record::{ImportedRecord, ParseError, person};
+use crate::record::{FieldsExt, ImportedRecord, ParseError, person};
 use reference_domain::{Author, ReferenceKind};
 use roxmltree::{Document, Node, ParsingOptions};
 

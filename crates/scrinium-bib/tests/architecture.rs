@@ -102,37 +102,54 @@ fn local_rules_check_modules_even_in_inactive_and_inline_code() -> Result<()> {
 
 #[test]
 fn actual_mille_rules_reject_reverse_edges() -> Result<()> {
-    let rules = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")))?;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let rules = Rules::load(dir)?;
     for (origin, source) in [
         ("domain/form", "use reference_storage::SqliteStore;"),
         ("domain/form", "fn call() { crate::ui::start(); }"),
+        ("domain/form", "use reference_runtime::services;"),
+        ("ui/research/dashboard/groups", "use gpui::Context;"),
         (
-            "contracts/search",
-            "use crate::{policy::Mode, ui::LibraryView};",
+            "widgets/theme",
+            "fn theme() { let _ = crate::ui::view::ACCENT; }",
         ),
+    ] {
+        assert!(
+            !rules.check(origin, source)?.is_empty(),
+            "{origin}: {source}"
+        );
+    }
+    let rules = Rules::load(&dir.join("../reference-services"))?;
+    for (module, dependency) in [
+        ("contracts/search", "reference_storage"),
+        ("catalog", "reference_runtime"),
+        ("publication", "gpui"),
+        ("attachments", "reference_pdf"),
+        ("review", "reqwest"),
+    ] {
+        assert!(
+            !rules
+                .check(module, &format!("use {dependency}::Item;"))?
+                .is_empty()
+        );
+    }
+    let rules = Rules::load(&dir.join("../reference-runtime"))?;
+    for (origin, source) in [
         (
             "policy/order",
             "use super::super::services::worker as worker;",
         ),
         ("policy/mod", "fn run() { gpui::app(); }"),
-        ("services/worker", "pub use crate::ui::*;"),
-        (
-            "services/research/commands",
-            "use crate::ui::research::Desk;",
-        ),
+        ("services/worker", "pub use gpui::*;"),
+        ("services/research/commands", "use gpui::Context;"),
         (
             "contracts/research",
             "use crate::services::research::snapshot;",
         ),
-        ("ui/research/dashboard/groups", "use gpui::Context;"),
-        ("services/mod", "use crate::ui::LibraryView;"),
+        ("services/mod", "use reference_storage::SqliteStore;"),
         ("services/word_pages", "use super::word_documents::Output;"),
-        ("config/mod", "#[cfg(windows)] use crate::ui::theme;"),
+        ("config/mod", "#[cfg(windows)] use gpui::App;"),
         ("config/validation", "use reference_storage::SqliteStore;"),
-        (
-            "widgets/theme",
-            "fn theme() { let _ = crate::ui::view::ACCENT; }",
-        ),
     ] {
         assert!(
             !rules.check(origin, source)?.is_empty(),
@@ -173,6 +190,17 @@ fn local_mille_rules_reject_reverse_edges_across_workspaces() -> Result<()> {
         ("reference-word-docx", "package", "use crate::odt;"),
         ("reference-word-docx", "scan", "use crate::draft::Draft;"),
         ("reference-pdf", "types", "use crate::raster;"),
+        ("scrinium-e2e", "fixtures", "use crate::distribution;"),
+        (
+            "scrinium-e2e",
+            "distribution/windows_ui",
+            "use crate::pages;",
+        ),
+        (
+            "scrinium-e2e",
+            "distribution/windows_ui",
+            "use rusqlite::Connection;",
+        ),
     ] {
         let rules = Rules::load(&crates.join(name))?;
         assert!(
@@ -394,7 +422,19 @@ impl Rules {
                         path.join("::")
                     ));
                 }
-            } else if self.layers.iter().any(|l| l.external_allow.contains(root))
+            } else if (self.layers.iter().any(|l| l.external_allow.contains(root))
+                || matches!(
+                    root.as_str(),
+                    "reference_storage"
+                        | "reference_runtime"
+                        | "reference_inference"
+                        | "reference_import"
+                        | "reference_pdf"
+                        | "reference_services"
+                        | "gpui"
+                        | "gpui_kit"
+                        | "reqwest"
+                ))
                 && !origin.external_allow.contains(root)
             {
                 errors.push(format!("{module}: {} -> {root}", origin.name));

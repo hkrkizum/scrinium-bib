@@ -1,8 +1,5 @@
 //! Open the manager or format a snapshot directly from the library.
-use super::{
-    Catalog, Choice, LibraryView, Manager, Output, ReferenceId, catalog_dir, copy,
-    detail::render_selection, document, label, writing::Reload,
-};
+use super::{Choice, LibraryView, Manager, Output, ReferenceId, copy, label, writing::Reload};
 use gpui::{Bounds, Context, Window, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
@@ -176,14 +173,7 @@ impl LibraryView {
         let choice = self.style_choice();
         let snapshot = ids.clone();
         let selected = choice.clone();
-        let job = cx.background_spawn(async move {
-            let catalog = Catalog::open(catalog_dir()).map_err(|_| "styles-catalog")?;
-            let rendered = render_selection(&catalog, &db, &snapshot, &selected)?;
-            Ok((
-                document(&rendered, which).map_err(|_| "styles-failed")?,
-                !rendered.warnings.is_empty(),
-            ))
-        });
+        let job = cx.background_spawn(async move { selected.document(&db, &snapshot, which) });
         cx.spawn(async move |view, cx| {
             let result = job.await;
             // If the library has closed we must not overwrite the clipboard.

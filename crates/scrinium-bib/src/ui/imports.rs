@@ -3,7 +3,7 @@ mod profiles;
 mod reconcile;
 
 use crate::services::imports::{
-    Decisions, Impact, Lookup, Preview, PreviewRow, Reply, Request, choices, source_id,
+    Decisions, Format, Impact, Lookup, Preview, PreviewRow, Reply, Request, choices, source_id,
 };
 use crate::ui::theme::rgb;
 use gpui::{
@@ -19,7 +19,6 @@ use gpui_kit::component::{
 };
 use reference_application::transfer::{Action, Selections, Status, Summary};
 use reference_domain::{Author, Bibliography, ReferenceId};
-use reference_import::Format;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -1598,10 +1597,7 @@ mod tests {
             import_notice(&issues, false, Duration::ZERO, false, 2).ok_or("missing notice")?;
         assert_eq!(notice.0, "import-issues");
         assert!(notice.1.contains(&format!("{} 1", label("review-id-held"))));
-        let xml = "<record><title>Study</title><pmid>PMID: \u{ff10}123</pmid><doi>https://doi.org/10.1000/A?source=journal</doi></record>";
-        let mut work = reference_import::parse(Format::EndNoteXml, xml.as_bytes())?
-            .remove(0)
-            .work;
+        let mut work = crate::services::imports::identifier_fixture()?;
         let values = fields(&work);
         assert!(values.values().any(|value| value.contains("10.1000/a")));
         assert!(values.values().any(|value| value.contains("0123")));

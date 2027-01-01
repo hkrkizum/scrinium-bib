@@ -11,5 +11,6 @@ workspace = true
 [dependencies]
 reference-application = { path = "../reference-application" }
 reference-domain      = { path = "../reference-domain" }
+reference-services    = { path = "../reference-services" }
 reference-storage     = { path = "../reference-storage" }
 tempfile              = { default-features = false, version = "3" }

@@ -1,8 +1,9 @@
 //! Proof of each PDF already copied from an unfinished source row.
 //! A total count cannot tell which attachment succeeded. Older runs without
 //! this table keep the usual requirement to provide the source PDF again.
-use super::plan::{CONFLICT, Receipts};
+use super::plan::CONFLICT;
 use crate::{Attachment, Result, attachments::CopyReceipt};
+use reference_domain::transfer::Retry;
 use rusqlite::{Connection, Transaction, params};
 
 const HELD: &str = "CREATE TABLE scrinium_import_held (
@@ -45,7 +46,7 @@ pub(super) fn read(
     db: &Connection,
     batch: i64,
     position: usize,
-    found: &mut Receipts,
+    found: &mut Retry<CopyReceipt>,
 ) -> Result<()> {
     let mut query = db.prepare_cached(
         "SELECT slot,attachment,sha256 FROM scrinium_import_copies WHERE batch=?1 AND position=?2",
@@ -53,12 +54,60 @@ pub(super) fn read(
     let mut rows = query.query(params![batch, position as i64])?;
     while let Some(row) = rows.next()? {
         let slot = row.get::<_, u32>(0)? as usize;
-        // The lineage is read newest first. Only fill absent slots.
-        found.entry((position, slot)).or_insert(CopyReceipt {
-            id: row.get(1)?,
-            sha: row.get(2)?,
-        });
+        found.inherit(
+            position,
+            slot,
+            CopyReceipt {
+                id: row.get(1)?,
+                sha: row.get(2)?,
+            },
+        );
     }
+    Ok(())
+}
+
+// Commit the count and proof with publication or verification of the
+// managed file. On restart the source files may no longer be available.
+pub(super) fn published(
+    tx: &Transaction<'_>,
+    batch: i64,
+    position: i64,
+    slot: usize,
+    receipt: CopyReceipt,
+    reused: bool,
+) -> Result<()> {
+    let remaining: i64 = tx.query_row(
+        "UPDATE import_lines SET attached=attached+1, missing=missing-1
+         WHERE batch=?1 AND position=?2 AND missing>0 RETURNING missing",
+        (batch, position),
+        |row| row.get(0),
+    )?;
+    if remaining > 0 || reused {
+        insert(tx, batch, position, slot, &receipt, reused)?;
+    }
+    Ok(())
+}
+
+fn insert(
+    tx: &Transaction<'_>,
+    batch: i64,
+    position: i64,
+    slot: usize,
+    receipt: &CopyReceipt,
+    reused: bool,
+) -> Result<()> {
+    if !installed(tx)? {
+        tx.execute_batch(SCHEMA)?;
+    }
+    tx.prepare_cached("INSERT INTO scrinium_import_copies VALUES(?1,?2,?3,?4,?5,?6)")?
+        .execute(params![
+            batch,
+            position,
+            slot as i64,
+            receipt.id,
+            receipt.sha,
+            reused
+        ])?;
     Ok(())
 }
 
@@ -91,26 +140,18 @@ impl Completed {
         position: i64,
         expected: usize,
     ) -> Result<()> {
-        // Normal complete imports need neither a new table nor duplicate hashes.
+        // Replace provisional receipts with the final set. Completed rows
+        // only retain the receipts needed to count reused copies.
+        if installed(tx)? {
+            tx.execute(
+                "DELETE FROM scrinium_import_copies WHERE batch=?1 AND position=?2",
+                (batch, position),
+            )?;
+        }
         let partial = self.count() < expected;
-        if self.0.is_empty() || (!partial && !self.0.iter().any(|entry| entry.2)) {
-            return Ok(());
-        }
-        if !installed(tx)? {
-            tx.execute_batch(SCHEMA)?;
-        }
-        let mut insert =
-            tx.prepare_cached("INSERT INTO scrinium_import_copies VALUES(?1,?2,?3,?4,?5,?6)")?;
         for (slot, receipt, reused) in &self.0 {
             if partial || *reused {
-                insert.execute(params![
-                    batch,
-                    position,
-                    *slot as i64,
-                    receipt.id,
-                    receipt.sha,
-                    reused
-                ])?;
+                insert(tx, batch, position, *slot, receipt, *reused)?;
             }
         }
         Ok(())

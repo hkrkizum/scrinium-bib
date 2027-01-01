@@ -22,6 +22,7 @@ external_allow = [
   "reference_application",
   "reference_domain",
   "reference_storage",
+  "reference_services",
   "tempfile",
 ]
 external_mode = "opt-in"

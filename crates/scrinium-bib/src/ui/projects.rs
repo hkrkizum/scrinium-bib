@@ -7,12 +7,13 @@ mod repair;
 #[cfg(test)]
 mod tests;
 
+use crate::services::operations::formatting::quarto::project_yaml;
 use crate::services::publishing::projects as store;
 use crate::ui::{
     LibraryView, ReferenceId,
     contracts::{ProjectCopy, PublishRequest},
     style_clipboard,
-    styles::{suggest_path, text::label},
+    styles::text::label,
     worker::Command,
 };
 use crate::widgets::disclosure::Disclosure;
@@ -28,34 +29,6 @@ use gpui_kit::{
 };
 use reference_citation::quarto::Format;
 use std::path::{Path, PathBuf};
-
-/// Use a sibling file in the usual case. Quoted JSON strings are valid YAML
-/// scalars even for filenames starting with a YAML directive or containing '#'.
-fn yaml(path: &Path) -> Option<String> {
-    let suffix = path.extension()?;
-    if !suffix.eq_ignore_ascii_case("json") && !suffix.eq_ignore_ascii_case("bib") {
-        return None;
-    }
-    let name = path.file_name()?.to_str()?;
-    let value = if name.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    {
-        name.to_string()
-    } else {
-        serde_json::to_string(name).ok()?
-    };
-    Some(format!("bibliography: {value}"))
-}
-
-fn project_yaml(path: &Path, labeled: bool) -> Option<String> {
-    let mut setup = yaml(path)?;
-    if labeled {
-        setup.push_str("\nfilters: [scrinium.lua]");
-    }
-    Some(setup)
-}
 
 // Owned by the active repair dialog or its one pending approval. Never persisted.
 #[derive(Default)]
@@ -73,6 +46,7 @@ pub(super) struct Writing {
     error: Option<&'static str>,
     changing: bool,
     pending: usize,
+    reload_due: bool,
     showing: Option<String>,
     review: Option<(store::Review, Option<Submission>)>,
     waiting: Vec<String>,
@@ -87,6 +61,22 @@ impl Writing {
         self.changing || self.pending > 0
     }
 
+    fn take_reload(&mut self) -> bool {
+        !self.busy() && std::mem::take(&mut self.reload_due)
+    }
+
+    // A partial batch says nothing about pending reviews in other projects.
+    pub(super) fn project_checked(&mut self, path: &Path, pending: bool) -> bool {
+        let Some(project) = self.catalog.projects.iter().find(|p| p.path == path) else {
+            return false;
+        };
+        self.waiting.retain(|name| name != &project.name);
+        if pending {
+            self.waiting.push(project.name.clone());
+        }
+        true
+    }
+
     fn accept(&mut self, catalog: store::Catalog) {
         self.review = None;
         self.message = None;
@@ -94,6 +84,25 @@ impl Writing {
         self.check_keys = None;
         self.catalog = catalog;
         self.error = None;
+    }
+
+    fn reloaded(&mut self, catalog: store::Catalog) {
+        // A background check may finish while the user reviews another project.
+        // Keep that review and its submission inputs together for this revision.
+        let review = self
+            .review
+            .take()
+            .filter(|(review, _)| catalog.projects.contains(&review.before));
+        if self
+            .displayed()
+            .is_some_and(|old| catalog.projects.contains(old))
+        {
+            self.catalog = catalog;
+            self.error = None;
+        } else {
+            self.accept(catalog);
+        }
+        self.review = review;
     }
 }
 
@@ -111,13 +120,33 @@ impl LibraryView {
     }
 
     pub(super) fn load_projects(&mut self, cx: &mut Context<Self>) {
-        self.change_project(None, true, cx);
+        self.writing.reload_due = true;
+        self.reload_projects_if_idle(cx);
+    }
+
+    pub(super) fn initial_project_load(&mut self, cx: &mut Context<Self>) -> gpui::Task<()> {
+        self.project_task(None, true, cx)
+    }
+
+    fn reload_projects_if_idle(&mut self, cx: &mut Context<Self>) {
+        if self.writing.take_reload() {
+            self.change_project(None, true, cx);
+        }
     }
 
     fn change_project(&mut self, name: Option<String>, reload: bool, cx: &mut Context<Self>) {
         if self.writing.busy() {
             return;
         }
+        self.project_task(name, reload, cx).detach();
+    }
+
+    fn project_task(
+        &mut self,
+        name: Option<String>,
+        reload: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<()> {
         self.writing.changing = true;
         let db = self.database.clone();
         let job = cx.background_spawn(async move {
@@ -127,28 +156,27 @@ impl LibraryView {
                 store::select(&db, name.as_deref())
             }
         });
+        cx.notify();
         cx.spawn(async move |view, cx| {
             let result = job.await;
             // A closed library must not apply the result to the next library.
             let _ = view.update(cx, |this, cx| {
                 this.writing.changing = false;
                 match result {
+                    Ok(catalog) if reload => this.writing.reloaded(catalog),
                     Ok(catalog) => {
                         this.writing.accept(catalog);
-                        if !reload {
-                            this.results.notice = Some("project-switched");
-                        }
+                        this.results.notice = Some("project-switched");
                     }
                     Err(key) => {
                         this.writing.error = Some(key);
                         this.results.notice = Some(key);
                     }
                 }
+                this.reload_projects_if_idle(cx);
                 cx.notify();
             });
         })
-        .detach();
-        cx.notify();
     }
 
     /// Return false only in explicit clipboard-only mode. A failed project
@@ -175,8 +203,14 @@ impl LibraryView {
         let Some(target) = self.writing.catalog.active.clone() else {
             return false;
         };
+        let Some(worker) = &self.worker else {
+            self.results.notice = Some("action-failed");
+            cx.notify();
+            return true;
+        };
         let request = ProjectCopy {
             publication: PublishRequest {
+                session: worker.publication_session(),
                 db: self.database.clone(),
                 target,
                 ids,
@@ -255,6 +289,7 @@ impl LibraryView {
             // Obsolete feedback must not replace a newer action's notice.
             Err(_) => {}
         }
+        self.reload_projects_if_idle(cx);
         cx.notify();
     }
 
@@ -492,26 +527,4 @@ impl LibraryView {
                 )
             })
     }
-}
-
-fn page_locator(page: &str) -> Option<String> {
-    let page = page.trim();
-    if reference_word_docx::draft::valid_locator(page) {
-        return Some(page.to_string());
-    }
-    let mut pages = page.split(['-', '\u{2013}']);
-    let first = pages.next()?.trim().parse::<u32>().ok()?;
-    if first == 0 {
-        return None;
-    }
-    let locator = if let Some(last) = pages.next() {
-        let last = last.trim().parse::<u32>().ok()?;
-        if last < first || pages.next().is_some() {
-            return None;
-        }
-        format!("pp. {first}-{last}")
-    } else {
-        format!("p. {first}")
-    };
-    Some(locator)
 }

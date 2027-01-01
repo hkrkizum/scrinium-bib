@@ -2,21 +2,17 @@
 name: Build
 "on":
   push:
-    # Development branches run on PRs, not again on every push.
     branches: [main]
     tags: ["v*"]
   pull_request:
+  merge_group:
   workflow_dispatch:
     inputs:
       release_test:
-        description: "Test main artifact reuse or rebuild without publishing"
+        description: "Test Full artifact reuse or rebuild without publishing"
         type: choice
         options: [none, reuse, fallback]
         default: none
-      last_commit:
-        description: "Only check changes in the last commit (branches only)"
-        type: boolean
-        default: false
       compare_e2e:
         description: "Also run desktop tests serially for timing comparison"
         type: boolean
@@ -26,14 +22,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
-env:
-  CARGO_BUILD_JOBS: 2
-  CARGO_TERM_COLOR: always
 jobs:
   changes:
     if: github.event.deleted != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
@@ -41,23 +34,26 @@ jobs:
       source: ${{ steps.release.outputs.source }}
       ids: ${{ steps.release.outputs.ids }}
       scope: ${{ steps.diff.outputs.scope }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      # A merged PR's first parent is the base; no history or API token needed.
+      # Compare the PR merge tree or the complete main push against its base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
-      # Validate before looking up a previous build, even when QA is reused.
-      - name: Check workspace, installer and distribution versions
-        run: python3 -B scripts/release_version.py check
+      - uses: ./.github/actions/nu
+      - id: version
+        name: Check workspace, installer and distribution versions
+        run: |
+          version=$(nu --no-config-file \
+            scripts/release/release_version.nu check)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: diff
         name: Classify the tested changes
         env:
           BASE_SHA: >-
             ${{ github.event.pull_request.base.sha || github.event.before }}
-          LAST_COMMIT: >-
-            ${{ inputs.last_commit && inputs.release_test == 'none' }}
-        run: python3 -B tests/ci_scope.py
+        run: nu --no-config-file scripts/ci/scope.nu ci
       - id: release
         name: Look up fully tested artifacts from main
         if: >-
@@ -67,108 +63,91 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TEST: ${{ inputs.release_test }}
-        run: python3 -B tests/ci_release.py
+        run: nu --no-config-file scripts/ci/release.nu plan
   checks:
     needs: changes
     if: needs.changes.outputs.source == ''
     env:
       SCOPE: ${{ needs.changes.outputs.scope }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
+    outputs:
+      ids: ${{ steps.evidence.outputs.ids }}
     steps:
-      # actions/checkout v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Check changeset policy, documentation links and practice files
-        run: |
-          python3 -B tests/test_ci_scope.py
-          python3 -B tests/test_ci_release.py
-          python3 -B tests/test_documentation.py
-      - name: Lint manuals without a development shell
-        if: env.SCOPE == 'docs'
-        shell: bash
-        run: |
-          git ls-files -z -- README.md AGENTS.md 'docs/*.md' |
-            xargs -0 -n1 -P2 python3 -B \
-            .agents/skills/yomiyasu/scripts/yomiyasu_lint.py --fail-on error --
       - uses: ./.github/actions/setup
-        if: env.SCOPE != 'docs'
         with:
           profile: desktop
-          lane: ${{ env.SCOPE == 'full' && 'desktop' || env.SCOPE }}
-      - name: Check formatting, lints, tests, dependency policy and architecture
-        if: env.SCOPE != 'docs'
+          lane: desktop
+      - name: Prepare QA in the pinned desktop environment
         run: |
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
-          nix develop --no-update-lock-file "$FLAKE#desktop" -c mise run QA-full
-      - name: Check isolated DOCX and PDF comparison tools
-        if: >-
-          env.SCOPE == 'compare' || env.SCOPE == 'desktop' ||
-          env.SCOPE == 'full'
+      - name: Start isolated check ledger
+        run: nu --no-config-file scripts/ci/evidence.nu start
+      - id: fast
+        if: env.SCOPE == 'fast'
+        name: Fast checks
         run: >-
           nix develop --no-update-lock-file "$FLAKE#desktop"
-          -c mise run compare:check
-      - name: Install Pandoc and Japanese fonts for document tests
-        if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
+          -c mise run -j 1 qa:fast
+      - name: Install Japanese fonts and Pandoc
+        if: env.SCOPE == 'full'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk pandoc
-      - name: Check Quarto bibliography semantics and render HTML and DOCX
-        if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
-        run: |
-          nix develop --no-update-lock-file "$FLAKE#desktop" \
-            -c cargo build --locked -p reference-citation \
-            --example quarto_fixture
-          python3 -B tests/test_quarto.py \
-            target/debug/examples/quarto_fixture --pandoc
-      - name: Test the desktop app and embedded PDF viewer
-        if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
+      - id: full
+        name: Full checks including both desktop suites and short measurements
+        if: env.SCOPE == 'full'
+        env:
+          SCRINIUM_E2E_JOBS: "2"
         run: >-
           nix develop --no-update-lock-file "$FLAKE#desktop"
-          -c mise run library:check
-      - name: Exercise the native library on isolated X servers
-        if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
-        env:
-          COMPARE_E2E: ${{ inputs.compare_e2e }}
-        run: |
-          workers=(2)
-          if [[ "$COMPARE_E2E" == true ]]; then
-            # Alternate the order so the same mode does not always run first.
-            workers=(1 2)
-            if (( GITHUB_RUN_NUMBER % 2 == 0 )); then workers=(2 1); fi
-          fi
-          status=0
-          for jobs in "${workers[@]}"; do
-            nix develop --no-update-lock-file "$FLAKE#desktop" \
-              -c env SCRINIUM_E2E_JOBS="$jobs" mise run library:e2e || status=1
-          done
-          exit "$status"
-      - name: Verify desktop lifecycle
-        timeout-minutes: 5
+          -c mise run -j 1 qa:full
+      # Only immutable upstream archives and model inputs are cacheable.
+      # actions/cache v6.1.0
+      - id: external-cache
+        if: env.SCOPE == 'full'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: target/qa-external
+          key: qa-external-linux-x64-${{ hashFiles('qa/external.toml') }}
+      - id: external
+        name: Verify pinned Quarto and RTen inputs and exercise the candidate
+        if: env.SCOPE == 'full'
+        run: >-
+          nix develop --no-update-lock-file "$FLAKE#desktop"
+          -c mise run qa:external
+      - name: Save validated assets on main
         if: >-
-          github.repository == 'hkrkizum/scrinium-bib' &&
-          github.event.repository.visibility == 'public' &&
-          (env.SCOPE == 'desktop' || env.SCOPE == 'full') &&
-          (github.event_name == 'pull_request' ||
-          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-          (github.event_name == 'workflow_dispatch' &&
-          github.ref_type == 'branch' &&
-          inputs.compare_e2e && inputs.release_test == 'none'))
+          env.SCOPE == 'full' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          steps.external-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: target/qa-external
+          key: ${{ steps.external-cache.outputs.cache-primary-key }}
+      - id: evidence
+        if: always()
+        name: Reconcile completed check IDs
+        run: nu --no-config-file scripts/ci/evidence.nu checks
+      - name: Additional serial desktop comparison
+        if: env.SCOPE == 'full' && inputs.compare_e2e
         env:
-          SCRINIUM_PERF_PREPARED: "1"
+          SCRINIUM_E2E_JOBS: "1"
         run: >-
           nix develop --no-update-lock-file "$FLAKE#desktop"
-          -c mise run perf:quick
+          -c env -u SCRINIUM_QA_EVIDENCE mise run qa:e2e
       - name: Save desktop test diagnostics
-        if: failure() && (env.SCOPE == 'desktop' || env.SCOPE == 'full')
-        # actions/upload-artifact v7.0.2
+        if: failure() && env.SCOPE == 'full'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: e2e-failure-${{ github.run_attempt }}
           path: |
-            target/e2e/*/*.log
-            target/e2e/*/*.png
+            target/e2e/**/*.log
+            target/e2e/**/*.png
           if-no-files-found: ignore
           retention-days: 7
   package:
@@ -182,13 +161,11 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux, windows]
-    env:
-      CARGO_BUILD_JOBS: 4
+    outputs:
+      linux: ${{ steps.receipt.outputs.linux }}
+      windows: ${{ steps.receipt.outputs.windows }}
     steps:
-      # actions/checkout v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
+      - *checkout
       - uses: ./.github/actions/setup
         with:
           profile: cross
@@ -199,15 +176,30 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config curl xz-utils libxcb1
-      - name: Build, extract and verify the cargo-dist archive
+      - id: dist
+        name: Build, extract and verify the cargo-dist archive
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
           nix develop --no-update-lock-file "$FLAKE#cross" -c mise trust
           nix develop --no-update-lock-file "$FLAKE#cross" \
             -c mise run "dist:$PLATFORM"
-      # actions/upload-artifact v7.0.2
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: helper
+        name: Build the separate verification program
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          nix develop --no-update-lock-file "$FLAKE#cross" \
+            -c nu --no-config-file tests/distribution/helper.nu "$PLATFORM"
+      - id: qa-helper
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: distribution-qa-${{ matrix.platform }}
+          path: target/distribution-qa/*
+          if-no-files-found: error
+          retention-days: 7
+      - id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: scrinium-bib-${{ matrix.platform }}-x64
           if-no-files-found: error
@@ -218,6 +210,15 @@ jobs:
             target/distrib/*.zip
             target/distrib/*.tar.gz
             target/distrib/*.sha256
+      - id: receipt
+        env:
+          DIST: ${{ steps.dist.outcome }}
+          PLATFORM: ${{ matrix.platform }}
+          ARTIFACT: ${{ steps.archive.outputs.artifact-id }}
+        run: |
+          test "$DIST" = success
+          test -n "$ARTIFACT"
+          echo "$PLATFORM=$ARTIFACT" >> "$GITHUB_OUTPUT"
   linux:
     needs: package
     runs-on: ubuntu-24.04
@@ -226,26 +227,34 @@ jobs:
       fail-fast: false
       matrix:
         ubuntu: ["22.04", "24.04"]
+    outputs:
+      jammy: ${{ steps.runtime.outputs.jammy }}
+      noble: ${{ steps.runtime.outputs.noble }}
     # No compiler, Nix environment or desktop stack from the build host.
     container: ubuntu:${{ matrix.ubuntu }}
     steps:
-      # actions/checkout v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      # actions/download-artifact v8.0.2
+      - *checkout
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: scrinium-bib-linux-x64
+          artifact-ids: ${{ needs.package.outputs.linux }}
+          merge-multiple: true
+          digest-mismatch: error
+      - id: qa-helper
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: distribution-qa-linux
+          path: target/distribution-qa
+          digest-mismatch: error
       - name: Install runtime libraries and a private software display
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            python3 xvfb xauth xdotool fonts-noto-cjk libfontconfig1 \
+            xvfb xauth xdotool fonts-noto-cjk libfontconfig1 \
             libwayland-client0 libvulkan1 libegl1 mesa-vulkan-drivers
-      - name: Launch the verified Linux release and dismiss the chooser
+      - id: runtime
+        name: Launch the verified Linux release and dismiss the chooser
         run: |
           stem=scrinium-bib-x86_64-unknown-linux-gnu
           sha256sum --check "$stem.tar.gz.sha256"
@@ -253,112 +262,132 @@ jobs:
           set -- /usr/share/vulkan/icd.d/lvp_icd*.json
           test -f "$1"
           export VK_ICD_FILENAMES="$1"
+          qa=target/distribution-qa
+          chmod +x target/distribution-qa/desktop-qa
           timeout 90s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
-            python3 -B tests/test_linux_startup.py "$stem/scrinium-bib"
+            "$qa"/desktop-qa distribution linux "$stem/scrinium-bib"
+          . /etc/os-release
+          echo "$VERSION_CODENAME=$VERSION_ID" >> "$GITHUB_OUTPUT"
   windows:
     needs: package
     runs-on: windows-2025
     timeout-minutes: 10
+    outputs:
+      startup: ${{ steps.startup.outputs.result }}
+      installer: ${{ steps.installer.outputs.result }}
     steps:
-      # actions/checkout v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      # actions/download-artifact v8.0.2
+      - *checkout
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: scrinium-bib-windows-x64
-      - name: Exercise the Windows app and PDF renderer
+          artifact-ids: ${{ needs.package.outputs.windows }}
+          merge-multiple: true
+          digest-mismatch: error
+      - id: qa-helper
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: distribution-qa-windows
+          path: target/distribution-qa
+          digest-mismatch: error
+      - id: startup
+        name: Exercise the Windows app and PDF renderer
         env:
           SCRINIUM_TEST_STYLE_CLIPBOARD: "1"
         shell: bash
         run: |
           sha256sum --check ./*.zip.sha256
-          python -m zipfile -e ./*.zip package
-          python tests/test_distribution.py package
-          python tests/windows_startup.py package/scrinium-bib.exe
-      - name: Verify user install, reinstall and safe removal
+          mkdir package
+          C:/Windows/System32/tar.exe -xf ./*.zip -C package
+          qa=target/distribution-qa
+          "$qa"/desktop-qa.exe distribution bundle package
+          "$qa"/desktop-qa.exe distribution windows package/scrinium-bib.exe
+          echo "result=success" >> "$GITHUB_OUTPUT"
+      - id: installer
+        name: Verify user install, reinstall and safe removal
         shell: bash
         run: |
           setup=scrinium-bib-x86_64-pc-windows-gnu-setup.exe
           sha256sum --check "$setup.sha256"
-          python tests/test_windows_installer.py "$setup" package
+          qa=target/distribution-qa
+          "$qa"/desktop-qa.exe distribution installer "$setup" package
+          echo "result=success" >> "$GITHUB_OUTPUT"
+  complete:
+    name: QA complete
+    needs: [changes, checks, package, linux, windows]
+    if: always() && github.event.deleted != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      scope: ${{ steps.verify.outputs.scope }}
+      ids: ${{ steps.verify.outputs.ids }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/nu
+      - id: verify
+        name: Verify all required checks and matrix environments
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RELEASE_TEST: ${{ inputs.release_test }}
+        run: nu --no-config-file scripts/ci/evidence.nu complete
+      - name: Record Full evidence for promotion
+        if: >-
+          steps.verify.outputs.scope == 'full' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: qa-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qa-evidence.json
+          if-no-files-found: error
+          retention-days: 14
   release-test:
-    needs: &release-needs [changes, checks, package, linux, windows]
+    needs: [changes, complete]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' &&
+      always() && !cancelled() && needs.complete.result == 'success' &&
       github.event_name == 'workflow_dispatch' &&
-      ((inputs.release_test == 'reuse' && needs.changes.outputs.source != '') ||
-      (inputs.release_test == 'fallback' && needs.changes.outputs.source == ''
-      && needs.checks.result == 'success' && needs.package.result == 'success'
-      && needs.linux.result == 'success' && needs.windows.result == 'success'))
+      ((inputs.release_test == 'reuse' &&
+      needs.complete.outputs.scope == 'reused') ||
+      (inputs.release_test == 'fallback' &&
+      needs.complete.outputs.scope == 'full'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: read
       contents: read
     steps:
+      - *checkout
+      - uses: ./.github/actions/nu
       - &download
-        # actions/download-artifact v8.0.2 selects exact IDs when provided.
+        id: download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
           run-id: ${{ needs.changes.outputs.source || github.run_id }}
-          artifact-ids: ${{ needs.changes.outputs.ids }}
-          pattern: scrinium-bib-*-x64
+          artifact-ids: ${{ needs.complete.outputs.ids }}
           merge-multiple: true
           digest-mismatch: error
-      - &verify
-        name: Verify all release files and their checksums
-        run: |
-          files=(
-            scrinium-bib-x86_64-pc-windows-gnu.zip
-            scrinium-bib-x86_64-pc-windows-gnu-setup.exe
-            scrinium-bib-x86_64-unknown-linux-gnu.tar.gz
-          )
-          for file in "${files[@]}"; do
-            test -s "$file"
-            hash=$(sha256sum "$file" | cut -d' ' -f1)
-            line=$(cat "$file.sha256")
-            [[ "$line" == "$hash  $file" || "$line" == "$hash *$file" ]]
-            echo "$file: OK"
-          done
+          path: release-files
+      - name: Verify all release files and their checksums
+        env:
+          RELEASE_TEST: ${{ inputs.release_test }}
+        run: nu --no-config-file scripts/ci/release.nu verify
   publish:
-    needs: *release-needs
+    needs: [changes, complete]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' &&
+      always() && !cancelled() && needs.complete.result == 'success' &&
+      github.repository == 'hkrkizum/scrinium-bib' &&
       github.event_name == 'push' && github.event.deleted != true &&
       startsWith(github.ref, 'refs/tags/v') &&
-      (needs.changes.outputs.source != '' ||
-      (needs.checks.result == 'success' && needs.package.result == 'success'
-      && needs.linux.result == 'success' && needs.windows.result == 'success'))
+      (needs.complete.outputs.scope == 'full' ||
+      needs.complete.outputs.scope == 'reused')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: read
       contents: write
     steps:
+      - *checkout
+      - uses: ./.github/actions/nu
       - *download
-      - *verify
-      - name: Release a verified tag from main
+      - name: Verify checksums, recheck ancestry and publish the tag
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          repo="$GITHUB_REPOSITORY"
-          base=$(gh api "repos/$repo/compare/$GITHUB_SHA...main" \
-            --jq '.merge_base_commit.sha')
-          test "$base" = "$GITHUB_SHA"
-          win=scrinium-bib-x86_64-pc-windows-gnu.zip
-          setup=scrinium-bib-x86_64-pc-windows-gnu-setup.exe
-          linux=scrinium-bib-x86_64-unknown-linux-gnu.tar.gz
-          flags=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            flags+=(--prerelease)
-          fi
-          # Resolve lightweight and annotated tags again after the build.
-          tag_sha=$(gh api "repos/$repo/commits/$GITHUB_REF" --jq .sha)
-          test "$tag_sha" = "$GITHUB_SHA"
-          gh release create "$GITHUB_REF_NAME" --repo "$repo" \
-            --verify-tag --generate-notes "${flags[@]}" \
-            "$win" "$win.sha256" "$setup" "$setup.sha256" \
-            "$linux" "$linux.sha256"
+        run: nu --no-config-file scripts/ci/release.nu publish

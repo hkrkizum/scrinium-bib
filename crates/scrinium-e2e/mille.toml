@@ -1,0 +1,153 @@
+[project]
+languages = ["rust"]
+name      = "scrinium-e2e"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["nix", "tempfile"]
+external_mode   = "opt-in"
+name            = "environment"
+paths           = ["src/environment.rs"]
+
+[[layers]]
+allow           = ["environment"]
+dependency_mode = "opt-in"
+external_allow  = ["data_encoding", "rusqlite", "sha2"]
+external_mode   = "opt-in"
+name            = "fixtures"
+paths           = ["src/fixtures.rs", "src/fixtures/**"]
+
+[[layers]]
+allow = [
+  "distribution",
+  "documents",
+  "driver",
+  "environment",
+  "fixtures",
+  "pages",
+  "perf",
+  "runner",
+  "scenarios",
+]
+dependency_mode = "opt-in"
+external_allow = []
+external_mode = "opt-in"
+name = "root"
+paths = ["src/lib.rs"]
+
+[[layers]]
+allow           = ["environment"]
+dependency_mode = "opt-in"
+external_allow  = ["tempfile"]
+external_mode   = "opt-in"
+name            = "driver"
+paths           = ["src/driver.rs"]
+
+[[layers]]
+allow = ["documents", "driver", "environment", "fixtures"]
+dependency_mode = "opt-in"
+external_allow = [
+  "data_encoding",
+  "roxmltree",
+  "rusqlite",
+  "serde_json",
+  "sha2",
+  "toml",
+]
+external_mode = "opt-in"
+name = "pages"
+paths = ["src/pages.rs", "src/pages/**"]
+
+[[layers]]
+allow           = ["driver", "pages", "environment"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "scenarios"
+paths           = ["src/scenarios.rs"]
+
+[[layers]]
+allow = [
+  "distribution",
+  "documents",
+  "environment",
+  "driver",
+  "runner",
+  "scenarios",
+  "root",
+  "perf",
+]
+dependency_mode = "opt-in"
+external_allow = ["scrinium_e2e"]
+external_mode = "opt-in"
+name = "desktop-qa"
+paths = ["src/bin/desktop-qa.rs"]
+
+[[layers]]
+allow           = ["environment"]
+dependency_mode = "opt-in"
+external_allow  = ["tempfile", "toml"]
+external_mode   = "opt-in"
+name            = "runner"
+paths           = ["src/runner.rs"]
+
+[[layers]]
+allow = ["environment"]
+dependency_mode = "opt-in"
+external_allow = [
+  "data_encoding",
+  "quick_xml",
+  "tempfile",
+  "roxmltree",
+  "serde_json",
+  "sha2",
+  "unicode_normalization",
+  "zip",
+]
+external_mode = "opt-in"
+name = "documents"
+paths = ["src/documents/**"]
+
+[[layers]]
+allow = ["driver", "environment", "documents", "fixtures", "pages"]
+dependency_mode = "opt-in"
+external_allow = [
+  "data_encoding",
+  "nix",
+  "scrinium_qa",
+  "rusqlite",
+  "serde_json",
+  "tempfile",
+  "zip",
+  "roxmltree",
+  "sha2",
+]
+external_mode = "opt-in"
+name = "perf"
+paths = ["src/perf.rs", "src/perf/**"]
+
+[[layers]]
+allow = ["environment", "documents", "fixtures"]
+dependency_mode = "opt-in"
+external_allow = [
+  "memchr",
+  "serde_json",
+  "roxmltree",
+  "tempfile",
+  "sha2",
+  "toml",
+  "zip",
+]
+external_mode = "opt-in"
+name = "distribution"
+paths = ["src/distribution/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["serde_json", "zip"]
+external_mode   = "opt-in"
+name            = "fixture-worker"
+paths           = ["src/bin/fixture-worker.rs"]

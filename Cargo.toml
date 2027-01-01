@@ -1,5 +1,6 @@
 [workspace]
-members = [
+# Keep headless builds as the default. Full QA selects the desktop stack explicitly.
+default-members = [
   "crates/reference-domain",
   "crates/reference-word",
   "crates/reference-word-docx",
@@ -7,7 +8,32 @@ members = [
   "crates/reference-import",
   "crates/reference-application",
   "crates/reference-storage",
+  "crates/reference-services",
   "crates/reference-cli",
+  "crates/scrinium-e2e",
+  "crates/scrinium-qa",
+]
+exclude = [
+  "crates/docx-compare",
+  "crates/inference-compare",
+  "crates/pdf-compare",
+]
+members = [
+  "crates/reference-application",
+  "crates/reference-citation",
+  "crates/reference-cli",
+  "crates/reference-domain",
+  "crates/reference-import",
+  "crates/reference-inference",
+  "crates/reference-pdf",
+  "crates/reference-runtime",
+  "crates/reference-services",
+  "crates/reference-storage",
+  "crates/reference-word",
+  "crates/reference-word-docx",
+  "crates/scrinium-bib",
+  "crates/scrinium-e2e",
+  "crates/scrinium-qa",
 ]
 resolver = "3"
 
@@ -15,7 +41,7 @@ resolver = "3"
 edition = "2024"
 license = "MIT"
 publish = false
-version = "0.13.1"
+version = "0.13.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -26,6 +52,12 @@ panic       = "forbid"
 unreachable = "forbid"
 unwrap_used = "forbid"
 
+[profile.dev]
+debug       = 0
+incremental = false
+
 # Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
 [patch.crates-io]
 citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
+# WordCraft PDF export needs the upstream font subsetting fixes.
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }

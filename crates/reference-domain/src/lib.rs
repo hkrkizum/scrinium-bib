@@ -3,16 +3,25 @@
 pub mod analysis;
 pub mod appraisal;
 pub mod attachment;
+pub mod backup;
 pub mod citation_sites;
 pub mod discovery;
+pub mod field;
+pub mod retention;
+
+/// Default number of references requested in a paginated view.
+pub const DEFAULT_PAGE_SIZE: u32 = 50;
 pub mod identity;
 mod kind;
+pub mod pdf_text;
 pub mod project;
 pub mod public_link;
 pub mod reconcile;
 pub mod relations;
 pub mod research;
 pub mod review;
+pub mod selection;
+pub mod transfer;
 pub mod worksheet;
 
 pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};
@@ -52,6 +61,14 @@ pub struct Label {
     pub kind: LabelKind,
     /// Display name, unique within the kind.
     pub name: String,
+}
+
+impl Label {
+    /// Ignore surrounding spaces, but never accept a control character in a supplied label.
+    pub fn checked_name(name: &str) -> Option<&str> {
+        let trimmed = name.trim();
+        (!trimmed.is_empty() && !name.chars().any(char::is_control)).then_some(trimmed)
+    }
 }
 
 /// Local registration spelling and, after persistence, independent public identity.

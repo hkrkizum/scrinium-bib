@@ -1,5 +1,6 @@
 //! Review, retry and stop local links without reopening the original paper.
-use crate::services::publishing::{Link, Outcome, Registry, Source, Status};
+use crate::services::operations::formatting::quarto::{Change, Command, Links};
+use crate::services::publishing::{Link, Source, Status};
 use crate::ui::styles::{Manager, label};
 use crate::ui::theme::rgb;
 use gpui::{Context, Window, div, prelude::*, px};
@@ -16,65 +17,6 @@ struct Panel {
     review: Option<(Link, String)>,
     status: String,
     busy: bool,
-}
-
-enum Command {
-    List,
-    Run(Link, Option<String>),
-    Stop(Link),
-}
-
-struct ResultList {
-    links: Vec<Link>,
-    review: Option<(Link, String)>,
-    status: String,
-}
-
-impl Command {
-    fn execute(self, registry: Registry) -> Outcome<ResultList> {
-        let mut review = None;
-        let status = match self {
-            Self::List => String::new(),
-            Self::Stop(link) => {
-                registry.stop(&link)?;
-                label("sync-stopped").to_owned()
-            }
-            Self::Run(link, approval) => match registry.run(&link, approval.as_deref())? {
-                Status::Same => label("sync-same").to_owned(),
-                Status::Updated => label("sync-updated").to_owned(),
-                Status::Review {
-                    digest,
-                    removed,
-                    changed,
-                } => {
-                    review = Some((link, digest));
-                    let mut lines = Vec::new();
-                    if !removed.is_empty() {
-                        lines.push(format!("{} {}", label("sync-removed"), removed.join(", ")));
-                    }
-                    if !changed.is_empty() {
-                        lines.push(label("sync-reassigned").to_owned());
-                        for change in changed {
-                            let before = change.previous.map_or_else(
-                                || label("sync-unknown-owner").to_owned(),
-                                |owner| format!("#{} {}", owner.id, owner.title),
-                            );
-                            lines.push(format!(
-                                "{}  {} \u{2192} #{} {}",
-                                change.key, before, change.next.id, change.next.title,
-                            ));
-                        }
-                    }
-                    lines.join("\n")
-                }
-            },
-        };
-        Ok(ResultList {
-            links: registry.list()?,
-            status,
-            review,
-        })
-    }
 }
 
 impl Manager {
@@ -112,6 +54,56 @@ impl Manager {
 }
 
 impl Panel {
+    fn present(&mut self, result: Links) {
+        let mut review = None;
+        let status = match result.change {
+            Change::Listed => String::new(),
+            Change::Stopped => label("sync-stopped").to_owned(),
+            Change::Ran(link, status) => match status {
+                Status::Same => label("sync-same").to_owned(),
+                Status::Updated => label("sync-updated").to_owned(),
+                Status::TrackingPending => label("sync-tracking-pending").to_owned(),
+                Status::Review {
+                    digest,
+                    removed,
+                    changed,
+                } => {
+                    review = Some((*link, digest));
+                    let mut lines = Vec::new();
+                    if !removed.is_empty() {
+                        lines.push(format!("{} {}", label("sync-removed"), removed.join(", ")));
+                    }
+                    if !changed.is_empty() {
+                        lines.push(label("sync-reassigned").to_owned());
+                        for change in changed {
+                            let before = change.previous.map_or_else(
+                                || label("sync-unknown-owner").to_owned(),
+                                |owner| format!("#{} {}", owner.id, owner.title),
+                            );
+                            lines.push(format!(
+                                "{}  {} \u{2192} #{} {}",
+                                change.key, before, change.next.id, change.next.title,
+                            ));
+                        }
+                    }
+                    lines.join("\n")
+                }
+            },
+        };
+        self.review = review;
+        self.status = status;
+        match result.links {
+            Ok(links) => self.links = links,
+            Err(key) => {
+                self.links.clear();
+                if !self.status.is_empty() {
+                    self.status.push(' ');
+                }
+                self.status.push_str(label(key));
+            }
+        }
+    }
+
     fn submit(&mut self, command: Command, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -120,18 +112,14 @@ impl Panel {
         self.review = None;
         self.status = label("quarto-checking").into();
         let db = self.db.clone();
-        let task = cx.background_spawn(async move { command.execute(Registry::local(&db)?) });
+        let task = cx.background_spawn(async move { command.run(&db) });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             // The library window may have closed while reading the file.
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok(result) => {
-                        this.links = result.links;
-                        this.review = result.review;
-                        this.status = result.status;
-                    }
+                    Ok(result) => this.present(result),
                     Err(key) => this.status = label(key).into(),
                 }
                 cx.notify();

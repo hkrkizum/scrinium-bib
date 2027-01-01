@@ -7,7 +7,7 @@ use crate::{
 };
 use reference_domain::{
     ReferenceId,
-    research::{ReportId, ResearchAction, ResearchEvent},
+    research::{ReportId, ResearchEvent},
     worksheet::{Cell, Evidence, Field, FieldId, Observation, SavedEvidence},
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -46,20 +46,10 @@ pub(crate) fn matches_page(db: &Connection, source: &Evidence) -> Result<bool> {
         )
         .optional()
         .map_err(storage)?;
-    let Some((count, page)) = info else {
-        return Ok(true);
-    };
-    if count > 0 && source.page > count as usize {
-        return Ok(false);
-    }
-    Ok(source.range.as_ref().is_none_or(|r| {
-        page.as_ref().is_some_and(|raw| {
-            raw.chars()
-                .skip(r.start)
-                .take(r.len())
-                .eq(source.quote.chars())
-        })
-    }))
+    Ok(source.matches_page(
+        info.as_ref()
+            .map(|(count, page)| (*count as usize, page.as_deref())),
+    ))
 }
 
 pub(crate) fn read(row: &Row<'_>) -> Result<(SavedEvidence, i64)> {
@@ -124,9 +114,7 @@ pub(crate) fn checked_row(
 pub(super) fn list(store: &SqliteStore, member: &ResearchEvent) -> Result<Vec<SavedEvidence>> {
     let db = store.db.unchecked_transaction().map_err(storage)?;
     let work = owner(&db, member.report)?;
-    if member.action == ResearchAction::Removed
-        || latest(&db, member.project, member.report)?.as_ref() != Some(member)
-    {
+    if !member.current(latest(&db, member.project, member.report)?.as_ref()) {
         return Err(Error::Conflict);
     }
     let mut sql = db

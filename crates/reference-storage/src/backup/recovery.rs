@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use reference_domain::attachment::{RecoverySource, recovery_sources};
+use reference_domain::backup::{Coverage, CoverageKind};
 use rusqlite::{Connection, OpenFlags, config::DbConfig, params};
 use sha2::{Digest, Sha256};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -125,18 +127,26 @@ impl Sources {
         let Some(hash) = &pdf.sha256 else {
             return Ok(None);
         };
-        if self.relink
-            && pdf.external
-            && let Ok(Some(original)) = pdf.original_file(&source.join(DATABASE))
-            && checked_pdf(&original, hash).unwrap_or(false)
+        for candidate in recovery_sources(self.relink, pdf.external, automatic, pdf.bytes.is_some())
         {
-            return Ok(Some((original, true)));
+            match candidate {
+                RecoverySource::Original => {
+                    if let Ok(Some(original)) = pdf.original_file(&source.join(DATABASE))
+                        && checked_pdf(&original, hash).unwrap_or(false)
+                    {
+                        return Ok(Some((original, true)));
+                    }
+                }
+                RecoverySource::Archive => {
+                    let (_, path) = relative_source(source, Path::new(&pdf.relative))?;
+                    return Ok(Some((path, false)));
+                }
+                RecoverySource::Rescue => {
+                    return Ok(self.by_digest.get(hash).cloned().map(|p| (p, false)));
+                }
+            }
         }
-        if !automatic && pdf.bytes.is_some() {
-            let (_, path) = relative_source(source, Path::new(&pdf.relative))?;
-            return Ok(Some((path, false)));
-        }
-        Ok(self.by_digest.get(hash).cloned().map(|p| (p, false)))
+        Ok(None)
     }
 }
 
@@ -154,15 +164,8 @@ impl Archive {
         let managed = sibling(&database, ".files");
         let mut missing = Vec::new();
         let mut linked = Vec::new();
-        let mut stats = BackupStats {
-            managed: 0,
-            external: 0,
-            missing: 0,
-            bytes: 0,
-            pdf_sizes: Vec::new(),
-            pdf_hashes: Vec::new(),
-            ..self.stats.clone()
-        };
+        let mut stats = self.stats.clone();
+        let mut coverage = Coverage::default();
         // All changes are private to the copy. The original archive and any
         // live rescue library remain read-only through the entire operation.
         let mut db = staged_writer(&database)?;
@@ -172,7 +175,9 @@ impl Archive {
         }
         for pdf in &self.attachments {
             let Some((file, link)) = sources.resolve(source, pdf, self.stats.automatic)? else {
-                stats.missing += 1;
+                coverage
+                    .record(CoverageKind::Restore, pdf.external, None, None)
+                    .ok_or(Snapshot)?;
                 missing.push(MissingPdf::from(pdf));
                 if commit {
                     if !options.allow_partial {
@@ -192,15 +197,13 @@ impl Archive {
             };
             let hash = pdf.sha256.as_deref().ok_or(Snapshot)?;
             let size = fs::metadata(&file)?.len();
-            stats.bytes = stats.bytes.checked_add(size).ok_or(Snapshot)?;
-            stats.pdf_hashes.push(hash.into());
-            stats.pdf_sizes.push(size);
+            coverage
+                .record(CoverageKind::Restore, link, Some(size), Some(hash))
+                .ok_or(Snapshot)?;
             if link {
-                stats.external += 1;
                 linked.push((pdf.id, size));
                 continue;
             }
-            stats.managed += 1;
             if commit {
                 // Recovered links and earlier partial restores have no
                 // managed token to reuse. Allocate one in this new library.
@@ -228,6 +231,7 @@ impl Archive {
             #[cfg(unix)]
             File::open(&managed)?.sync_all()?;
         }
+        stats.set_coverage(coverage, CoverageKind::Restore);
         BackupReview::restore(source, options, stats, missing, linked)
     }
 }
@@ -277,7 +281,7 @@ impl SqliteStore {
         options: &RestoreOptions,
         review: &BackupReview,
     ) -> Result<BackupReport> {
-        if !options.allow_partial && !review.missing().is_empty() {
+        if !review.permitted(options.allow_partial) {
             return Err(Snapshot);
         }
         Self::restore_to(source, target, options, Some(review))

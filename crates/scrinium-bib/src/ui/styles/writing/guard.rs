@@ -1,5 +1,5 @@
 //! Interrupt only operations that could discard manuscript edits.
-use super::{Active, Catalog, Manager, label, unchanged, write};
+use super::{Active, Manager, label, paper};
 use crate::ui::theme::ERROR;
 use crate::ui::theme::rgb;
 use gpui::{App, Context, Entity, WeakEntity, Window, div, prelude::*, px};
@@ -10,7 +10,6 @@ use gpui_kit::component::{
     input::{Input, InputState},
     v_flex,
 };
-use std::io;
 
 type Continue = Box<dyn FnOnce(&mut Window, &mut App, Option<Active>)>;
 
@@ -124,32 +123,21 @@ impl Prompt {
         let Some(paper) = manager.capture() else {
             return self.fail("paper-limit", cx);
         };
-        let Ok(paper) = super::with_identity(paper, expected.as_ref()) else {
-            return self.fail("paper-save-error", cx);
-        };
         let db = manager.db.clone();
         let works = manager.works.clone();
         self.busy = true;
         self.error = None;
         cx.notify();
         let job = cx.background_spawn(async move {
-            // The library selection may have changed before a replacement
-            // request. Check the old draft directly, including its style pin.
-            let style = Catalog::open(super::super::catalog_dir())
-                .and_then(|catalog| catalog.resolve(&paper.style))
-                .map_err(|_| "paper-no-style")?;
-            if style.revision != paper.revision || !unchanged(&db, &works) {
-                return Err("paper-stale");
-            }
-            write(&db, &name, expected.as_ref(), Some(&paper)).map_err(|e| {
-                if e.kind() != io::ErrorKind::AlreadyExists {
-                    "paper-save-error"
-                } else if expected.is_none() {
-                    "paper-name-used"
-                } else {
-                    "paper-stale"
-                }
-            })?;
+            let paper = paper::persist(
+                &db,
+                &name,
+                expected.as_ref(),
+                Some(paper),
+                &works,
+                paper::Save::BeforeClose,
+            )?
+            .ok_or("paper-save-error")?;
             Ok(Active { name, paper })
         });
         cx.spawn_in(window, async move |view, cx| {

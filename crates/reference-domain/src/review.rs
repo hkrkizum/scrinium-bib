@@ -51,6 +51,20 @@ pub struct Record {
     pub duplicate: bool,
 }
 
+impl Record {
+    /// Preserve every occurrence and mark repeats against earlier project searches
+    /// and earlier positions in this same batch.
+    pub fn identify(mut seen: BTreeSet<ReportId>, reports: &[ReportId]) -> Vec<Self> {
+        reports
+            .iter()
+            .map(|&report| Self {
+                report,
+                duplicate: !seen.insert(report),
+            })
+            .collect()
+    }
+}
+
 /// A project-specific, ordered set of search records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Batch {

@@ -25,9 +25,12 @@ use crate::{
     records::{insert_in, replace_in},
 };
 use reference_application::EditOutcome;
-use reference_domain::{Bibliography, CitationKey, ReferenceId};
-pub use reference_import::Format;
-use reference_import::parse;
+pub use reference_application::transfer::Format;
+use reference_application::transfer::{self as policy, ImportedRecord, Parser, Reviewed};
+use reference_domain::{
+    ReferenceId,
+    transfer::{Decision, FileAction, file_action},
+};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 use std::{
     fs,
@@ -41,11 +44,11 @@ pub use reference_application::transfer::{Selections, Summary};
 pub fn preview(
     db: &Path,
     file: &Path,
-    format: Format,
+    parser: Parser,
     source: &str,
     root: Option<&Path>,
 ) -> Result<Preview> {
-    preview_named(db, file, format, source, root, "", "")
+    preview_named(db, file, parser, source, root, "", "")
 }
 
 /// Plan names for missing keys and imported PDFs. Empty rules preserve the
@@ -53,7 +56,7 @@ pub fn preview(
 pub fn preview_named(
     db: &Path,
     file: &Path,
-    format: Format,
+    parser: Parser,
     source: &str,
     root: Option<&Path>,
     key_template: &str,
@@ -62,7 +65,7 @@ pub fn preview_named(
     preview_input(
         db,
         Input::File(file.to_owned()),
-        format,
+        parser,
         source,
         root,
         key_template,
@@ -75,14 +78,14 @@ pub fn preview_named(
 pub fn preview_download(
     db: &Path,
     bytes: Vec<u8>,
-    format: Format,
+    parser: Parser,
     source: &str,
     key_template: &str,
 ) -> Result<Preview> {
     preview_input(
         db,
         Input::Download(bytes.into()),
-        format,
+        parser,
         source,
         None,
         key_template,
@@ -93,7 +96,7 @@ pub fn preview_download(
 fn preview_input(
     db: &Path,
     input: Input,
-    format: Format,
+    parser: Parser,
     source: &str,
     root: Option<&Path>,
     key_template: &str,
@@ -109,13 +112,13 @@ fn preview_input(
         return Err(StorageError::InvalidField("source"));
     }
     let cancel = AtomicBool::new(false);
-    let (fingerprint, records) = parse_input(&input, format, &cancel)?;
+    let (fingerprint, records) = parse_input(&input, parser, &cancel)?;
     let (target, mut conn) = target::Target::read(db)?;
     let mut plan = Preview {
         target,
         input,
         rows: Vec::new(),
-        format,
+        parser,
         source: source.into(),
         root: root.map(Path::to_owned),
         digest: fingerprint,
@@ -142,9 +145,9 @@ fn checking(cancel: &AtomicBool) -> Result<()> {
 
 fn parse_input(
     input: &Input,
-    format: Format,
+    parser: Parser,
     cancel: &AtomicBool,
-) -> Result<(String, Vec<reference_import::ImportedRecord>)> {
+) -> Result<(String, Vec<ImportedRecord>)> {
     checking(cancel)?;
     let contents;
     let bytes: &[u8] = match input {
@@ -155,23 +158,13 @@ fn parse_input(
         Input::Download(bytes) => bytes,
     };
     checking(cancel)?;
-    let mut records = parse(format, bytes)
+    let mut records = parser
+        .records(bytes)
         .map_err(|_| StorageError::InvalidField("import format or encoding"))?;
     if matches!(input, Input::Download(_)) {
-        let error = StorageError::InvalidField("downloaded record");
-        let [record] = records.as_mut_slice() else {
-            return Err(error);
-        };
-        // Do not trust a provider-specific RIS ID to identify a different DOI.
-        record.source_id = match format {
-            Format::Ris => record.work.doi.as_deref().map(crate::index::doi),
-            Format::Nbib => record.work.pmid.clone(),
-            _ => None,
-        };
-        if record.source_id.as_deref().is_none_or(str::is_empty) {
-            return Err(error);
-        }
-        record.attachments.clear();
+        parser
+            .restrict_download(&mut records)
+            .ok_or(StorageError::InvalidField("downloaded record"))?;
     }
     checking(cancel)?;
     Ok((digest(bytes), records))
@@ -182,11 +175,11 @@ fn parse_input(
 fn compare_input(
     conn: &mut Connection,
     plan: &Preview,
-    records: Vec<reference_import::ImportedRecord>,
+    records: Vec<ImportedRecord>,
     cancel: &AtomicBool,
     mut accept: impl FnMut(usize, PreviewRow) -> Result<()>,
 ) -> Result<()> {
-    let mut seen = matching::Seen::in_file(&records);
+    let mut seen = reference_application::transfer::matching::Seen::in_file(&records);
     let mut index = 0;
     let mut records = records.into_iter();
     let mut checked = None;
@@ -218,10 +211,11 @@ fn compare_input(
             checking(cancel)?;
             accept(
                 index,
-                seen.compare(
+                matching::compare(
+                    &mut seen,
                     &tx,
                     record,
-                    plan.format,
+                    plan.parser.format,
                     &plan.source,
                     pdfs,
                     &plan.key_template,
@@ -235,7 +229,7 @@ fn compare_input(
 }
 
 fn confirm_input(db: &Path, plan: &Preview, cancel: &AtomicBool) -> Result<()> {
-    let (fingerprint, records) = parse_input(&plan.input, plan.format, cancel)?;
+    let (fingerprint, records) = parse_input(&plan.input, plan.parser, cancel)?;
     if fingerprint != plan.digest {
         return Err(CONFLICT);
     }
@@ -261,7 +255,7 @@ fn confirm_input(db: &Path, plan: &Preview, cancel: &AtomicBool) -> Result<()> {
         rows,
         target,
         input: plan.input.clone(),
-        format: plan.format,
+        parser: plan.parser,
         source: plan.source.clone(),
         root: plan.root.clone(),
         digest: fingerprint,
@@ -351,62 +345,36 @@ fn history_on(conn: &Connection, batch: Option<i64>) -> Result<Vec<Summary>> {
 fn save(
     tx: &rusqlite::Transaction<'_>,
     r: &PreviewRow,
-    action: Action,
-    partial: Option<&Bibliography>,
+    decision: Decision,
+    partial: Option<&reference_domain::Bibliography>,
     template: &str,
 ) -> Result<(&'static str, Option<ReferenceId>)> {
-    match (r.status, action) {
-        (Status::Invalid, Action::Skip) => Ok(("fail", None)),
-        (
-            Status::Ambiguous
-            | Status::Changed
-            | Status::Trashed
-            | Status::KeyConflict
-            | Status::Merged,
-            Action::Skip,
-        ) => Ok(("review", None)),
-        (_, Action::Skip) => Ok(("skip", None)),
-        (Status::New, Action::Insert)
-        | (Status::KeyConflict | Status::Ambiguous | Status::Merged, Action::Separate) => {
-            let label = if r.record.key.as_ref() == Some(&r.key)
-                && reference_domain::citation_token(&r.key).is_none()
-            {
-                None
-            } else {
-                let template = if template.is_empty() {
-                    "{author}-{year}"
-                } else {
-                    template
-                };
-                reference_application::naming::label_stem(template, &r.record.work)
-            };
-            let key = CitationKey::new(&r.key).ok_or(CONFLICT)?.with_label(label);
+    match decision {
+        Decision::Fail => Ok(("fail", None)),
+        Decision::Review => Ok(("review", None)),
+        Decision::Skip => Ok(("skip", None)),
+        Decision::Add => {
+            let key = r
+                .record
+                .registration_key(&r.key, template)
+                .ok_or(CONFLICT)?;
             let id = insert_in(tx, &key, &r.record.work)?.ok_or(CONFLICT)?;
             Ok(("add", Some(id)))
         }
-        (Status::Changed | Status::Existing, Action::Keep) => {
-            Ok(("keep", Some(r.existing.as_ref().ok_or(CONFLICT)?.id)))
-        }
-        (Status::Changed, Action::Update) | (_, Action::Reconcile) => {
+        Decision::Keep => Ok(("keep", Some(r.existing.as_ref().ok_or(CONFLICT)?.id))),
+        Decision::Update | Decision::MergeUpdate => {
             let old = r.existing.as_ref().ok_or(CONFLICT)?;
-            let work = if action == Action::Reconcile {
-                partial.ok_or(CONFLICT)?
-            } else {
-                &r.record.work
-            };
+            let work = partial.unwrap_or(&r.record.work);
             if !matches!(replace_in(tx, old, work)?, EditOutcome::Updated) {
                 return Err(CONFLICT);
             }
-            // Preserve the donor's import identity. Applying chosen fields
-            // must not silently bind subsequent imports to the survivor.
-            let decision = if r.status == Status::Merged {
+            let decision = if decision == Decision::MergeUpdate {
                 "merge-update"
             } else {
                 "update"
             };
             Ok((decision, Some(old.id)))
         }
-        _ => Err(CONFLICT),
     }
 }
 
@@ -453,18 +421,12 @@ pub fn apply(
 impl Preview {
     /// Find another decision that could address a work already being updated.
     pub fn conflicting_targets(&self, actions: &[Action]) -> Option<usize> {
-        let mut targets = std::collections::HashMap::new();
-        for (index, (row, action)) in self.rows.iter().zip(actions).enumerate() {
-            let writing = matches!(action, Action::Reconcile | Action::Update);
-            if (writing || *action == Action::Keep)
-                && let Some(existing) = &row.existing
-                && let Some(other_writing) = targets.insert(existing.id, writing)
-                && (other_writing || writing)
-            {
-                return Some(index);
-            }
-        }
-        None
+        policy::conflicting_targets(
+            self.rows
+                .iter()
+                .zip(actions)
+                .map(|(row, &action)| (row.existing.as_ref().map(|r| r.id), action)),
+        )
     }
 }
 
@@ -504,23 +466,21 @@ pub fn apply_tracked(
     checking(review_cancel)?;
     let mut notify = Some(committed);
     plan.target.check_file(db)?;
-    if actions.len() != plan.rows.len()
-        || plan.conflicting_targets(actions).is_some()
-        || fields.len() != actions.iter().filter(|a| **a == Action::Reconcile).count()
-    {
+    if plan.conflicting_targets(actions).is_some() {
         return Err(CONFLICT);
     }
-    for (i, &action) in actions.iter().enumerate() {
-        plan.position(i, action)?;
-    }
-    let mut partials = std::collections::BTreeMap::new();
-    for (&index, fields) in fields {
-        if actions.get(index) != Some(&Action::Reconcile) {
-            return Err(CONFLICT);
-        }
-        let result = plan.rows.get(index).ok_or(CONFLICT)?.reconciled(fields)?;
-        partials.insert(index, result);
-    }
+    let partials = policy::prepare(
+        plan.rows.iter().enumerate().map(|(index, row)| Reviewed {
+            status: row.status,
+            existing: row.existing.as_ref(),
+            incoming: &row.record.work,
+            verified: row.verified,
+            files_only: plan.pdf_retry(index),
+        }),
+        actions,
+        fields,
+    )
+    .ok_or(CONFLICT)?;
     // The preview was for an existing library. Never recreate a moved target.
     let writer = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let mut store = SqliteStore::connect_checked(writer, false, |tx| plan.target.check(tx))?;
@@ -541,14 +501,18 @@ pub fn apply_tracked(
             stopped = true;
             break;
         }
-        let position = plan.position(n, action)? as i64;
+        let position = plan.position(n)? as i64;
+        let disposition = r
+            .status
+            .decision(action, r.verified, plan.pdf_retry(n))
+            .ok_or(CONFLICT)?;
         let tx = confirmation.reserve(&mut store.db)?;
         if (confirmation.recheck && action != Action::Skip) || action == Action::Reconcile {
             matching::recheck(&tx, r, (action == Action::Separate).then_some(batch))?;
         }
-        let (decision, id) = save(&tx, r, action, partials.get(&n), &plan.key_template)?;
+        let (decision, id) = save(&tx, r, disposition, partials.get(&n), &plan.key_template)?;
         let work_id = id.map(|id| id.0);
-        let files = id.filter(|_| decision != "merge-update");
+        let files = id.filter(|_| disposition.imports_files());
         let expected = if files.is_some() {
             r.record.attachments.len()
         } else {
@@ -559,8 +523,7 @@ pub fn apply_tracked(
             SELECT 1 FROM import_lines WHERE work_id=?3 AND fingerprint=?5 AND original IS NOT NULL
         ) THEN ?6 END,?7,?8)",
             params![batch,position,work_id,r.origin,r.fingerprint,id.map(|_|&r.record.raw),decision,expected as i64])?;
-        let changed = matches!(decision, "add" | "update" | "merge-update")
-            || (expected > 0 && plan.root.is_some());
+        let changed = disposition.changes_index(expected > 0 && plan.root.is_some());
         if changed {
             resume::mark_index(&tx, batch)?;
         }
@@ -570,7 +533,7 @@ pub fn apply_tracked(
         }
         // data_version does not detect our own writes. A replacement can
         // create new matches, even a title/year pair absent from the input.
-        if matches!(action, Action::Reconcile | Action::Update) {
+        if action.writes_existing() {
             confirmation.recheck = true;
         }
         if let (Some(id), Some(root)) = (files, plan.root.as_ref()) {
@@ -599,19 +562,23 @@ pub fn apply_tracked(
                     stopped = true;
                     break;
                 }
-                let verify_only = r.identifier_conflict() && !plan.attachment_approved(n, i);
-                if verify_only && plan.prior_copy(n, i).is_none() {
-                    if plan.requires_approval(n, i) {
+                let verify_only = match file_action(
+                    r.identifier_conflict(),
+                    r.pdfs.get(i).is_some_and(Option::is_some),
+                    plan.prior_copy(n, i).is_some(),
+                    plan.attachment_approved(n, i),
+                ) {
+                    FileAction::Hold => {
                         held += 1;
+                        continue;
                     }
-                    continue;
-                }
-                let role = if i == 0 {
-                    AttachmentRole::Main
-                } else {
-                    AttachmentRole::Supplement
+                    FileAction::Unavailable => continue,
+                    FileAction::Copy => false,
+                    FileAction::Verify => true,
                 };
+                let role = AttachmentRole::imported(i);
                 if let Some(relative) = attachment_path(path) {
+                    let reused = plan.recheck_copy(n, i);
                     crate::writers::yield_to_foreground(&store.db);
                     match store.import_attachment_named(
                         id,
@@ -623,13 +590,16 @@ pub fn apply_tracked(
                             prior: plan.prior_copy(n, i),
                             verify_only,
                             check_target: &confirm_work,
+                            record_copy: &|tx, receipt| {
+                                copies::published(tx, batch, position, i, receipt, reused)
+                            },
                             row: n,
                             slot: i,
                             template: &plan.pdf_template,
                             cancel,
                         }),
                     ) {
-                        Ok(item) => completed.add(i, item, plan.recheck_copy(n, i))?,
+                        Ok(item) => completed.add(i, item, reused)?,
                         Err(StorageError::AttachmentHashMismatch) => mismatched += 1,
                         // Invalid or unavailable PDFs stay in the missing count.
                         Err(StorageError::Attachment | StorageError::Backup(_)) => {}

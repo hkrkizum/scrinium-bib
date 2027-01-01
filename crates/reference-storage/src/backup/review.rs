@@ -6,18 +6,7 @@ use std::path::Path;
 use crate::backup::{BackupStats, RestoreOptions, catalog::Pdf};
 use crate::{Result, SqliteStore, StorageError::Snapshot};
 
-/// An attachment that will be left unresolved by a manual operation.
-#[derive(Clone, PartialEq, Eq)]
-pub struct MissingPdf {
-    /// Library-local work ID.
-    pub work_id: i64,
-    /// Library-local attachment ID.
-    pub id: i64,
-    /// Display name, without the stored absolute source path.
-    pub name: String,
-    /// Expected digest, absent only for an unresolved import.
-    pub sha256: Option<String>,
-}
+use reference_domain::backup::{MissingPdf, Review};
 
 impl From<&Pdf> for MissingPdf {
     fn from(pdf: &Pdf) -> Self {
@@ -30,43 +19,24 @@ impl From<&Pdf> for MissingPdf {
     }
 }
 
+/// A preflight issued by the store after inspecting the actual files.
 #[derive(Clone, PartialEq, Eq)]
-enum Origin {
-    Backup,
-    Restore {
-        archive: String,
-        options: RestoreOptions,
-        linked: Vec<(i64, u64)>,
-    },
-}
-
-/// An immutable preflight bound to a source, its contents and PDF decisions.
-#[derive(Clone, PartialEq, Eq)]
-pub struct BackupReview {
-    stats: BackupStats,
-    missing: Vec<MissingPdf>,
-    origin: Origin,
-}
+pub struct BackupReview(Review<BackupStats>);
 
 impl BackupReview {
     /// Counts and space estimate shown before confirmation.
     pub fn stats(&self) -> &BackupStats {
-        &self.stats
+        &self.0.stats
     }
 
     /// Bytes needed for PDF copies at the destination.
     pub fn copy_bytes(&self) -> u64 {
-        match &self.origin {
-            Origin::Backup => self.stats.bytes,
-            Origin::Restore { linked, .. } => linked
-                .iter()
-                .fold(self.stats.bytes, |n, (_, size)| n.saturating_sub(*size)),
-        }
+        self.0.copy_bytes(self.0.stats.bytes)
     }
 
     /// All omitted attachments in work and attachment ID order.
     pub fn missing(&self) -> &[MissingPdf] {
-        &self.missing
+        &self.0.missing
     }
 
     pub(super) fn backup(stats: &BackupStats, pdfs: &[Pdf]) -> Self {
@@ -79,11 +49,7 @@ impl BackupReview {
             .filter(|pdf| pdf.bytes.is_none())
             .map(MissingPdf::from)
             .collect();
-        Self {
-            stats,
-            missing,
-            origin: Origin::Backup,
-        }
+        Self(Review::backup(stats, missing))
     }
 
     pub(super) fn restore(
@@ -93,24 +59,21 @@ impl BackupReview {
         missing: Vec<MissingPdf>,
         linked: Vec<(i64, u64)>,
     ) -> Result<Self> {
-        let mut options = options.clone();
-        // This flag grants permission to use the reviewed set; it cannot
-        // change the recovery strategy.
-        options.allow_partial = false;
-        let origin = Origin::Restore {
-            archive: SqliteStore::backup_identity(source)?,
-            options,
-            linked,
-        };
-        Ok(Self {
+        Ok(Self(Review::restore(
+            SqliteStore::backup_identity(source)?,
+            options.clone(),
             stats,
             missing,
-            origin,
-        })
+            linked,
+        )))
+    }
+
+    pub(super) fn permitted(&self, allow_partial: bool) -> bool {
+        self.0.permitted(allow_partial)
     }
 
     pub(super) fn confirm(&self, result: &Self) -> Result<()> {
-        if self != result || self.stats.missing != self.missing.len() as u64 {
+        if !self.0.accepts(&result.0, self.0.stats.missing) {
             return Err(Snapshot);
         }
         Ok(())

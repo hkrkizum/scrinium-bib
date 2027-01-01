@@ -3,10 +3,14 @@
 //! the original input, including when a retry itself is interrupted.
 use super::{
     copies,
-    plan::{Action, CONFLICT, Continuation, Input, Preview, Receipts, Status, format_name},
+    plan::{CONFLICT, Continuation, Input, Preview, format_name},
     target::read_only,
 };
 use crate::{Result, attachments::CopyReceipt};
+use reference_domain::{
+    ReferenceId,
+    transfer::{Retry, RetryLine},
+};
 use rusqlite::{Connection, Transaction, params};
 
 const SCHEMA: &str = "CREATE TABLE scrinium_import_progress (
@@ -38,60 +42,41 @@ impl Preview {
             "SELECT ?1"
         };
         let has_copies = copies::installed(&tx)?;
-        let mut copies = Receipts::new();
+        let mut retry = Retry::new(self.rows.len(), has_copies);
         let mut statement = tx.prepare(&format!(
             "WITH RECURSIVE lineage(batch) AS ({lineage})
              SELECT position,missing,work_id,origin,fingerprint,batch FROM import_lines
              WHERE batch IN (SELECT batch FROM lineage) ORDER BY batch DESC"
         ))?;
-        // The most recent decision for each position supersedes its parent.
-        // For a pending row, a retry without a source folder or interrupted
-        // before copying must not hide earlier proof for any individual PDF.
-        let mut seen = vec![None; self.rows.len()];
         let mut records = statement.query([batch])?;
         while let Some(record) = records.next()? {
-            let pos = record.get::<_, u32>(0)? as usize;
-            let slot = seen.get_mut(pos).ok_or(CONFLICT)?;
-            if *slot == Some(false) || (slot.is_some() && !has_copies) {
+            let position = record.get::<_, u32>(0)? as usize;
+            if !retry.needs_line(position).ok_or(CONFLICT)? {
                 continue;
             }
-            let original = self.rows.get(pos).ok_or(CONFLICT)?;
-            if record.get::<_, String>(3)? != original.origin
-                || record.get::<_, String>(4)? != original.fingerprint
-            {
-                return Err(CONFLICT);
+            let original = self.rows.get(position).ok_or(CONFLICT)?;
+            let line = RetryLine {
+                position,
+                missing: record.get::<_, u32>(1)? > 0,
+                same_input: record.get::<_, String>(3)? == original.origin
+                    && record.get::<_, String>(4)? == original.fingerprint,
+                status: original.status,
+                expected: original.existing.as_ref().map(|r| r.id),
+                saved: record.get::<_, Option<i64>>(2)?.map(ReferenceId),
+            };
+            if retry.observe(line).ok_or(CONFLICT)? {
+                copies::read(&tx, record.get(5)?, position, &mut retry)?;
             }
-            let missing = record.get::<_, u32>(1)? > 0;
-            if !missing && slot.is_some() {
-                // A completed decision cannot have a child retry for this row.
-                return Err(CONFLICT);
-            }
-            if missing {
-                let id = record.get::<_, Option<i64>>(2)?.ok_or(CONFLICT)?;
-                if original.status != Status::Existing
-                    || original.existing.as_ref().is_none_or(|r| r.id.0 != id)
-                {
-                    return Err(CONFLICT);
-                }
-                if has_copies {
-                    copies::read(&tx, record.get(5)?, pos, &mut copies)?;
-                }
-            }
-            *slot = Some(missing);
         }
-        let mut rows = Vec::new();
+        let rows = retry.pending().collect::<Vec<_>>();
+        let mut selected = rows.iter().peekable();
         self.rows = self
             .rows
             .into_iter()
             .enumerate()
-            .filter_map(|(pos, row)| match seen.get(pos) {
-                Some(Some(false)) | None => None,
-                state => {
-                    rows.push((pos, state == Some(&Some(true))));
-                    Some(row)
-                }
-            })
+            .filter_map(|(pos, row)| selected.next_if(|item| item.0 == pos).map(|_| row))
             .collect();
+        let copies = retry.into_receipts();
         if rows.is_empty() {
             return Err(CONFLICT);
         }
@@ -134,10 +119,7 @@ impl Preview {
         retry.copies.get(&(*position, slot))
     }
 
-    pub(super) fn position(&self, index: usize, action: Action) -> Result<usize> {
-        if self.pdf_retry(index) && !matches!(action, Action::Keep | Action::Skip) {
-            return Err(CONFLICT);
-        }
+    pub(super) fn position(&self, index: usize) -> Result<usize> {
         match &self.retry {
             Some(retry) => retry.rows.get(index).map(|&(pos, _)| pos).ok_or(CONFLICT),
             None => Ok(index),
@@ -148,7 +130,7 @@ impl Preview {
 fn require_latest(db: &Connection, plan: &Preview, batch: i64) -> Result<()> {
     let latest: Option<i64> = db.query_row(
         "SELECT max(batch) FROM import_runs WHERE source=?1 AND format=?2 AND digest=?3",
-        params![plan.source, format_name(plan.format), plan.digest],
+        params![plan.source, format_name(plan.parser.format), plan.digest],
         |r| r.get(0),
     )?;
     if latest != Some(batch) {
@@ -170,7 +152,7 @@ pub(super) fn start(tx: &Transaction<'_>, plan: &Preview) -> Result<i64> {
         "INSERT INTO import_runs (source,format,digest,total) VALUES(?1,?2,?3,?4) RETURNING batch",
         params![
             plan.source,
-            format_name(plan.format),
+            format_name(plan.parser.format),
             plan.digest,
             plan.rows.len() as i64
         ],

@@ -1,0 +1,270 @@
+style-manager	Output styles
+style-filters	Search and filters
+style-search	Style, journal, abbreviation or ISSN
+style-installed	Installed
+style-count	item(s)
+style-reset	Clear filters
+style-not-found	No matching styles.
+style-favorites	Favorites
+style-recent	Recent
+style-all	All
+style-builtin	Built-in
+style-personal	Personal
+style-unknown	Unknown
+style-format	Citation format
+style-language	Language
+style-locale	Output language
+style-auto	Use style default
+style-subject	Subject
+style-source	Show
+style-number	Numeric
+style-author-date	Author-date
+style-author	Author
+style-note	Note
+style-add-star	Add to favorites
+style-remove-star	Remove from favorites
+style-default	Default
+style-owner	Parent
+style-updated	Updated
+style-tested	Tested
+style-untested	Untested
+style-details	Style details
+style-pin	Pin for comparison
+style-pinned	Pinned
+style-unpin	Unpin
+style-pinned-hint	Choose a style from the list to compare.
+style-candidate	Selected
+style-examples	Examples
+style-examples-all	All types
+style-article	Article
+style-book	Book
+style-chapter	Chapter
+style-japanese	Japanese
+style-group	Group author
+style-selection	Selected references
+style-order	Citation order
+style-up	Move up
+style-down	Move down
+style-locator	Cited pages
+style-locator-help	Enter the pages you are citing. This does not change the reference's page range.
+style-edit	Edit reference
+style-citation	In-text citation
+style-bibliography	Bibliography
+style-warnings	Review
+style-limit	Showing first
+style-limit-end	items. Copy and save include all items.
+style-pending	Preparing preview...
+style-no-preview	Preview unavailable.
+style-static	Numbers and year suffixes apply to this selection only and do not update after pasting.
+style-format-loss	Plain text loses superscript and italics. Save as HTML or RTF to keep the formatting.
+style-manage	Manage
+style-import	Add or update CSL
+style-duplicate	Duplicate as personal style
+style-title	New style name
+style-create	Duplicate
+style-export	Export CSL
+style-rollback	Restore earlier version
+style-delete	Delete
+style-repository	Find Zotero styles
+style-use	Use once
+style-make-default	Set as library default
+style-copy	Copy
+style-copy-citation	Copy citation
+style-copy-bibliography	Copy bibliography
+style-save	Save to file
+style-citation-html	Citation (HTML)
+style-citation-txt	Citation (TXT)
+style-bibliography-html	Bibliography (HTML)
+style-bibliography-txt	Bibliography (TXT)
+style-importing	Review before installing
+style-previous	Current version
+style-next	New version
+style-children	Affected styles
+style-cancel	Cancel
+style-unsaved	Discard unsaved style changes?
+style-confirm	Apply changes
+style-close	Close
+style-english-us	English (US)
+style-english-gb	English (UK)
+style-ja	Japanese
+style-approximate	Using the closest reference type
+Missing journal abbreviation	Missing abbreviation. Using the full journal title.
+Ambiguous journal abbreviation	Multiple journal abbreviations match.
+Missing container	Missing journal or book title.
+Invalid access date	Check the access date.
+Private URL omitted	Omitted a URL that may contain credentials. Check the public DOI or URL.
+Unsafe or invalid URL	Check the URL format or destination.
+Unsupported type	Unsupported reference type.
+Missing author	Missing author.
+Missing year	Missing publication year.
+Invalid conference date	Check the conference date.
+Invalid publication date	Check the publication date.
+Check conflicting title punctuation	Check for a double period at the end of the title. Keep periods in abbreviations.
+Style omits page locator	This style omits cited pages.
+style-reload	Reload
+style-rerun	Run the original batch search again. Keep citation order and cited pages for references that remain.
+style-reload-help	Reload these references and keep their citation order and cited pages.
+style-reflect	Use list selection
+style-reflect-help	Replace with selected references. Keep citation order and cited pages for references that remain.
+style-added	Added
+style-removed	Removed
+Check author-year disambiguation	Check that year suffixes for the same author and year match in citations and the bibliography.
+Missing DOI	DOI required by this style is missing.
+Duplicate DOI	Another reference has the same DOI.
+Duplicate PMID	Another reference has the same PMID.
+check-title	Pre-submission review
+check-help	Check all references to be exported, including those outside the preview.
+check-search	Filter by citation key or title
+check-all	All references
+check-none	Nothing to review.
+check-not-found	No matching references.
+check-jump	Go to cited pages
+check-flagged	Needs review
+
+Locale data incomplete; fallback terms may apply	Some terms are unavailable in the selected language and may appear in another language.
+style-journals	Journal dictionary
+style-edition	Personal version
+style-edit-template	Edit style
+style-readonly	Read-only style. Only supported templates allow changes to macros and structure.
+style-commit	Save compared version
+style-browse	Public catalog
+style-example	Find by example
+style-preview	Could not compare styles.
+style-edit-pending	Click Compare changes to preview your edits.
+paper-open	Citation list
+paper-heading	Open or save a citation list
+paper-name	List name (up to 120 characters)
+paper-save	Save as new
+paper-update	Update
+paper-remove	Delete
+paper-load	Review
+paper-confirm-save	Update with these changes
+paper-confirm-delete	Delete list only
+paper-back	Back
+paper-confirm-open	Open list
+paper-open-remaining	Open without missing references
+paper-add-new	Open and append new references
+paper-keep	Library references stay unchanged. Click Update to save changes to the list.
+paper-replace	This replaces your current work. The saved list stays unchanged until you click Update.
+paper-sample	Select references in the library, then click Add selected references in the citation list.
+paper-source	Source
+paper-missing	Unavailable after deletion, merging or other changes
+paper-renamed	Citation key changes
+paper-changed	Reference changes
+paper-added	New at source
+paper-departed	No longer in source (kept in list)
+paper-same	No changes since the last save.
+paper-style-missing	Saved style unavailable. The current selection will be used.
+paper-style-changed	The saved style version has changed. The current version will be used.
+paper-limit	Save 1–1,000 citations per list. Check cited pages and duplicate references at the same position.
+paper-no-items	No references available. Check the original library or trash.
+paper-stale	References or list changed during review. Reopen the list and check again.
+paper-name-used	A citation list with this name already exists. Choose a different name.
+paper-invalid-name	Enter a list name of 1–120 characters.
+paper-read-error	Could not load the citation list. Check the library and settings file.
+paper-save-error	Could not save. Check the library settings format, free space and write permissions.
+paper-saved	Citation order, cited pages and style saved to the list.
+paper-deleted	Citation list deleted. References remain in the library.
+paper-wait	Checking citation list...
+paper-empty	No saved citation lists.
+paper-label	Citation order, cited pages and style
+paper-language	Language
+paper-version	Version
+paper-unavailable	Cannot verify the source. Using the saved references.
+paper-active	Current citation list
+paper-overwrite	This replaces the citation order, cited pages and style saved under this list name.
+quarto-open	Export references
+quarto-heading	Export reference data for Quarto
+quarto-checking	Checking citation keys and reference data...
+quarto-help	Saves citation keys and public reference fields. List names, cited pages, research notes and attachment paths are excluded.
+quarto-error	Fix required
+quarto-warning	Warning
+quarto-ready	No issues found in citation keys or reference data.
+quarto-copy	Copy citation keys
+quarto-cancel	Cancel
+quarto-save	Save to new file
+quarto-browse	Browse...
+quarto-path	Enter an absolute path to a new .json file.
+quarto-bib-path	Enter an absolute path to a new .bib file.
+quarto-exists	A file with this name already exists. Choose a different name to avoid overwriting it.
+quarto-read	Could not convert references. Check the selection and reference data.
+quarto-write	Could not save. Check the destination, write permissions and free space.
+quarto-manual	Could not open the file picker. Enter the destination manually.
+quarto-saved	Reference data saved.
+Invalid BibTeX key	The citation key contains characters unsafe for .bib files. Edit it in the reference details.
+BibTeX article number extension	Article numbers use the BibTeX extension field eid. Use CSL JSON if Pandoc or another tool omits them.
+BibLaTeX article number compatibility	Article numbers are saved as eid. Use CSL JSON if Pandoc or another tool omits them.
+Reduced publication date precision	BibTeX stores only the publication year and month.
+Quarto key alias	Exporting alphanumeric aliases. Use the keys on the right below in your manuscript.
+Invalid Quarto key	This citation key is incompatible with Quarto. Edit it in the reference details.
+Duplicate Quarto key	Duplicate citation key.
+Duplicate reference	The same reference was selected more than once.
+Missing title	Missing title.
+Conflicting DOI URL	Omitted a URL pointing to a different DOI than the one in the reference.
+Invalid DOI	Check the DOI format.
+Omitted fields	Omitted fields
+Multiple values	Fields with only some values included
+paper-only-new	None of the saved references are available. Opening only new references leaves cited pages blank.
+paper-open-new	Open new references only
+paper-trash	Return to the reference list from the trash before opening this list.
+paper-no-style	Neither the saved nor selected style is available. Choose another style.
+paper-no-preview	Preview is out of date. Close this dialog and check the preview before saving.
+paper-unsaved	Unsaved changes to citation list
+paper-unsaved-text	Save changes to citation order, cited pages, style and other settings?
+paper-discard	Discard and continue
+paper-save-continue	Save and continue
+paper-relink	Choose source again
+paper-relink-confirm	Only the source for finding new references will change. Saved references, citation order and cited pages stay the same.
+paper-relink-save	Change source
+site-position	Citation position
+site-actions	Split, merge, repeat or remove citations
+site-repeat	Cite this reference again at the end
+site-split	Start a new citation here
+site-join	Merge with previous citation
+site-remove	Remove this citation only
+site-duplicate	A reference cannot be cited twice at the same position. Split the citation.
+sync-title	Automatic bibliography updates
+sync-fixed	Track selected references
+sync-paper	Track saved citation list
+sync-live	Track source
+sync-off	No automatic updates
+sync-help	Updates pause after external edits, removals or changes to the work a key identifies. Stopping updates keeps the file.
+sync-empty	No files registered. Enable automatic updates in Export references and save a new file.
+sync-run	Update now
+sync-stop	Stop
+sync-reload	Reload list
+sync-confirm	Confirm changes and update
+sync-removed	These citation keys will be removed from the output. Review them, then update the same row.
+sync-reassigned	Review the previous and new references for these keys. Approving a change may redirect citations in your manuscript.
+sync-unknown-owner	Previous reference unknown
+sync-stopped	Automatic updates stopped.
+sync-same	File is up to date.
+sync-updated	Bibliography file updated.
+sync-tracking-pending	The bibliography was updated, but the update record could not be saved. Reload the list in Automatic bibliography updates to check it.
+sync-external	File moved, deleted or edited elsewhere. Stop updates and register a new file name.
+sync-settings	Could not read or write update settings. Wait for other windows to finish, then reload the list.
+sync-source	Could not verify the source or references. Check the citation list, saved view, search criteria and citation keys.
+sync-library	Cannot verify the original library. If you replaced it, stop updates and register the destination again.
+sync-held	Bibliography update paused. Open Automatic bibliography updates in the style manager.
+sync-track-failed	File saved, but could not set up automatic updates. Check the source and destination.
+sync-tracked	File saved and automatic updates enabled.
+paper-manager	Edit citation list...
+paper-library	Open or save
+paper-start	Select references for a new list or open a saved list.
+paper-duplicate	Duplicate under a new name
+paper-append	Add selected references
+paper-append-help	Append selected library references that are not already in the list.
+paper-site-help	Select a row to edit citation order and pages. Use Citation position to repeat or regroup citations.
+paper-untitled	New citation list
+paper-dirty	Unsaved
+paper-to-project	Add references to project
+paper-transfer-note	Add unique references from this list. The list, citation positions, cited pages and output settings stay unchanged.
+paper-choose	Choose project
+paper-apply	Update bibliography
+paper-before	Before (excerpt)
+paper-after	After (excerpt)
+paper-add-count	References to add
+paper-new-project	Create a project in Writing projects in the library, then reopen this window.
+paper-transferred	Project bibliography updated.
+repair36-waiting	Destination unavailable. Reconnect and reopen this window to verify the last export.
+style-bilingual	Japanese and English together

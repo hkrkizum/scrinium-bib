@@ -1,12 +1,8 @@
 //! An in-flight preview never authorizes a write after a policy or source change.
 
-use std::{
-    io,
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,24 +131,6 @@ impl Session {
         }
         self.current = valid;
         true
-    }
-}
-
-// Check the user-selected path before publishing. The manuscript backend also
-// enforces no replacement atomically in case of a race after this check.
-pub(crate) fn fresh(input: &Path, dest: &Path, extension: &str) -> io::Result<()> {
-    if input == dest
-        || !dest.is_absolute()
-        || !dest
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case(extension))
-    {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    match dest.symlink_metadata() {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
     }
 }
 

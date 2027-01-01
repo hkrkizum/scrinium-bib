@@ -264,7 +264,12 @@ fn exercise_edits(
         let mut changed = selected.bibliography.clone();
         changed.title = format!("Edited {i} {key}");
         let start = Instant::now();
-        library.edit(&selected, &changed)?;
+        reference_services::catalog::revise(
+            library,
+            &selected,
+            &changed,
+            selected.citation_key.label(),
+        )?;
         let term = format!("edited {i} ");
         let query = request(SearchFilter::TitleContains(&term), 0, u64::from(i));
         let mut page = library.browse(query, None)?;
@@ -280,7 +285,12 @@ fn exercise_edits(
     // Measure writer and reader separately to catch work shifted to the writer.
     let mut writer = Library::new(SqliteStore::open(path)?);
     let start = Instant::now();
-    writer.edit(&selected, &original.bibliography)?;
+    reference_services::catalog::revise(
+        &mut writer,
+        &selected,
+        &original.bibliography,
+        selected.citation_key.label(),
+    )?;
     let write = start.elapsed();
     let start = Instant::now();
     let restored = library.browse(

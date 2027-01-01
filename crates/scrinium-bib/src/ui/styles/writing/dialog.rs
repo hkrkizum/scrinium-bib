@@ -34,14 +34,6 @@ enum Confirm {
     Rebind(String, Box<batch::Target>),
 }
 
-struct Inspection {
-    name: String,
-    paper: Paper,
-    comparison: Comparison,
-    alternatives: Vec<batch::Target>,
-    catalog: Catalog,
-}
-
 impl Manager {
     pub(in crate::ui::styles) fn papers(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor.is_some() || self.plan.is_some() || window.has_active_dialog(cx) {
@@ -150,26 +142,21 @@ impl Shelf {
             let Some(next) = manager.capture() else {
                 return self.fail("paper-limit", cx);
             };
-            let Ok(next) = with_identity(next, expected.as_ref()) else {
-                return self.fail("paper-save-error", cx);
-            };
             (Some(next), manager.works.clone())
         };
         self.busy = true;
         cx.notify();
         let db = self.db.clone();
         let task = cx.background_spawn(async move {
-            if !delete && !unchanged(&db, &works) {
-                return Err("paper-stale");
-            }
-            write(&db, &name, expected.as_ref(), next.as_ref()).map_err(|error| {
-                if error.kind() == io::ErrorKind::AlreadyExists {
-                    "paper-stale"
-                } else {
-                    "paper-save-error"
-                }
-            })?;
-            Ok((name, next))
+            paper::persist(
+                &db,
+                &name,
+                expected.as_ref(),
+                next,
+                &works,
+                paper::Save::Explicit,
+            )
+            .map(|next| (name, next))
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
@@ -262,34 +249,7 @@ impl Shelf {
         self.busy = true;
         self.error = None;
         cx.notify();
-        let task = cx.background_spawn(async move {
-            let settings = config::library(&db).map_err(|_| "paper-read-error")?;
-            if settings.papers.get(&name) != Some(&paper) {
-                return Err("paper-stale");
-            }
-            let catalog =
-                Catalog::open(super::super::catalog_dir()).map_err(|_| "styles-catalog")?;
-            let comparison = compare(&db, &settings, &paper, &catalog, &fallback)?;
-            let alternatives = if comparison.source_error.is_some()
-                && let Some(origin) = &paper.origin
-            {
-                let (searches, views) = batch::targets(&settings);
-                searches
-                    .into_iter()
-                    .chain(views)
-                    .filter(|target| target.compatible(origin))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            Ok(Inspection {
-                alternatives,
-                name,
-                paper,
-                comparison,
-                catalog,
-            })
-        });
+        let task = cx.background_spawn(async move { paper::inspect(&db, name, paper, &fallback) });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
             // Opening the paper elsewhere does not adopt an old review.

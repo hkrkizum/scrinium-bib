@@ -6,6 +6,38 @@ root      = "."
 [[layers]]
 allow           = ["root"]
 dependency_mode = "opt-in"
+external_allow  = ["serde_json", "unicase"]
+external_mode   = "opt-in"
+name            = "analysis"
+paths           = ["src/analysis.rs"]
+
+[[layers]]
+allow           = ["analysis", "root"]
+dependency_mode = "opt-in"
+external_allow  = ["pdf_compare"]
+external_mode   = "opt-in"
+name            = "analyze"
+paths           = ["src/bin/analyze.rs", "src/bin/analyze/**"]
+
+[[layers]]
+allow           = ["analysis", "root"]
+dependency_mode = "opt-in"
+external_allow  = ["pdf_compare"]
+external_mode   = "opt-in"
+name            = "gaps"
+paths           = ["src/bin/gaps.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = ["nix", "pdf_compare", "serde_json"]
+external_mode   = "opt-in"
+name            = "measure-pdf"
+paths           = ["src/bin/measure-pdf.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
 external_allow  = ["hayro", "pdf_compare"]
 external_mode   = "opt-in"
 name            = "probe-hayro"
@@ -26,3 +58,19 @@ external_allow  = ["serde_json"]
 external_mode   = "opt-in"
 name            = "root"
 paths           = ["src/lib.rs"]
+
+[[layers]]
+allow = ["root"]
+dependency_mode = "opt-in"
+external_allow = [
+  "ab_glyph_rasterizer",
+  "flate2",
+  "pdf_compare",
+  "pdf_writer",
+  "serde_json",
+  "subsetter",
+  "ttf_parser",
+]
+external_mode = "opt-in"
+name = "fixtures"
+paths = ["src/bin/fixtures.rs", "src/bin/fixtures/**"]

@@ -1,0 +1,325 @@
+[ci]
+default           = "full"
+enable_fast       = true
+evidence_version  = 1
+performance_cases = ["L01", "L02", "L03", "M01", "M02"]
+
+[documentation]
+git_mode         = "100644"
+image_extensions = ["png", "jpg", "jpeg", "webp"]
+image_roots      = ["docs/images/", "docs/internal/images/"]
+root             = "docs/"
+root_files       = ["README.md", "AGENTS.md"]
+text_extensions  = ["md"]
+
+[languages]
+e2e                     = "rust"
+orchestration           = "nu"
+python_allowed_purposes = ["complex-data-analysis", "ml-comparison"]
+
+[performance]
+separate = ["perf:standard", "perf:weekly", "perf:diagnose", "perf:report"]
+
+[[check]]
+group  = "setup"
+id     = "qa:setup"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "qa:setup"
+
+[[check]]
+group  = "format"
+id     = "format"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "format"
+
+[[check]]
+group  = "lint"
+id     = "clippy:core"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "clippy:core"
+
+[[check]]
+group  = "lint"
+id     = "lint:actions"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "lint:actions"
+
+[[check]]
+group  = "lint"
+id     = "lint:dist"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "lint:dist"
+
+[[check]]
+group  = "lint"
+id     = "lint:nix"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "lint:nix"
+
+[[check]]
+group  = "lint"
+id     = "lint:nu"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "lint:nu"
+
+[[check]]
+group  = "lint"
+id     = "lint:python"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "lint:python"
+
+[[check]]
+group  = "lint"
+id     = "lint:toml"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "lint:toml"
+
+[[check]]
+group  = "lint"
+id     = "lint:yaml"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "lint:yaml"
+
+[[check]]
+group  = "architecture"
+id     = "lint:rust-policy"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "lint:rust-policy"
+
+[[check]]
+group  = "docs"
+id     = "qa:docs"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "qa:docs"
+
+[[check]]
+group  = "repository"
+id     = "qa:repository"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "qa:repository"
+
+[[check]]
+group  = "automation"
+id     = "lint:ci"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "lint:ci"
+
+[[check]]
+group  = "automation"
+id     = "qa:automation:rust"
+os     = "linux"
+scope  = "fast"
+status = "active"
+task   = "qa:automation:rust"
+
+[[check]]
+group  = "test"
+id     = "qa:test:core"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "qa:test:core"
+
+[[check]]
+group  = "test"
+id     = "test:PR"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "test:PR"
+
+[[check]]
+group  = "test"
+id     = "product:check"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "product:check"
+
+[[check]]
+group  = "test"
+id     = "compare:check"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "compare:check"
+
+[[check]]
+group  = "test"
+id     = "test:experiments"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "test:experiments"
+
+[[check]]
+group  = "test"
+id     = "qa:without-docs"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "qa:without-docs"
+
+[[check]]
+group  = "test"
+id     = "lint:bylaw"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "lint:bylaw"
+
+[[check]]
+group  = "audit"
+id     = "deny:local"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "deny:local"
+
+[[check]]
+group  = "audit"
+id     = "deny:product"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "deny:product"
+
+[[check]]
+group  = "audit"
+id     = "audit"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "audit"
+
+[[check]]
+group  = "audit"
+id     = "qa:audit:adapters"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "qa:audit:adapters"
+
+[[check]]
+group  = "e2e"
+id     = "e2e:build"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "e2e:build"
+
+[[check]]
+group  = "e2e"
+id     = "e2e:desktop"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "e2e:desktop"
+
+[[check]]
+group  = "e2e"
+id     = "e2e:pandoc"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "e2e:pandoc"
+
+[[check]]
+group  = "performance"
+id     = "perf:quick"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "perf:quick"
+
+[[check]]
+group  = "performance"
+id     = "perf:manuscripts"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "perf:manuscripts"
+
+[[check]]
+group  = "external"
+id     = "test:quarto"
+os     = "linux"
+scope  = "external"
+status = "active"
+task   = "external:quarto"
+
+[[check]]
+group  = "external"
+id     = "library:verify-model"
+os     = "linux"
+scope  = "external"
+status = "active"
+task   = "external:verify-model"
+
+[[check]]
+group  = "package"
+id     = "dist:linux"
+os     = "linux"
+scope  = "package"
+status = "active"
+task   = "dist:linux"
+
+[[check]]
+group  = "package"
+id     = "dist:windows"
+os     = "linux"
+scope  = "package"
+status = "active"
+task   = "dist:windows"
+
+[[check]]
+group  = "package"
+id     = "linux (22.04)"
+os     = "ubuntu-22.04"
+scope  = "package"
+status = "active"
+task   = "linux (22.04)"
+
+[[check]]
+group  = "package"
+id     = "linux (24.04)"
+os     = "ubuntu-24.04"
+scope  = "package"
+status = "active"
+task   = "linux (24.04)"
+
+[[check]]
+group  = "package"
+id     = "windows"
+os     = "windows"
+scope  = "package"
+status = "active"
+task   = "windows"

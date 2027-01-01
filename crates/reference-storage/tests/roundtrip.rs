@@ -138,7 +138,15 @@ fn endnote_retry_and_independent_restore_keep_works_files_and_search_results() -
     fs::write(&file, xml()?)?;
     let db = root.join("data.sqlite");
     let mut store = SqliteStore::open(&db)?;
-    let preview = || transfer::preview(&db, &file, Format::EndNoteXml, "synthetic", Some(&source));
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::EndNoteXml),
+            "synthetic",
+            Some(&source),
+        )
+    };
     let before = fs::read(&db)?;
     let first = preview()?;
     assert_eq!(fs::read(&db)?, before);
@@ -233,7 +241,15 @@ fn import_twice(format: Format, text: &str) -> TestResult<Vec<Reference>> {
     drop(SqliteStore::open(&db)?);
     let file = tmp.path().join("records");
     fs::write(&file, text)?;
-    let preview = || transfer::preview(&db, &file, format, "synthetic", None);
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(format),
+            "synthetic",
+            None,
+        )
+    };
     let first = preview()?;
     assert_eq!(first.rows.len(), 3);
     assert!(first.rows.iter().all(|r| r.status == Status::New));

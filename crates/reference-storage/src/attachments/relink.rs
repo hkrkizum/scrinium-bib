@@ -32,12 +32,8 @@ impl RelinkReview {
 
     /// Replacing recorded bytes or acknowledging an external edit requires consent.
     pub fn requires_confirmation(&self) -> bool {
-        let expected = self.item.sha256.as_ref();
-        expected.is_some_and(|value| value != &self.candidate)
-            || self
-                .previous
-                .as_ref()
-                .is_some_and(|value| Some(value) != expected)
+        self.item
+            .relink_requires_confirmation(self.previous.as_deref(), &self.candidate)
     }
 
     /// The managed copy lacks even the minimum PDF signature. Preserve all
@@ -48,9 +44,8 @@ impl RelinkReview {
 
     /// A previous managed copy will remain attached as an additional file.
     pub fn preserves_copy(&self) -> bool {
-        self.item.mode == AttachmentMode::Managed
-            && self.previous.is_some()
-            && self.requires_confirmation()
+        self.item
+            .preserve_on_relink(self.previous.as_deref(), &self.candidate)
     }
 
     // Called after staging, with no SQLite transaction spanning the read.

@@ -1,14 +1,6 @@
 //! Apply locale changes to the live controls without resetting their input.
-use crate::ui::{AuthorInputs, Editor, LibraryView, i18n::Language, label};
-impl Language {
-    pub(crate) fn install(self) {
-        self.activate();
-        gpui_kit::component::set_locale(match self {
-            Self::Ja => "ja",
-            Self::En => "en",
-        });
-    }
-}
+use super::labels::SearchLabels as _;
+use crate::ui::{AuthorInputs, Editor, LibraryView, label};
 
 use gpui::{Context, Window};
 

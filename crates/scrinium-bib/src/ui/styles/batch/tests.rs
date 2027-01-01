@@ -1,5 +1,6 @@
 use super::*;
 use crate::services::operations::fixtures::SqliteStore;
+use crate::ui::saved_views::ViewLayout as _;
 use crate::ui::styles::model::samples;
 use crate::{
     contracts::SearchField,

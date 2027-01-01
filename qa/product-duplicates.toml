@@ -1,0 +1,192 @@
+# Existing indirect version conflicts in the application only.
+# Each entry must match the exact set on both GNU targets. An omitted OS means
+# that this name must not have multiple versions on that OS. Remove stale entries
+# and review the upstream constraints for every change. No direct exemptions.
+
+[alloc-no-stdlib]
+linux   = ["2.0.4", "3.0.0"]
+reason  = "Brotli and decoder 5 still use allocator 2 while decoder 6 needs allocator 3."
+windows = ["2.0.4", "3.0.0"]
+
+[alloc-stdlib]
+linux   = ["0.2.4", "0.3.0"]
+reason  = "Brotli and decoder 5 use allocator 0.2, decoder 6 uses 0.3."
+windows = ["0.2.4", "0.3.0"]
+
+[ashpd]
+linux  = ["0.13.13", "0.14.3"]
+reason = "GPUI uses portal 0.13 while the oo7 keyring client requires 0.14."
+
+[base64]
+linux   = ["0.13.1", "0.22.1", "0.23.1"]
+reason  = "spm_precompiled uses base64 0.13, krilla and reqwest use 0.22, and WordCraft uses 0.23."
+windows = ["0.13.1", "0.22.1", "0.23.1"]
+
+[bit-set]
+linux  = ["0.11.1", "0.8.0"]
+reason = "fancy-regex and the GPU shader parser naga need different bit collection APIs."
+
+[bit-vec]
+linux  = ["0.10.2", "0.8.0"]
+reason = "fancy-regex and wgpu-core use different bit-set generations and their corresponding backing vectors."
+
+[bitflags]
+linux   = ["1.3.2", "2.13.2"]
+reason  = "fluent-uri and lsp-types depend on bitflags 1 while graphics and platform adapters use bitflags 2."
+windows = ["1.3.2", "2.13.2"]
+
+[block-buffer]
+linux   = ["0.10.4", "0.12.3"]
+reason  = "The two digest generations require different buffer traits. Review when the older digest disappears."
+windows = ["0.10.4", "0.12.3"]
+
+[brotli-decompressor]
+linux   = ["5.0.3", "6.4.2"]
+reason  = "WordCraft fonts and Brotli use decoder 5 while craft-metadata and wuff use decoder 6."
+windows = ["5.0.3", "6.4.2"]
+
+[cpufeatures]
+linux   = ["0.2.17", "0.3.2"]
+reason  = "sha2 0.10 still needs CPU detection 0.2 while sha2 0.11 and AES use 0.3."
+windows = ["0.2.17", "0.3.2"]
+
+[crypto-common]
+linux   = ["0.1.7", "0.2.2"]
+reason  = "The two digest generations require different cryptographic type traits."
+windows = ["0.1.7", "0.2.2"]
+
+[digest]
+linux   = ["0.10.7", "0.11.3"]
+reason  = "craft-image-codecs still uses sha2 0.10 while current sha2 uses digest 0.11."
+windows = ["0.10.7", "0.11.3"]
+
+[fancy-regex]
+linux   = ["0.17.0", "0.19.2"]
+reason  = "tokenizers uses 0.17 while Candle transformers use 0.19."
+windows = ["0.17.0", "0.19.2"]
+
+[fearless_simd]
+linux   = ["0.4.1", "1.4.0"]
+reason  = "The JPEG 2000 and Vello versions used by WordCraft and Hayro depend on separate SIMD APIs."
+windows = ["0.4.1", "1.4.0"]
+
+[font-types]
+linux   = ["0.11.3", "0.12.7"]
+reason  = "read-fonts and write-fonts have not all migrated to font-types 0.12."
+windows = ["0.11.3", "0.12.7"]
+
+[fontdb]
+linux  = ["0.23.0", "0.24.0"]
+reason = "cosmic-text and usvg use different font enumeration interfaces."
+
+[getrandom]
+linux   = ["0.2.17", "0.3.4", "0.4.4"]
+reason  = "ring uses 0.2, tokenizers and rand_core use 0.3, the runtime uses 0.4."
+windows = ["0.2.17", "0.3.4", "0.4.4"]
+
+[harfrust]
+linux   = ["0.12.0", "0.15.0", "0.5.2"]
+reason  = "usvg and WordCraft fonts require separate shaping APIs. Linux also uses cosmic-text."
+windows = ["0.12.0", "0.15.0"]
+
+[hashbrown]
+linux   = ["0.14.5", "0.16.1", "0.17.2"]
+reason  = "accesskit and safetensors use 0.16, indexmap uses 0.17 and Linux XIM still uses 0.14."
+windows = ["0.16.1", "0.17.2"]
+
+[hayro-jpeg2000]
+linux   = ["0.3.5", "0.6.0"]
+reason  = "craft-image-codecs uses 0.3 while hayro-syntax requires 0.6."
+windows = ["0.3.5", "0.6.0"]
+
+[imagesize]
+linux   = ["0.14.0", "0.15.0"]
+reason  = "krilla and usvg require different versions of the image dimension parser."
+windows = ["0.14.0", "0.15.0"]
+
+[jiff]
+linux   = ["0.2.46", "1.1.1"]
+reason  = "GPUI still uses 0.2 while gpui-base and gpui-component use 1."
+windows = ["0.2.46", "1.1.1"]
+
+[jiff-core]
+linux   = ["0.1.8", "1.1.1"]
+reason  = "The GPUI packages require separate major generations of jiff."
+windows = ["0.1.8", "1.1.1"]
+
+[jiff-tzdb]
+reason  = "The two jiff-tzdb-platform generations select distinct Windows time zone databases."
+windows = ["0.1.10", "1.0.0"]
+
+[jiff-tzdb-platform]
+reason  = "Both generations of jiff bring their own Windows time zone database adapter."
+windows = ["0.1.3", "1.0.0"]
+
+[md-5]
+linux  = ["0.10.6", "0.11.0"]
+reason = "craft-cms uses digest 0.10 while oo7 uses digest 0.11."
+
+[miniz_oxide]
+linux   = ["0.8.9", "0.9.1"]
+reason  = "PNG, EXR and Hayro still require 0.8 while craft-proof and flate2 use 0.9."
+windows = ["0.8.9", "0.9.1"]
+
+[phf]
+linux   = ["0.11.3", "0.13.1"]
+reason  = "markup5ever uses 0.11 while hayro-font uses 0.13."
+windows = ["0.11.3", "0.13.1"]
+
+[phf_shared]
+linux   = ["0.11.3", "0.13.1"]
+reason  = "The two phf generations depend on separate internal hash table representations."
+windows = ["0.11.3", "0.13.1"]
+
+[read-fonts]
+linux   = ["0.37.0", "0.39.2", "0.41.0", "0.44.0", "0.46.0", "0.47.0"]
+reason  = "The skrifa, harfrust and write-fonts versions selected by the upstream renderers require different parser APIs."
+windows = ["0.39.2", "0.41.0", "0.44.0", "0.46.0", "0.47.0"]
+
+[rustc-hash]
+linux  = ["1.1.0", "2.1.5"]
+reason = "The naga shader stack still uses 1 while GPUI and Hayro use 2."
+
+[sha2]
+linux   = ["0.10.9", "0.11.3"]
+reason  = "craft-image-codecs still uses 0.10. All first-party dependencies must stay on the same sha2 version."
+windows = ["0.10.9", "0.11.3"]
+
+[skrifa]
+linux   = ["0.40.0", "0.42.1", "0.44.0", "0.47.0", "0.50.0"]
+reason  = "Font handling in krilla, usvg, WordCraft and Hayro uses multiple upstream font APIs."
+windows = ["0.42.1", "0.44.0", "0.47.0", "0.50.0"]
+
+[spin]
+linux   = ["0.10.1", "0.9.9"]
+reason  = "flume uses 0.9 while GPUI uses 0.10."
+windows = ["0.10.1", "0.9.9"]
+
+[thiserror]
+linux  = ["1.0.69", "2.0.21"]
+reason = "filedescriptor uses 1 while all first-party dependencies use 2."
+
+[vello_common]
+linux   = ["0.2.0", "0.4.0"]
+reason  = "The WordCraft and Hayro CPU renderers require different Vello internals."
+windows = ["0.2.0", "0.4.0"]
+
+[vello_cpu]
+linux   = ["0.2.0", "0.4.0"]
+reason  = "wordcraft-render uses 0.2 while Hayro uses 0.4."
+windows = ["0.2.0", "0.4.0"]
+
+[windows-link]
+reason  = "The Windows bindings selected by windows-sys require both generations of windows-link."
+windows = ["0.101.0", "0.2.1"]
+
+[windows-sys]
+reason  = "fs4, tokio and notify rely on distinct releases of the Windows bindings."
+windows = ["0.101.0", "0.59.0", "0.61.2"]
+
+[zbus]
+linux  = ["5.19.3", "6.12.0"]
+reason = "GPUI accessibility still uses D-Bus 5 while notifications and the keyring use D-Bus 6."

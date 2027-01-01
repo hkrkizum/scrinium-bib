@@ -6,7 +6,7 @@ use crate::{
 };
 use reference_application::ReviewStore;
 use reference_domain::{
-    research::{Decision, ProjectId, ReportId, ResearchAction, ResearchEvent},
+    research::{ProjectId, ReportId, ResearchEvent},
     review::{Batch, FullAssessment, FullDecision, FullEvent, Record, Review, SearchSpec},
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -90,7 +90,7 @@ fn identify(db: &Connection, project: ProjectId, reports: &[ReportId]) -> Result
         return Ok(Vec::new());
     }
     // A repeat is project-local and includes earlier hits in the same batch.
-    let mut seen = db
+    let seen = db
         .prepare_cached(
             "SELECT r.token FROM review_batches b JOIN review_records r ON r.batch_id=b.id
          WHERE b.project_id=?1",
@@ -100,18 +100,13 @@ fn identify(db: &Connection, project: ProjectId, reports: &[ReportId]) -> Result
                 .collect::<rusqlite::Result<BTreeSet<_>>>()
         })
         .map_err(storage)?;
-    let mut records = Vec::with_capacity(reports.len());
     for &report in reports {
         require_active(db, report)?;
-        if latest(db, project, report)?.is_none_or(|e| e.action == ResearchAction::Removed) {
+        if !latest(db, project, report)?.is_some_and(|e| e.active()) {
             return Err(Error::NotFound);
         }
-        records.push(Record {
-            report,
-            duplicate: !seen.insert(report),
-        });
     }
-    Ok(records)
+    Ok(Record::identify(seen, reports))
 }
 
 pub(super) fn review_in(db: &Connection, project: ProjectId) -> Result<Review> {
@@ -196,9 +191,7 @@ impl ReviewStore for SqliteStore {
             if latest(tx, first.project, first.report)?.as_ref() != Some(first) {
                 return Err(Error::Conflict);
             }
-            if !matches!(&first.action,ResearchAction::Screened(a) if a.decision()==Decision::Include)
-                || !value.valid()
-            {
+            if !first.eligible_for_full_review() || !value.valid() {
                 return Err(Error::InvalidValue);
             }
             let current = tx

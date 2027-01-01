@@ -108,7 +108,7 @@ fn imports_reserve_batch_keys_without_changing_supplied_or_reimported_keys() -> 
         transfer::preview_named(
             &db,
             &file,
-            Format::Ris,
+            reference_import::parser(Format::Ris),
             "source",
             None,
             template,
@@ -130,7 +130,7 @@ fn imports_reserve_batch_keys_without_changing_supplied_or_reimported_keys() -> 
     let supplied = transfer::preview_named(
         &db,
         &bib,
-        Format::BibTex,
+        reference_import::parser(Format::BibTex),
         "source",
         None,
         "{year}",
@@ -250,7 +250,7 @@ fn imported_pdf_retry_preserves_names_and_raw_basenames_after_template_change() 
         transfer::preview_named(
             &db,
             &file,
-            Format::Ris,
+            reference_import::parser(Format::Ris),
             "import",
             Some(dir.path()),
             "{author}{year}",
@@ -325,7 +325,7 @@ fn imported_japanese_authors_share_the_registration_rule_and_reserve_keys() -> T
     let plan = transfer::preview_named(
         &db,
         &file,
-        Format::Ris,
+        reference_import::parser(Format::Ris),
         "source",
         None,
         "{author}{year}",

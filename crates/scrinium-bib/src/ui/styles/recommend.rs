@@ -1,72 +1,20 @@
 //! Local comparison of a guideline example and installed styles.
 mod panel;
-#[cfg(test)]
-mod tests;
 
 use gpui::{Context, Entity, WeakEntity, Window, prelude::*, px};
 use gpui_kit::component::{
     WindowExt as _,
     input::{InputEvent, TextareaState},
 };
-use reference_citation::{RichText, catalog::Catalog, similarity};
+use reference_citation::catalog::Catalog;
 use reference_domain::Reference;
 use std::{cell::Cell, sync::Arc};
 
-use super::{contract::Manager, journals, model};
-
-const BATCH: usize = 64;
+use super::{contract::Manager, model};
+use crate::services::operations::formatting::recommend::{BATCH, Row, compare};
 
 fn label(key: &'static str) -> &'static str {
     crate::i18n::recommend(key).unwrap_or(key)
-}
-
-struct Row {
-    id: String,
-    title: String,
-    percent: u8,
-    preview: String,
-}
-
-// Mark contiguous raised runs for scoring even when CSL splits their formatting.
-fn text(line: Option<&RichText>) -> String {
-    let mut out = String::new();
-    let mut raised = false;
-    for run in line.into_iter().flatten() {
-        if run.superscript && !raised {
-            out.push('^');
-        }
-        out.push_str(&run.text);
-        raised = run.superscript;
-    }
-    out
-}
-
-fn rank(
-    catalog: &Catalog,
-    locale: &str,
-    work: &Reference,
-    example: &str,
-    start: usize,
-    count: usize,
-) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for style in catalog.styles().iter().skip(start).take(count.min(BATCH)) {
-        let output = catalog.resolve(&style.id).and_then(|resolved| {
-            model::format(&resolved.xml, locale, std::slice::from_ref(work), &[])
-        });
-        // One unsupported or unreadable style only increases the skipped count.
-        let Ok(output) = output else { continue };
-        let citation = text(output.citations.first());
-        let entry = text(output.bibliography.first());
-        rows.push(Row {
-            id: style.id.clone(),
-            title: style.title.clone(),
-            percent: similarity::score(example, &citation, &entry),
-            preview: format!("{citation}   {entry}").chars().take(180).collect(),
-        });
-    }
-    rows.sort_by_key(|row| std::cmp::Reverse(row.percent));
-    rows
 }
 
 struct Panel {
@@ -166,10 +114,9 @@ impl Panel {
 
         let catalog = self.catalog.clone();
         let locale = self.locale.clone();
-        let mut work = self.work.clone();
+        let work = self.work.clone();
         let task = cx.background_spawn(async move {
-            journals::apply(std::slice::from_mut(&mut work))?;
-            let rows = rank(&catalog, &locale, &work, &example, start, count);
+            let rows = compare(&catalog, &locale, work, &example, start, count)?;
             reference_citation::Result::Ok((example, rows))
         });
         cx.spawn(async move |panel, cx| {

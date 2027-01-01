@@ -9,6 +9,7 @@ pub(super) fn explain(error: Failure) -> String {
 pub(super) fn describe(error: &Failure) -> String {
     match error {
         Failure::Stopped => t("stopped").into(),
+        Failure::Worker => t("index-retry-error").into(),
         Failure::Stale => t("stale").into(),
         Failure::Database => t("db-error").into(),
         Failure::Trash => t("no-trash").into(),

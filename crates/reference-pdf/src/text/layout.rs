@@ -34,14 +34,20 @@ impl Position {
         }
     }
 
-    fn separator(self, next: Self, pending: Option<Glyph>, viewport: Rect) -> Option<Glyph> {
+    fn separator(
+        self,
+        next: Self,
+        pending: Option<(Glyph, Vec2)>,
+        viewport: Rect,
+    ) -> Option<Glyph> {
         let axis = self.advance.normalize();
         let step = next.origin - self.origin;
         let height = self.em.hypot().max(next.em.hypot());
         let gap = (step - self.advance).dot(axis);
-        // Never join a wide gutter like an ordinary word space. A jump back
-        // to the top of the next column can also be far off the baseline.
-        if gap > height
+        // Multiple explicit spaces can exceed an em. Only the distance not
+        // covered by their advances is evidence of a column gutter.
+        let padding = pending.map_or(0., |(_, advance)| advance.dot(axis).max(0.));
+        if gap - padding > height
             && (step.cross(axis).abs() <= 0.55 * height
                 || step.dot(self.em.normalize()) < -0.8 * height)
         {
@@ -57,7 +63,7 @@ impl Position {
         }
         // Preserve explicit spaces. A gap larger than typical kerning needs a word separator.
         if pending.is_some() || gap <= 0.13 * height {
-            return pending;
+            return pending.map(|(glyph, _)| glyph);
         }
         let space = Self {
             origin: self.origin + self.advance,
@@ -94,7 +100,7 @@ pub(super) struct Layout {
     viewport: Rect,
     previous: Option<Position>,
     last_run_end: Option<Position>,
-    pending_space: Option<Glyph>,
+    pending_space: Option<(Glyph, Vec2)>,
 }
 
 impl Layout {
@@ -145,7 +151,10 @@ impl Layout {
 
     fn place(&mut self, glyph: Glyph, position: Position) -> Result<(), Error> {
         if glyph.0.is_whitespace() {
-            self.pending_space = Some(glyph);
+            let prior = self
+                .pending_space
+                .map_or(Vec2::ZERO, |(_, advance)| advance);
+            self.pending_space = Some((glyph, prior + position.advance));
         } else if !glyph.0.is_control() {
             if let Some(previous) = self.previous
                 && let Some(separator) =

@@ -9,8 +9,11 @@ use crate::{
     records::{read_records, replace_in},
 };
 use reference_application::EditOutcome;
-use reference_domain::{Reference, ReferenceId, public_link::numeric_pmid};
-use reference_import::{Format, parse};
+use reference_application::transfer::{Format, Parse};
+use reference_domain::{
+    Reference, ReferenceId,
+    transfer::{accession, accession_matches},
+};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
@@ -18,6 +21,7 @@ use std::path::Path;
 #[derive(Clone, Debug)]
 pub struct Accession {
     target: Target,
+    parse: Parse,
     original: Reference,
     raw: String,
     pmid: String,
@@ -54,7 +58,7 @@ impl Accession {
         self.target.check(&tx)?;
         check_schema(&tx, false)?;
         let id = self.original.id;
-        if !from_endnote(&tx, id, &self.raw, &self.pmid)?
+        if !from_endnote(&tx, id, &self.raw, &self.pmid, self.parse)?
             || duplicate(&tx, &self.pmid, id)? != self.duplicate
         {
             return Err(CONFLICT);
@@ -75,7 +79,13 @@ impl Accession {
 // Only an insertion proves that the entire source was applied. Later
 // reconciliations may copy just an abstract; even the latest source with
 // an accession does not prove that the user actually selected its field.
-fn from_endnote(db: &Connection, id: ReferenceId, raw: &str, pmid: &str) -> Result<bool> {
+fn from_endnote(
+    db: &Connection,
+    id: ReferenceId,
+    raw: &str,
+    pmid: &str,
+    parse: Parse,
+) -> Result<bool> {
     let source = db
         .prepare_cached(
             "SELECT l.original,l.fingerprint FROM import_lines l
@@ -99,15 +109,7 @@ fn from_endnote(db: &Connection, id: ReferenceId, raw: &str, pmid: &str) -> Resu
     let [row] = rows.as_slice() else {
         return Ok(false);
     };
-    let work = &row.work;
-    Ok(
-        work.pmid.as_deref().and_then(numeric_pmid).as_deref() == Some(pmid)
-            && !work.metadata.iter().any(|f| f.name == "pmid")
-            && work
-                .metadata
-                .iter()
-                .any(|f| f.author.is_none() && f.name == "accession-number" && f.value == raw),
-    )
+    Ok(accession_matches(&row.work, raw, pmid))
 }
 
 fn duplicate(db: &Connection, pmid: &str, id: ReferenceId) -> Result<bool> {
@@ -121,7 +123,11 @@ fn duplicate(db: &Connection, pmid: &str, id: ReferenceId) -> Result<bool> {
 
 /// Find the next active record with a blank PMID and one unambiguous numeric EndNote accession.
 /// Start with no cursor, then pass the previous record ID to move on without writing.
-pub fn next_accession(path: &Path, after: Option<ReferenceId>) -> Result<Option<Accession>> {
+pub fn next_accession(
+    path: &Path,
+    after: Option<ReferenceId>,
+    parse: Parse,
+) -> Result<Option<Accession>> {
     let (target, mut db) = Target::read(path)?;
     let tx = db.transaction()?;
     target.check(&tx)?;
@@ -141,23 +147,16 @@ pub fn next_accession(path: &Path, after: Option<ReferenceId>) -> Result<Option<
         let Some(original) = read_records(&tx, "WHERE w.id=?1", "w.id", [id.0])?.pop() else {
             continue;
         };
-        let fields = &original.bibliography.metadata;
-        if fields.iter().any(|f| f.name == "pmid") {
-            continue;
-        }
-        let mut ids = fields
-            .iter()
-            .filter(|f| f.author.is_none() && f.name == "accession-number")
-            .filter_map(|f| numeric_pmid(&f.value).map(|id| (f.value.clone(), id)));
-        let Some((raw, pmid)) = ids.next() else {
+        let Some((raw, pmid)) = accession(&original.bibliography) else {
             continue;
         };
-        if ids.any(|(_, id)| id != pmid) || !from_endnote(&tx, id, &raw, &pmid)? {
+        if !from_endnote(&tx, id, &raw, &pmid, parse)? {
             continue;
         }
         let duplicate = duplicate(&tx, &pmid, id)?;
         return Ok(Some(Accession {
             target,
+            parse,
             original,
             raw,
             pmid,

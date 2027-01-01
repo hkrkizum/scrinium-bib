@@ -26,7 +26,13 @@ fn new_rows_with_the_same_title_require_review_if_either_year_is_missing() -> Te
                 "TY  - JOUR\nID  - A\nTI  - Study\n{first}ER  -\nTY  - JOUR\nID  - B\nTI  - STUDY\n{second}ER  -\n"
             ),
         )?;
-        let plan = transfer::preview(&db, &file, Format::Ris, "study", None)?;
+        let plan = transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "study",
+            None,
+        )?;
         assert_eq!(plan.rows[0].status, Status::New);
         let (status, action) = if review {
             (Status::Ambiguous, Action::Skip)
@@ -51,7 +57,15 @@ fn collision(action: Action, second_year: &str, expected_year: i32) -> TestResul
     let db = dir.path().join("library.sqlite3");
     let store = SqliteStore::open(&db)?;
     let file = dir.path().join("source.ris");
-    let preview = || transfer::preview(&db, &file, Format::Ris, "study", None);
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "study",
+            None,
+        )
+    };
     let cancel = AtomicBool::new(false);
     fs::write(&file, "TY  - JOUR\nID  - A\nTI  - Old\nPY  - 2022\nER  -\n")?;
     transfer::apply(&db, &preview()?, &[Action::Insert], &cancel, |_| {})?;
@@ -121,7 +135,13 @@ fn import_requires_the_reviewed_library_even_for_an_identical_copy() -> TestResu
         fs::write(&file, "TY  - JOUR\nTI  - Study\nL1  - abc.pdf\nER  -\n")?;
         fs::write(dir.path().join("abc.pdf"), b"%PDF-1.5 study")?;
         drop(SqliteStore::open(&db)?);
-        let plan = transfer::preview(&db, &file, Format::Ris, "study", Some(dir.path()))?;
+        let plan = transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "study",
+            Some(dir.path()),
+        )?;
         plan.check_destination(&db)?;
         let prior = dir.path().join("original");
         fs::rename(&db, &prior)?;
@@ -157,7 +177,15 @@ fn same_rows_after_a_lineage_change_do_not_authorize_an_update() -> TestResult {
     let db = dir.path().join("library.sqlite3");
     let file = dir.path().join("study.ris");
     let store = SqliteStore::open(&db)?;
-    let preview = || transfer::preview(&db, &file, Format::Ris, "study", None);
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "study",
+            None,
+        )
+    };
     let cancel = AtomicBool::new(false);
     fs::write(&file, "TY  - JOUR\nID  - A\nTI  - Old\nER  -\n")?;
     transfer::apply(&db, &preview()?, &[Action::Insert], &cancel, |_| {})?;
@@ -188,7 +216,15 @@ fn preview_never_enrolls_an_unidentified_legacy_database() -> TestResult {
     fs::write(&file, "TY  - JOUR\nTI  - Article\nER  -\n")?;
     rusqlite::Connection::open(&db)?.execute("DROP TABLE scrinium_backup_lineage", [])?;
     let before = fs::read(&db)?;
-    let preview = || transfer::preview(&db, &file, Format::Ris, "test", None);
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "test",
+            None,
+        )
+    };
     assert!(preview().is_err_and(|e| e.is_stale_import()));
     assert_eq!(fs::read(&db)?, before);
     drop(SqliteStore::open_existing(&db)?);
@@ -206,7 +242,13 @@ fn changed_identity_between_rows_leaves_the_rest_pending() -> TestResult {
         &file,
         "TY  - JOUR\nTI  - A\nER  -\nTY  - JOUR\nTI  - B\nER  -\n",
     )?;
-    let plan = transfer::preview(&db, &file, Format::Ris, "test", None)?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::Ris),
+        "test",
+        None,
+    )?;
     let other = rusqlite::Connection::open(&db)?;
     let result = transfer::apply(
         &db,
@@ -230,5 +272,35 @@ fn changed_identity_between_rows_leaves_the_rest_pending() -> TestResult {
     assert_eq!(store.list()?.len(), 1);
     assert_eq!(transfer::history(&db)?[0].pending, 1);
     assert!(plan.resume(1).is_err_and(|e| e.is_stale_import()));
+    Ok(())
+}
+
+#[test]
+fn illegal_last_decision_preserves_the_durable_prefix_for_recovery() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let file = dir.path().join("source.ris");
+    fs::write(
+        &file,
+        "TY  - JOUR\nTI  - First\nER  -\nTY  - JOUR\nTI  - Last\nER  -\n",
+    )?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::Ris),
+        "study",
+        None,
+    )?;
+    let actions = [Action::Insert, Action::Update];
+    assert!(
+        transfer::apply(&db, &plan, &actions, &AtomicBool::new(false), |_| {})
+            .is_err_and(|error| error.is_stale_import())
+    );
+    let saved = store.list()?;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].bibliography.title, "First");
+    let history = transfer::history(&db)?;
+    assert_eq!((history[0].added, history[0].pending), (1, 1));
     Ok(())
 }

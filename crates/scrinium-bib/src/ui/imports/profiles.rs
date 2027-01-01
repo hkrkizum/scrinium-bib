@@ -1,51 +1,15 @@
 //! A profile supplies reusable import options, never a source file or decisions.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::path::PathBuf;
 
 use gpui::{App, Context, Window};
-use reference_import::Format;
 
 use super::{ImportView, source_id};
+use crate::services::operations::presets::{Collection, PROFILES, fields, profile};
 use crate::ui::{
-    config::{ImportProfile, LibraryConfig},
+    config::ImportProfile,
     presets::{Owner, Presets},
 };
-
-fn profile(format: Format, source: &str, root: &str) -> Result<ImportProfile, &'static str> {
-    if source.trim().is_empty()
-        || source.trim().chars().count() > 512
-        || source.chars().any(char::is_control)
-    {
-        return Err("profile-source-error");
-    }
-    let root = PathBuf::from(root.trim());
-    if !root.as_os_str().is_empty() && !crate::config::absolute(&root) {
-        return Err("profile-root-error");
-    }
-    let format = match format {
-        Format::Nbib => "nbib",
-        Format::EndNoteXml => "endnote",
-        Format::Ris => "ris",
-        Format::BibTex => "bibtex",
-    };
-    Ok(ImportProfile {
-        source: source.trim().into(),
-        format: format.into(),
-        root,
-    })
-}
-
-fn fields(profile: &ImportProfile) -> Result<(Format, &str), &'static str> {
-    let format = match profile.format.as_str() {
-        "nbib" => Format::Nbib,
-        "endnote" => Format::EndNoteXml,
-        "ris" => Format::Ris,
-        "bibtex" => Format::BibTex,
-        _ => return Err("profile-invalid"),
-    };
-    let root = profile.root.to_str().ok_or("profile-root-error")?;
-    Ok((format, root))
-}
 
 fn root_ready(pending: bool, path: &str) -> bool {
     !pending || path.trim().is_empty()
@@ -61,9 +25,7 @@ impl Owner for ImportView {
     type Value = ImportProfile;
     const TITLE: &'static str = "profile-title";
 
-    fn entries(settings: &mut LibraryConfig) -> &mut BTreeMap<String, ImportProfile> {
-        &mut settings.profiles
-    }
+    const COLLECTION: Collection<ImportProfile> = PROFILES;
 
     fn presets(&mut self) -> &mut Presets<ImportProfile> {
         &mut self.profiles
@@ -99,6 +61,7 @@ impl Owner for ImportView {
 mod tests {
     use super::super::FORMATS;
     use super::*;
+    use crate::services::imports::Format;
 
     #[test]
     fn stored_profiles_round_trip_all_formats_and_require_root_review()

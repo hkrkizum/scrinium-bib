@@ -1,10 +1,11 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.13.1（Alpha）向けです。[インストール](installation-ja.md) · [学習済みモデルのダウンロードと配置](installation-ja.md#学習済みモデルのダウンロード) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [開発環境](development-ja.md)
+このマニュアルは v0.13.2（Alpha）向けです。[インストール](installation-ja.md) · [学習済みモデルのダウンロードと配置](installation-ja.md#学習済みモデルのダウンロード) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [開発環境](development-ja.md)
 
 | 目的 | 使う場所 | 保存されるもの |
 | --- | --- | --- |
 | 気になる論文をまとめる | 左の[コレクションとタグ](library-guide-ja.md#文献を登録して分類する) | ライブラリ内の分類 |
+| 書誌や PDF 本文から探す | [文献一覧と文献・PDF 検索](search-ja.md) | 詳細検索で名前を付けた検索式 |
 | 同じ条件で探し直す | 左の[保存ビュー](writing-ja.md#検索範囲と列を保存する) | 検索条件，表示列，並び順 |
 | 論文を読み比べる | 左の[研究プロジェクト](research-ja.md) | 研究別の判定，メモ，値，根拠ページ |
 | 原稿に引用する | 上部の[執筆先](writing-ja.md) | 原稿や書誌ファイルと文献の対応 |
@@ -18,6 +19,14 @@
 3. [Word・Writer で仮引用を整形する](getting-started-ja.md#word-と-writer-で引用する) または [Quarto で書誌を自動更新する](getting-started-ja.md#quarto-で引用する)
 
 ライブラリ画面で操作を探すには Ctrl+Shift+P でコマンドパレットを開きます。新しい執筆プロジェクトは Ctrl+Shift+N で作成できます。[ショートカットキー一覧](library-guide-ja.md#ショートカットキーを確認する)を開くには，Ctrl+K に続けて Ctrl+S を押します。マニュアルでは初期設定のキーを示します。
+
+## 文献を検索する
+
+[文献検索と自然言語処理を試す](search-ja.md)では，英語の抄録がある見本文献を使い，同じライブラリで検索対象と方法を切り替えます。研究は未作成でも構いません。
+
+- [出版年や DOI の有無で絞る](library-guide-ja.md#検索式を直接入力する) · [語句検索と BM25 を比べる](search-ja.md#英語のキーワードで探す)
+- [日本語の問いで英語の抄録を探す](search-ja.md#日本語の問いから候補を見つける) · [類似文献を探す](search-ja.md#気に入った論文から探す)
+- [PDF の原文に戻る](search-ja.md#pdf-の原文に戻る) · [見つからないとき](search-ja.md#見つからないとき)
 
 ## 研究のために論文を比較する
 
@@ -60,7 +69,8 @@ Word・Writer の標準は `[[cite:ID--青木2024]]`，Quarto の初期設定は
 
 ## 開発に参加する
 
-- [各クレートの役割と依存方向](architecture-ja.md)
+- [品質検査の手引き](qa-ja.md) · [パフォーマンス測定と結果の読み方](performance-ja.md)
+- [各クレートの役割と依存方向](architecture-ja.md) · [画面を使わずにサービスを検査する](development-ja.md#画面を使わずにサービスを検査する)
 - [開発環境の準備とテスト](development-ja.md) · [変更の提出とプルリクエスト](development-ja.md#変更を提出する)
 - [デスクトップ版の E2E テスト](development-ja.md#実際のウィンドウで一連の操作を検査する) · [DOCX・ODT の検証](development-ja.md#原稿ファイルを検証する)
 - [配布物の検査](distribution-ja.md#開発環境で検証する) · [リリース手順](distribution-ja.md#リリースを公開する)
@@ -69,6 +79,6 @@ Word・Writer の標準は `[[cite:ID--青木2024]]`，Quarto の初期設定は
 
 ## 以前の版
 
-[v0.12.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.12.0/docs) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
+[v0.13.1 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.13.1/docs) · [v0.13.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.13.0/docs) · [v0.12.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.12.0/docs) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)

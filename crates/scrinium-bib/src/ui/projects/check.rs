@@ -15,30 +15,9 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     ops::Range,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 use time::OffsetDateTime;
-
-fn paths(root: &Path, value: &str) -> Option<Vec<PathBuf>> {
-    let mut chapters = false;
-    let mut result = Vec::new();
-    let mut seen = HashSet::new();
-    for line in value.lines().map(str::trim).filter(|s| !s.is_empty()) {
-        if line.contains(char::is_control) {
-            return None;
-        }
-        let path = root.join(line);
-        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "qmd" => chapters = true,
-            "yml" | "yaml" => {}
-            _ => return None,
-        }
-        if seen.insert(path.clone()) {
-            result.push(path);
-        }
-    }
-    chapters.then_some(result)
-}
 
 struct Row {
     kind: &'static str,
@@ -383,12 +362,7 @@ impl Panel {
         if self.busy || self.input.read(cx).is_composing() {
             return;
         }
-        let root = self.project.path.parent().unwrap_or(Path::new("."));
-        let Some(paths) = paths(root, &self.input.read(cx).value()) else {
-            self.error = Some("manuscript-invalid");
-            cx.notify();
-            return;
-        };
+        let selection = self.input.read(cx).value().to_string();
         self.busy = true;
         self.error = None;
         self.result = None;
@@ -396,12 +370,8 @@ impl Panel {
         let db = self.db.clone();
         let project = self.project.clone();
         let job = cx.background_spawn(async move {
-            let report = scan::check_project(&paths, &project.all_keys(), &project.path);
-            if !store::load(&db)?.projects.contains(&project) {
-                return Err("project-changed");
-            }
-            project.verify_output()?;
-            Ok(Snapshot::new(report))
+            crate::services::operations::projects::check(&db, &project, &selection)
+                .map(Snapshot::new)
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
@@ -535,32 +505,6 @@ mod tests {
         assert_eq!(report.positions, 2);
         assert_eq!(report.distinct, 2);
         Ok(())
-    }
-
-    #[test]
-    fn manual_selection_keeps_explicit_chapters_and_optional_config_only() {
-        let base = Path::new("report");
-        let chapters = paths(
-            base,
-            " one.qmd \n\none.qmd\r\nchapters/two.QMD\n_quarto.yml",
-        );
-        assert_eq!(
-            chapters,
-            Some(vec![
-                base.join("one.qmd"),
-                base.join("chapters/two.QMD"),
-                base.join("_quarto.yml")
-            ])
-        );
-        for invalid in [
-            "",
-            "_quarto.yml",
-            "notes.docx",
-            "a.qmd\nrefs.json",
-            "a\tb.qmd",
-        ] {
-            assert!(paths(base, invalid).is_none());
-        }
     }
 
     #[test]

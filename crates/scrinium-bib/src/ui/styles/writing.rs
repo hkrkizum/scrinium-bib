@@ -5,10 +5,11 @@ mod guard;
 mod tests;
 mod transfer;
 
-use super::{Catalog, Manager, batch, config, label};
-#[cfg(test)]
-use crate::services::operations::fixtures::SqliteStore;
-pub(super) use crate::services::snapshot::unchanged;
+use super::{Manager, batch, config, label};
+use crate::services::operations::formatting::paper::{
+    self, Comparison, Inspection, StyleState, resolve_members,
+};
+pub(super) use crate::services::operations::formatting::paper::{Active, append_ids};
 use crate::ui::papers::{Paper, Review, Sites};
 use reference_domain::{Reference, ReferenceId};
 use std::{collections::BTreeMap, io, path::Path};
@@ -40,51 +41,6 @@ impl Reload {
     pub(super) fn retains_paper(&self, sample: bool, batch: bool) -> bool {
         matches!(self, Self::Reconcile | Self::Append | Self::Discard) && !sample && !batch
     }
-}
-
-// Read the complete draft and the new selection in a single snapshot. This
-// preserves current locators and membership across a changed library filter.
-pub(super) fn append_ids(
-    works: &[Reference],
-    selection: &[ReferenceId],
-) -> Result<Vec<ReferenceId>, &'static str> {
-    if selection.is_empty() {
-        return Err("styles-pick");
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut ids: Vec<_> = works
-        .iter()
-        .map(|work| work.id)
-        .filter(|id| seen.insert(*id))
-        .collect();
-    let old = ids.len();
-    ids.extend(selection.iter().copied().filter(|id| seen.insert(*id)));
-    if works.len() + ids.len() - old > crate::ui::papers::MAX_WORKS {
-        return Err("paper-limit");
-    }
-    Ok(ids)
-}
-
-fn transfer_ids(
-    db: &Path,
-    works: &[Reference],
-    active: Option<&Active>,
-) -> Result<Vec<ReferenceId>, &'static str> {
-    if let Some(active) = active {
-        let settings = config::library(db).map_err(|_| "paper-read-error")?;
-        if !active.current(&settings.papers) {
-            return Err("paper-stale");
-        }
-    }
-    if !unchanged(db, works) {
-        return Err("paper-stale");
-    }
-    let mut seen = std::collections::HashSet::new();
-    Ok(works
-        .iter()
-        .map(|work| work.id)
-        .filter(|id| seen.insert(*id))
-        .collect())
 }
 
 /// Only user-editable state participates in the unsaved-changes prompt.
@@ -174,128 +130,11 @@ impl Checkpoint {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct Active {
-    pub(super) name: String,
-    paper: Paper,
-}
-
-impl Active {
-    pub(super) fn identity(&self) -> Option<&str> {
-        self.paper.identity.as_deref()
-    }
-
-    fn current(&self, saved: &BTreeMap<String, Paper>) -> bool {
-        saved.get(&self.name) == Some(&self.paper)
-    }
-}
-
 fn detach_deleted(active: &mut Option<Active>, checkpoint: &mut Option<Checkpoint>, name: &str) {
     if let Some(deleted) = active.take_if(|paper| paper.name == name) {
         // Deletion releases the name, but the working copy is still unsaved.
         checkpoint.get_or_insert_with(|| Checkpoint::saved(&deleted.paper));
     }
-}
-
-// Saving under a new name creates an independent manuscript. Legacy papers
-// acquire an ID only on an explicit save, never from a read or preview.
-fn with_identity(mut next: Paper, expected: Option<&Paper>) -> io::Result<Paper> {
-    next.identity = Some(match expected.and_then(|paper| paper.identity.clone()) {
-        Some(id) => id,
-        None => crate::ui::papers::new_identity()?,
-    });
-    Ok(next)
-}
-
-fn write(
-    db: &Path,
-    name: &str,
-    expected: Option<&Paper>,
-    replacement: Option<&Paper>,
-) -> io::Result<()> {
-    config::update_library(db, |library| {
-        if library.papers.get(name) != expected {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
-        if let Some(paper) = replacement {
-            library.papers.insert(name.into(), paper.clone());
-        } else {
-            library.papers.remove(name);
-        }
-        Ok(())
-    })
-}
-
-// Compare the actual target revisions: a second change while reviewing must
-// not be accepted just because the replacement is also newer than the pin.
-#[derive(Debug, PartialEq, Eq)]
-enum StyleState {
-    Ready,
-    Changed(String),
-    Fallback { id: String, revision: String },
-    Unavailable,
-}
-
-impl StyleState {
-    fn style_id<'a>(&'a self, paper: &'a Paper) -> Option<&'a str> {
-        match self {
-            Self::Ready | Self::Changed(_) => Some(&paper.style),
-            Self::Fallback { id, .. } => Some(id),
-            Self::Unavailable => None,
-        }
-    }
-}
-
-fn availability(catalog: &Catalog, paper: &Paper, fallback: &str) -> StyleState {
-    match catalog.resolve(&paper.style) {
-        Ok(current) if current.revision == paper.revision => StyleState::Ready,
-        Ok(current) => StyleState::Changed(current.revision),
-        Err(_) => match catalog.resolve(fallback) {
-            Ok(current) => StyleState::Fallback {
-                id: fallback.into(),
-                revision: current.revision,
-            },
-            Err(_) => StyleState::Unavailable,
-        },
-    }
-}
-
-#[derive(PartialEq)]
-struct Comparison {
-    review: Review,
-    source_error: Option<&'static str>,
-    source_name: Option<String>,
-    style: StyleState,
-}
-
-fn compare(
-    db: &Path,
-    settings: &config::LibraryConfig,
-    paper: &Paper,
-    catalog: &Catalog,
-    fallback: &str,
-) -> Result<Comparison, &'static str> {
-    let source = paper
-        .origin
-        .as_ref()
-        .map(|origin| batch::live_ids(db, origin))
-        .transpose();
-    let (ids, source_error) = match source {
-        Ok(ids) => (ids, None),
-        Err(message) => (None, Some(message)),
-    };
-    Ok(Comparison {
-        review: paper
-            .review(db, ids.as_deref())
-            .map_err(|_| "paper-read-error")?,
-        style: availability(catalog, paper, fallback),
-        source_error,
-        source_name: paper
-            .origin
-            .as_ref()
-            .and_then(|origin| origin.current_name(settings))
-            .map(str::to_owned),
-    })
 }
 
 fn empty_notice(review: &Review) -> Option<&'static str> {
@@ -316,16 +155,6 @@ fn activation_error(db: &Path, active_db: &Path, ready: bool, trash: bool) -> Op
     } else {
         trash.then_some("paper-trash")
     }
-}
-
-fn resolve_members(mut review: Review, include_new: bool) -> Option<(Vec<Reference>, Vec<String>)> {
-    if include_new {
-        review.works.append(&mut review.added);
-        review.pages.resize(review.works.len(), String::new());
-    }
-    (1..=1_000)
-        .contains(&review.works.len())
-        .then_some((review.works, review.pages))
 }
 
 impl Manager {
