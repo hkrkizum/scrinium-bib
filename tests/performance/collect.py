@@ -44,12 +44,16 @@ def verify_run(meta, rows):
         suite
     ):
         raise ValueError("missing, duplicated or unexpected measurements")
+    cpu = rows[0].get("cpu")
+    if not isinstance(cpu, str) or not cpu.strip():
+        raise ValueError("missing runner CPU")
     for row in rows:
         case = row["case"]
         expected = run.conditions(
             {
                 "suite": suite,
                 "runner": "ubuntu-24.04",
+                "cpu": cpu,
                 "platform": "Linux-x86_64",
                 "measurement_version": 1,
             },
@@ -116,6 +120,13 @@ def progress(verified):
     return result
 
 
+def reports(verified):
+    by_cpu = {}
+    for source, rows in verified:
+        by_cpu.setdefault(rows[0]["cpu"], []).append((source, rows))
+    return {cpu: progress(samples) for cpu, samples in by_cpu.items()}
+
+
 def candidate(verified):
     result = {}
     for (case, name), series in series_by_metric(verified).items():
@@ -143,6 +154,7 @@ def main():
         action="store_true",
         help="count eligible runs and remaining samples per metric",
     )
+    parser.add_argument("--cpu", help="only use this exact runner CPU model")
     args = parser.parse_args()
     verified = [fetch(n) for n in args.runs]
     for source, rows in verified:
@@ -150,7 +162,13 @@ def main():
         print(
             source["url"], first["suite"], first["cpu"], first["image"], file=sys.stderr
         )
-    result = progress(verified) if args.progress else candidate(verified)
+    if args.cpu is not None:
+        verified = [item for item in verified if item[1][0]["cpu"] == args.cpu]
+        if not verified:
+            parser.error("no samples for this CPU")
+    if not args.progress and len({rows[0]["cpu"] for _, rows in verified}) > 1:
+        parser.error("different CPUs: select one with --cpu or use --progress")
+    result = reports(verified) if args.progress else candidate(verified)
     if not args.progress and not result:
         parser.error("no comparable series with five successful runs")
     print(json.dumps(result, allow_nan=False, indent=2, sort_keys=True))

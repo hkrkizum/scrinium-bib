@@ -126,6 +126,36 @@ class Baselines(unittest.TestCase):
         with self.assertRaises(ValueError):
             progress([sample_runs[0], sample_runs[0]])
 
+    def test_do_not_combine_hardware_or_compare_a_different_cpu(self):
+        from performance.metrics import comparison
+
+        same = [verify_run(*sample(n)) for n in range(1, 6)]
+        base = candidate(same)["Q01"]["step"]
+        meta, rows = sample(6)
+        for row in rows:
+            row["cpu"] = "another cpu"
+        other = verify_run(meta, rows)
+        with self.assertRaises(ValueError):
+            candidate([*same[:4], other])
+        key = run.conditions(rows[6], "Q01")
+        self.assertEqual(
+            comparison({"median_ms": 999}, key, base)["status"], "not_comparable"
+        )
+        rows[0]["cpu"] = None
+        with self.assertRaises(ValueError):
+            verify_run(meta, rows)
+
+    def test_progress_report_separates_distinct_cpus(self):
+        from performance.collect import reports
+
+        first = verify_run(*sample(1))
+        meta, rows = sample(2)
+        for row in rows:
+            row["cpu"] = "another cpu"
+        data = reports([first, verify_run(meta, rows)])
+        self.assertEqual(set(data), {"test", "another cpu"})
+        self.assertEqual(data["test"]["Q01"]["step"]["remaining"], 4)
+
     def test_parse_only_result_lines(self):
         _, rows = sample(7)
         log = "step echo PERF_RESULT ignored\n" + "\n".join(

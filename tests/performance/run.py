@@ -129,6 +129,7 @@ def conditions(manifest, case):
         "fixture": fixtures.get(case, case) + "-v1",
         "seed": 17 if case in ("Q01", "S03", "A01") else None,
         "platform": manifest["platform"],
+        "cpu": manifest.get("cpu"),
         "runner": manifest["runner"],
         "profile": {
             "Q01": "release+debug-styles",
@@ -373,6 +374,8 @@ def reviewed():
                 and all(map(valid, values))
                 and base["conditions"]["case"] == case
                 and base["conditions"]["runner"] == "ubuntu-24.04"
+                and isinstance(base["conditions"].get("cpu"), str)
+                and base["conditions"]["cpu"].strip()
                 and valid(base.get("absolute_ms", 5))
                 and valid(base.get("relative", 0.2))
                 and len({s["url"] for s in sources}) == len(sources)

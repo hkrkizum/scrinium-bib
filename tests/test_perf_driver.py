@@ -166,7 +166,7 @@ class Driver(unittest.TestCase):
             for i in range(1, 6)
         ]
         base = {
-            "conditions": {"case": "Q02", "runner": "ubuntu-24.04"},
+            "conditions": {"case": "Q02", "runner": "ubuntu-24.04", "cpu": "test"},
             "medians_ms": [30] * 5,
             "sources": runs,
         }
@@ -176,6 +176,13 @@ class Driver(unittest.TestCase):
         ):
             run.write(run.BASELINES, {"Q02": {"scroll": base}})
             self.assertEqual(run.reviewed()["Q02"]["scroll"], base)
+            for cpu in (None, "   ", 1):
+                bad_key = base["conditions"] | {"cpu": cpu}
+                run.write(
+                    run.BASELINES, {"Q02": {"scroll": base | {"conditions": bad_key}}}
+                )
+                with self.assertRaises(ValueError):
+                    run.reviewed()
             for bad in [
                 runs[:-1],
                 runs[:1] * 5,
