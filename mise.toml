@@ -194,6 +194,7 @@ run = [
   "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml",
   "cargo nextest run --locked --manifest-path crates/inference-compare/Cargo.toml",
   "python3 -B -m unittest discover -s crates/pdf-compare",
+  "nu --no-config-file tests/quality/test-pdf-comparison.nu",
 ]
 
 [tasks."gpu:info"]
@@ -282,7 +283,6 @@ run = [
   "nufmt --dry-run scripts",
   "nufmt --dry-run tests",
   "nufmt --dry-run experiments",
-  "nufmt --dry-run crates/pdf-compare",
 ]
 
 [tasks."fmt:toml"]
@@ -337,7 +337,6 @@ run = [
   "nufmt scripts",
   "nufmt tests",
   "nufmt experiments",
-  "nufmt crates/pdf-compare",
 ]
 
 [tasks."fmt-write:toml"]
@@ -404,7 +403,6 @@ run = [
   "nu-lint check scripts",
   "nu-lint check tests",
   "nu-lint check experiments",
-  "nu-lint check crates/pdf-compare",
 ]
 
 [tasks."lint:toml"]
@@ -444,7 +442,6 @@ run = [
   "nu-lint fix scripts",
   "nu-lint fix tests",
   "nu-lint fix experiments",
-  "nu-lint fix crates/pdf-compare",
 ]
 
 [tasks."fix:python"]

@@ -45,7 +45,7 @@ def collect-runs [
 # Measure the first pages from a trusted directory of local PDF fixtures.
 def main [corpus: path, output: path, --release: path] {
     let binaries = if $release == null {
-        $env.FILE_PWD | path join target release
+        $env.FILE_PWD | path dirname --num-levels 2 | path join crates pdf-compare target release
     } else {
         $release | path expand
     }
