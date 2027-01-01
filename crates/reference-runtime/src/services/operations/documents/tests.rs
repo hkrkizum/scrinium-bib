@@ -1,3 +1,6 @@
+#[cfg(unix)]
+#[path = "../../../../../../tests/fixtures/worker.rs"]
+mod worker_fixture;
 use super::*;
 use crate::services::word_pages::WorkerProgram;
 
@@ -251,15 +254,10 @@ fn changed_project_cannot_authorize_the_old_rendering() -> Check {
 #[cfg(unix)]
 #[test]
 fn selected_worker_gets_both_page_and_pdf_and_cannot_bypass_the_last_source_check() -> Check {
-    use std::{os::unix::fs::PermissionsExt, sync::atomic::AtomicBool};
+    use std::sync::atomic::AtomicBool;
     isolated(|root| {
         let target = manuscript(root, "Paper")?;
-        let worker = root.join("worker");
-        std::fs::write(
-            &worker,
-            include_bytes!("../../../../../../tests/workers/manuscript_worker.py"),
-        )?;
-        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700))?;
+        let worker = worker_fixture::install(root)?;
         let (observed, first) = refresh(&target).inspect(|| false)?.ok_or("initial")?;
         let first = first?;
         let mut request = Refresh {

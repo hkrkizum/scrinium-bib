@@ -1,5 +1,7 @@
 //! Exercise the public service as a client without any desktop worker entry point.
 #![cfg(unix)]
+#[path = "../../../tests/fixtures/worker.rs"]
+mod worker_fixture;
 
 use reference_domain::{Bibliography, ReferenceId, ReferenceKind};
 use reference_runtime::{
@@ -17,7 +19,6 @@ use reference_runtime::{
 };
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
@@ -28,12 +29,7 @@ type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 fn setup(root: &Path) -> Test<(PathBuf, Indexing)> {
     fs::create_dir(root)?;
     let path = libraries::create(&root.join("library.sqlite3"))?;
-    let worker = root.join("worker");
-    fs::write(
-        &worker,
-        include_bytes!("../../../tests/workers/index_worker.py"),
-    )?;
-    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700))?;
+    let worker = worker_fixture::install(root)?;
     let indexing = Indexing::new(WorkerProgram::from_path(worker)?);
     let mut model = Model::preset(5, root)?;
     model.automatic = true;
