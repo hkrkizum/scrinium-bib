@@ -4,7 +4,7 @@
 
 Windows 11 x64 の利用者が，展開した実行ファイルを任意の場所に置く方法と，現在のユーザーのスタートメニューに登録する方法を選べるようにする。両方とも同じアプリを使い，管理するライブラリや添付 PDF の形式も同じままにする。
 
-[配布タスク](../../../scripts/dist.nu)で Rust 製の cargo-dist が ZIP を作る。ZIP の内容がビルド済みの EXE 1 個とバイト単位で一致することを確認してから，同じ EXE を [NSIS](../../../scripts/windows-installer.nsi) に渡す。Nix の cross シェルに NSIS 3.12 を追加した。Linux 上で両形式を組み立てられ，インストーラ専用のアプリ再ビルドや手元の Windows SDK は不要になる。
+[配布タスク](../../../scripts/release/dist.nu)で Rust 製の cargo-dist が ZIP を作る。ZIP の内容がビルド済みの EXE 1 個とバイト単位で一致することを確認してから，同じ EXE を [NSIS](../../../scripts/release/windows-installer.nsi) に渡す。Nix の cross シェルに NSIS 3.12 を追加した。Linux 上で両形式を組み立てられ，インストーラ専用のアプリ再ビルドや手元の Windows SDK は不要になる。
 
 ## Rust の候補
 

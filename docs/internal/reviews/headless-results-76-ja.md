@@ -38,7 +38,7 @@ cargo nextest run -p reference-storage --stress-count 5 --success-output immedia
 
 ## v0.13.5　性能と継続的な検査
 
-[性能測定ガイド](../../performance-ja.md)と[仕様](../plans/performance-qa-ja.md)に従い，公開 main とローカルの結果を分ける。基準候補は実行ごとの中央値を系列ごとに 5 回以上集めて作成する。[集計プログラム](../../../tests/performance/collect.py)は基準ファイルを更新しない。
+[性能測定ガイド](../../performance-ja.md)と[仕様](../plans/performance-qa-ja.md)に従い，公開 main とローカルの結果を分ける。基準候補は実行ごとの中央値を系列ごとに 5 回以上集めて作成する。[集計プログラム](../../../scripts/ci/collect-performance.nu)は基準ファイルを更新しない。
 
 ### 公開 main の初回測定
 
@@ -95,7 +95,7 @@ Ubuntu とランナーイメージは共通でも，CPU によって測定値が
 
 ### Build と Performance の依存キャッシュ
 
-[従来の Build](https://github.com/hkrkizum/scrinium-bib/actions/runs/53120925207) は `f9f48f0d-0e5ab7f0` を検索して `f9f48f0d-664bc687` を部分復元した。同じ main の Performance は `CARGO_TERM_COLOR` がなく，復元キーの環境部分が `1fd829d9` だった。Nix はどちらも復元していた。[共通設定](../../../tests/ci_cache.py)と[回帰試験](../../../tests/test_ci_performance.py)により，新しい両ジョブで `f9f48f0d` に揃えた。
+[従来の Build](https://github.com/hkrkizum/scrinium-bib/actions/runs/53120925207) は `f9f48f0d-0e5ab7f0` を検索して `f9f48f0d-664bc687` を部分復元した。同じ main の Performance は `CARGO_TERM_COLOR` がなく，復元キーの環境部分が `1fd829d9` だった。Nix はどちらも復元していた。[共通設定](../../../scripts/ci/cache.nu)と[回帰試験](../../../tests/test_ci_performance.py)により，新しい両ジョブで `f9f48f0d` に揃えた。
 
 開発ブランチで追加した `reference-inference` と `reference-runtime` に合わせ，キャッシュ対象の Cargo ワークスペースが 5 から 7 に増えた。GitHub のキャッシュバージョンも `11040b1f9a74…` から `9dc40653b599…` に変わり，一度，新しい構成で Build が保存する必要がある。[開発ブランチの Build](https://github.com/hkrkizum/scrinium-bib/actions/runs/53142154097) は `35aaa48` の直近差分を対象に desktop の検査を実行し，成功後に `f9f48f0d-65c563b2` を 3,333,241,674 バイトで保存した。配布物の作成は対象外。ブランチの保存分は main に引き継がれない。
 

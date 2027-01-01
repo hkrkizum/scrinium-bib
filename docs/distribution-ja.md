@@ -142,7 +142,7 @@ v0.5.1 以前に戻す際は，[配色とサイドバー](settings-ja.md#画面�
 
 ## 開発環境で検証する
 
-[開発環境](development-ja.md#linuxwsl2-で開発を始める)のある Linux または WSL2 で実行します。Linux 版は Ubuntu 22.04 のヘッダーとライブラリを一時フォルダーに展開してリンクします。初回は [固定した Ubuntu パッケージ](../scripts/ubuntu-22.04.sha256)と libxkbcommon のソースを取得し，SHA-256 を照合します。取得ファイルは `target/linux-downloads/` に保存し，再利用時にも検証します。ホストのシステムライブラリは置き換えません。
+[開発環境](development-ja.md#linuxwsl2-で開発を始める)のある Linux または WSL2 で実行します。Linux 版は Ubuntu 22.04 のヘッダーとライブラリを一時フォルダーに展開してリンクします。初回は [固定した Ubuntu パッケージ](../scripts/build/ubuntu-22.04.sha256)と libxkbcommon のソースを取得し，SHA-256 を照合します。取得ファイルは `target/linux-downloads/` に保存し，再利用時にも検証します。ホストのシステムライブラリは置き換えません。
 
 ```sh
 sudo apt-get install build-essential pkg-config curl xz-utils libxcb1
@@ -151,9 +151,9 @@ mise run dist:windows
 mise run dist:linux
 ```
 
-- `dist:plan` は [cargo-dist の設定](../dist-workspace.toml)と[配布計画](../scripts/test-dist.nu)を照合します。タグ，両アーカイブの名前と内容，チェックサムの名前，権利表示，Windows の DLL の許可リストを確認します。両 OS の実行ファイルはビルドしません。
-- `dist:windows` と `dist:linux` は Nix の `cross` シェルで [dist.nu](../scripts/dist.nu) から [build.nu](../scripts/build.nu) を呼び，デスクトップ版をビルドします。作業用の `target/dist-stage/` を共有するため，同じ作業ツリーでは順番に実行してください。
-- 出力先は `target/distrib/` です。アーカイブの SHA-256 と，展開したファイルがステージングした実行ファイル 1 個と一致することを確認します。Windows 版のインストーラは，照合済みの EXE を [NSIS の定義](../scripts/windows-installer.nsi)で包みます。Linux 版はシステムのローダーと共有ライブラリで動作することも検査します。
+- `dist:plan` は [cargo-dist の設定](../dist-workspace.toml)と[配布計画](../tests/distribution/test-dist.nu)を照合します。タグ，両アーカイブの名前と内容，チェックサムの名前，権利表示，Windows の DLL の許可リストを確認します。両 OS の実行ファイルはビルドしません。
+- `dist:windows` と `dist:linux` は Nix の `cross` シェルで [dist.nu](../scripts/release/dist.nu) から [build.nu](../scripts/build/build.nu) を呼び，デスクトップ版をビルドします。作業用の `target/dist-stage/` を共有するため，同じ作業ツリーでは順番に実行してください。
+- 出力先は `target/distrib/` です。アーカイブの SHA-256 と，展開したファイルがステージングした実行ファイル 1 個と一致することを確認します。Windows 版のインストーラは，照合済みの EXE を [NSIS の定義](../scripts/release/windows-installer.nsi)で包みます。Linux 版はシステムのローダーと共有ライブラリで動作することも検査します。
 
 ### 実行ファイル単体で検査する
 

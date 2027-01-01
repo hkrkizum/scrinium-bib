@@ -18,9 +18,9 @@ WSL2 で v0.10.1 の展開後に `libxkbcommon-x11.so.0` が見つからず，�
 
 [配布手順](../../distribution-ja.md#開発環境で検証する)の `mise run dist:linux` でビルドする。
 
-1. [ビルドスクリプト](../../../scripts/linux-runtime.nu)が [Ubuntu 22.04 のパッケージ一覧](../../../scripts/ubuntu-22.04.sha256)を読み，Ubuntu のスナップショット（2025-01-01 UTC）から取得する。libxkbcommon 1.7.0 は公式のソースを取得する。初回とキャッシュ再利用時に SHA-256 を照合する。
+1. [ビルドスクリプト](../../../scripts/build/linux-runtime.nu)が [Ubuntu 22.04 のパッケージ一覧](../../../scripts/build/ubuntu-22.04.sha256)を読み，Ubuntu のスナップショット（2025-01-01 UTC）から取得する。libxkbcommon 1.7.0 は公式のソースを取得する。初回とキャッシュ再利用時に SHA-256 を照合する。
 2. パッケージを一時ディレクトリに展開し，Meson と Ninja でクライアント用のライブラリをビルドする。`libxkbcommon.a`，`libxkbcommon-x11.a`，`libxcb-xkb.a` を組み込む。libxkbcommon，libxcb，xcb-proto の表示義務に対応するため，ライセンスをアプリに収録する。
-3. [最終リンク後の検査](../../../scripts/build.nu)で動的ローダーと glibc のバージョン，直接依存とその解決先を確認する。許可する直接依存は `libxcb.so.1`，`libgcc_s.so.1`，`libm.so.6`，`libc.so.6`，`ld-linux-x86-64.so.2`。ビルド環境を指す探索パスや glibc 2.35 を超える参照は拒否する。
+3. [最終リンク後の検査](../../../scripts/build/build.nu)で動的ローダーと glibc のバージョン，直接依存とその解決先を確認する。許可する直接依存は `libxcb.so.1`，`libgcc_s.so.1`，`libm.so.6`，`libc.so.6`，`ld-linux-x86-64.so.2`。ビルド環境を指す探索パスや glibc 2.35 を超える参照は拒否する。
 
 XCB が使う Xau と Xdmcp などの間接依存，画面表示用の X11 または Wayland，描画ドライバーとフォントは OS が提供する。WSL2 の WSLg と実機 GPU は今回のコンテナ試験の対象外とした。
 

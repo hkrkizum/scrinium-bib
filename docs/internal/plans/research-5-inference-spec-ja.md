@@ -194,7 +194,7 @@ CPU で品質を確認できた方式から，対象 OS で使える GPU 経路�
 - `docs/internal/research/research-5-candle-ja.md`，`docs/internal/reviews/research-5-candle-results-ja.md`　Candle 予備試験，実論文 150 件の測定と初回検索・PDF の結果
 - `crates/scrinium-bib/src/services/semantic/`　調査時に candle.rs，engine.rs，model.rs，pool.rs，jobs.rs，index.rs を確認
 - `experiments/search62/measure.py`，`workers.jsonl`，`services.jsonl`　既存比較の処理と記録。各候補に共通の計測を拡張する
-- `dist-workspace.toml`，`scripts/build.nu`　既存配布ターゲットとビルド条件
+- `dist-workspace.toml`，`scripts/build/build.nu`　既存配布ターゲットとビルド条件
 - `experiments/specter52/topics.json`，`compare.py`　評価テーマ・正解集合と集計規則
 
 ### 外部資料

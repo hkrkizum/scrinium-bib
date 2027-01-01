@@ -1,6 +1,6 @@
 # 性能 QA の運用と測定条件
 
-[開発者向けの実行手順](../../development-ja.md#性能とリソースの寿命を検査する) · [試験の入口](../../../tests/performance/run.py) · [シナリオ](../../../tests/performance/scenarios.py) · [判定](../../../tests/performance/metrics.py)
+[開発者向けの実行手順](../../development-ja.md#性能とリソースの寿命を検査する) · [試験の入口](../../../scripts/qa/performance.nu) · [シナリオ](../../../tests/performance/scenarios.py) · [判定](../../../tests/performance/metrics.py)
 
 [パフォーマンス測定ガイド](../../performance-ja.md)に，GitHub Actions の見方，常駐メモリの切り分け，実行 ID から比較基準の候補を作る手順をまとめた。
 

@@ -71,7 +71,7 @@
 
 画面を持たない Rust プログラムからの呼び出し方は，[公開 API の試験](../crates/reference-services/tests/public.rs)と[依存先の差し替え方法](internal/plans/injection-75-ja.md)を参照してください。外部クライアント向けの通信 API は公開していません。描画や推論のワーカーとの通信は実装内部で使います。
 
-[依存方向の回帰試験](../tests/test_desktop_boundaries.py)，Mille，cargo-bylaw は，直接依存と特定の保存後処理を検査します。規則が画面の条件分岐に紛れ込んでいないかは，レビューで確認します。
+[依存方向の回帰試験](../tests/quality/test_desktop_boundaries.nu)，Mille，cargo-bylaw は，直接依存と特定の保存後処理を検査します。規則が画面の条件分岐に紛れ込んでいないかは，レビューで確認します。
 
 ## ライブラリの登録と編集で使う依存性の逆転
 
@@ -181,7 +181,7 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 研究画面は，[Mille](../crates/scrinium-bib/mille.toml) で画面制御，集計，表，ギャラリーの依存先を分けています。表とギャラリーの共通処理は [projection](../crates/scrinium-bib/src/ui/research/projection.rs) に，切替は [browse](../crates/scrinium-bib/src/ui/research/browse.rs) に置きます。[cargo-bylaw](../bylaw-desktop.toml) は研究画面から保存層への依存と，表，ギャラリー，分析画面をまたぐ循環を調べます。構文検査では研究画面の下位モジュール間の参照も調べます。
 
-cargo-bylaw 0.1.1 は，再公開や `pub(super)` などの可視性指定だけでも参照を記録します。[検査プログラム](../tests/architecture.py)は，デスクトップ版と実行環境を除く各クレート内の参照を報告用のルールで収集し，こうした参照だけで結ばれた辺を除いて循環と依存先を検査します。型や関数も参照している辺は検査対象です。循環が残ったら，互いに処理を呼んでいるのか，型を共有しているのかを参照元のコードで確認してください。
+cargo-bylaw 0.1.1 は，再公開や `pub(super)` などの可視性指定だけでも参照を記録します。[検査プログラム](../scripts/qa/architecture.nu)は，デスクトップ版と実行環境を除く各クレート内の参照を報告用のルールで収集し，こうした参照だけで結ばれた辺を除いて循環と依存先を検査します。型や関数も参照している辺は検査対象です。循環が残ったら，互いに処理を呼んでいるのか，型を共有しているのかを参照元のコードで確認してください。
 
 [実行環境の検査](../bylaw-runtime.toml)では，サービスや設定から GPUI への依存，設定から SQLite の保存クレートへの依存，設定・契約・サービス・文言・規則の間の循環を調べます。さらに，取込，研究，原稿，推論など個別のサービス間の循環を検査します。[デスクトップ版の検査](../bylaw-desktop.toml)とは別に実行します。
 

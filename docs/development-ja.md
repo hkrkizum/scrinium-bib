@@ -63,7 +63,7 @@ direnv reload
 
 ### 開発シェルの起動画面
 
-direnv でプロジェクトに入ったときや `./scripts/dev.nu` で対話シェルを開いたときに，[起動バナー](../scripts/welcome.nu) が表示されます。もう一度見るには `mise run welcome` を実行してください。
+direnv でプロジェクトに入ったときや `./scripts/dev.nu` で対話シェルを開いたときに，[起動バナー](../scripts/dev/welcome.nu) が表示されます。もう一度見るには `mise run welcome` を実行してください。
 
 Rust，Python，Nushell，SQLite のバージョンは起動した環境から取得します。GPUI と wgpu は[デスクトップ版の Cargo.lock](../crates/scrinium-bib/Cargo.lock) に記録されたバージョンです。デスクトップ用シェルでは Vulkan ローダーと Wayland クライアントのバージョンも表示します。
 
@@ -138,7 +138,7 @@ mise run PR
 
 1. 作成元を検索して選びます。ローカルとリモートで内容が異なる場合は `topic` と `origin/topic` を区別します。`main` は作成元に選べません。
 2. マージ先を選びます。先頭は `origin` の `main` です。新規コミットがない場合や，同じ組み合わせの PR が開いている場合はここで終了します。
-3. [作成タスク](../scripts/create_pr.nu)が選択したコミットを一時作業ツリーに展開し，そのブランチの `mise run QA-full` を実行します。未コミットの変更は検査や提出の対象外です。リモート版を選んだ場合は，そのコードをローカルで実行してよいか確認します。信頼できるブランチを選んでください。
+3. [作成タスク](../scripts/dev/create_pr.nu)が選択したコミットを一時作業ツリーに展開し，そのブランチの `mise run QA-full` を実行します。未コミットの変更は検査や提出の対象外です。リモート版を選んだ場合は，そのコードをローカルで実行してよいか確認します。信頼できるブランチを選んでください。
 4. コミット履歴から生成した下書きを確認します。Enter または `y` で Git のエディターを開き，1 行目にタイトル，次の行から本文を記入してください。`n` で編集を省略できます。
 5. 最後の確認で `y` を入力すると，必要な場合だけ作成元のコミットを push し，PR の URL を表示します。Enter で取り消せます。検査中にリモートのブランチが更新された場合は，差分を確認してから再実行してください。
 
@@ -218,11 +218,11 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 
 例として，選択した文献を並べる規則は [picks.rs](../crates/scrinium-bib/src/domain/picks.rs) にあります。一覧は選択操作を伝え，読み取り専用の ID 列を取り出します。Quarto の引用文字列は [reference-citation](../crates/reference-citation/src/quarto.rs) で組み立てます。
 
-**依存方向だけを検査する**には `mise run architecture:check` を実行します。`mise run QA-full` にも同じ検査が含まれます。標準シェルから実行すると，[検査スクリプト](../scripts/check-architecture.nu) がモデルのテストと cargo-bylaw の実行時だけデスクトップ用シェルに切り替えます。コミット時の `mise run QA` では Mille と設定の検査までを実行します。
+**依存方向だけを検査する**には `mise run architecture:check` を実行します。`mise run QA-full` にも同じ検査が含まれます。標準シェルから実行すると，[検査スクリプト](../scripts/qa/architecture.nu) がモデルのテストと cargo-bylaw の実行時だけデスクトップ用シェルに切り替えます。コミット時の `mise run QA` では Mille と設定の検査までを実行します。
 
 1. [ルートの Mille 設定](../mille.toml)でクレート間の依存先を，[クレート別の設定](../crates/scrinium-bib/mille.toml)で内部の依存先を制限します。[構文検査](../crates/scrinium-bib/tests/architecture.rs)も同じ設定を使い，グループ化したインポート，`crate::` や `super::` から始まる参照，実行環境では無効な条件付きコードを確認します。`ui` 直下の機能同士については，明示したモジュール参照の循環も検出します。
 2. 既定の機能を無効にしてモデルのテストを実行します。画面への依存を追加すると，この構成ではコンパイルできません。
-3. [検査プログラム](../tests/architecture.py)で本体，PDF 描画，推論と三つの比較ツールの各ワークスペースに対し cargo-bylaw を実行します。公開範囲の指定や再公開しか根拠がない参照を除き，モジュール間の循環と各クレート内の依存方向を検査します。同じ層の中の循環も対象です。
+3. [検査プログラム](../scripts/qa/architecture.nu)で本体，PDF 描画，推論と三つの比較ツールの各ワークスペースに対し cargo-bylaw を実行します。公開範囲の指定や再公開しか根拠がない参照を除き，モジュール間の循環と各クレート内の依存方向を検査します。同じ層の中の循環も対象です。
 4. [ローカルのサービス](../bylaw-runtime.toml)では，設定，契約，サービス，文言，規則から GPUI を参照していないことを検査します。設定から保存クレートへの依存と，これらの層の循環も検査します。
 5. デスクトップ版では cargo-bylaw で [モデル単独](../bylaw.toml)と [GUI を有効にした構成](../bylaw-desktop.toml)の名前を解決し，モデル内の循環，画面への逆依存，層をまたぐ循環を検査します。解析が不完全な場合も失敗します。別のファイルで実装した同じ型のメソッド間の呼び出しまで，すべての循環を検出できるわけではありません。
 
@@ -240,7 +240,7 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 
 1. 新しいクレートは `crates/<名前>/` に置きます。本体に加える場合はルートの `members` に登録し，版番号を `version.workspace = true` で継承します。内部の非公開クレートへの依存には `path` を使います。
 2. [Mille の設定](../mille.toml)で依存先のレイヤーと外部クレートを確認します。ルートでは全 Rust ファイルを，クレート直下の `mille.toml` では `src/` の各ファイルを 1 つのレイヤーに割り当てます。パスにはファイル名か，末尾が `/**` のディレクトリを指定します。テストやビルド専用の依存は本体と分けてください。
-3. `mise run lint:architecture` で [対象範囲の検査](../tests/test_architecture.py)と Mille を実行します。空のレイヤー，割り当て漏れ，重複を検出します。Mille が `use` 文から取得できない依存にも対応するため，Windows 限定の依存を含めて Cargo の宣言と許可リストを照合します。
+3. `mise run lint:architecture` で [対象範囲の検査](../tests/quality/test_architecture.nu)と Mille を実行します。空のレイヤー，割り当て漏れ，重複を検出します。Mille が `use` 文から取得できない依存にも対応するため，Windows 限定の依存を含めて Cargo の宣言と許可リストを照合します。
 4. 独立したワークスペースを追加するときは，[mise のタスク](../mise.toml) に整形と Clippy の対象を登録します。[版番号の検査](../scripts/release/release_version.nu)，[CI の分類](../scripts/ci/scope.nu)，[キャッシュの対象](../.github/actions/setup/action.yml)も確認します。
 
 ### 主なタスク
@@ -287,7 +287,7 @@ v0.13.0 の画面例は，公開した Linux 版を日本語で起動し，[仮�
 | `mise run yomiyasu -- --list` | 検査対象のファイルだけを一覧表示 |
 | `mise run yomiyasu -- --details` | 警告や参考情報を含む指摘を行番号付きで表示 |
 
-対象の拡張子と除外パターンは [`scripts/yomiyasu.toml`](../scripts/yomiyasu.toml) の `extensions` と `exclude` で変更できます。初期設定では `.md`，`.markdown`，`.txt` を対象とし，エージェントのスキル，`target` などの生成物，`local` を除外します。隠しファイルと隠しディレクトリは検索せず，シンボリックリンクもたどりません。
+対象の拡張子と除外パターンは [`qa/yomiyasu.toml`](../qa/yomiyasu.toml) の `extensions` と `exclude` で変更できます。初期設定では `.md`，`.markdown`，`.txt` を対象とし，エージェントのスキル，`target` などの生成物，`local` を除外します。隠しファイルと隠しディレクトリは検索せず，シンボリックリンクもたどりません。
 
 たとえば `exclude` に `"export"` を追加すると，どの階層でも同名のディレクトリを除外できます。`docs/export` 以下だけを除くには `"docs/export/**"` を指定してください。
 
@@ -433,7 +433,7 @@ Linux 版のリンカーは [mold](https://github.com/rui314/mold#verify-that-yo
 
 [配布用の `mise run dist:linux`](distribution-ja.md) はシステムのローダーを使い，Nix ストアへの実行時依存がないことを検査します。Windows 向けの ZIP は `mise run dist:windows` で作成できます。
 
-Windows 版は [mold が Windows の実行形式に対応していない](https://github.com/rui314/mold/discussions/1469)ため，MinGW-w64 を使います。SQLite と MinGW のランタイムは静的にリンクします。`msvcrt.dll` など Windows 標準の DLL は必要です。ビルド後に `objdump` で直接参照する DLL を調べ，[許可したシステム DLL](../scripts/windows-imports.nu) 以外を検出するとタスクは失敗します。GUI 用の Direct3D 11 シェーダーは，GPUI に付属するソースから `vkd3d-compiler` で生成します。
+Windows 版は [mold が Windows の実行形式に対応していない](https://github.com/rui314/mold/discussions/1469)ため，MinGW-w64 を使います。SQLite と MinGW のランタイムは静的にリンクします。`msvcrt.dll` など Windows 標準の DLL は必要です。ビルド後に `objdump` で直接参照する DLL を調べ，[許可したシステム DLL](../scripts/build/windows-imports.nu) 以外を検出するとタスクは失敗します。GUI 用の Direct3D 11 シェーダーは，GPUI に付属するソースから `vkd3d-compiler` で生成します。
 
 ## WSLg・Linux で描画を試す
 
@@ -575,10 +575,10 @@ Linux 配布版の検査方法は[配布手順](distribution-ja.md#リリース�
 
 GUI のビルド時に [notices.py](../crates/scrinium-bib/notices.py) が，対象 OS の Cargo 依存関係をオフラインで読み，権利表示を圧縮して実行ファイルに組み込みます。GUI を起動せずに `scrinium-bib --licenses-json` の標準出力からも取得できます。
 
-`mise run dist:plan` は[権利表示のテスト](../tests/test_notices.py)と引用スタイルの帰属表示の照合を行います。配布候補では[実行ファイルからの読み出し](distribution-ja.md#実行ファイル単体で検査する)も確認します。
+`mise run dist:plan` は[権利表示のテスト](../tests/release/test_notices.py)と引用スタイルの帰属表示の照合を行います。配布候補では[実行ファイルからの読み出し](distribution-ja.md#実行ファイル単体で検査する)も確認します。
 
 - WordCraft と craft-libs の更新時は，[デスクトップ版](../crates/scrinium-bib/Cargo.toml)と[ローカルのサービス](../crates/reference-runtime/Cargo.toml)で固定したリビジョンと `notices.py` の `WORKSPACES` を照合します。両プロジェクトのライセンスと `NOTICE`，WordCraft の同梱フォント 4 系統の OFL，krilla のライセンスと ICC プロファイルの表示を確認します。
-- 本体の `LICENSE` と CSL の `NOTICE.txt` を収録します。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認します。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/test_notices.py)と[配布物の検査](../tests/test_distribution.py)を更新します。
+- 本体の `LICENSE` と CSL の `NOTICE.txt` を収録します。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認します。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/release/test_notices.py)と[配布物の検査](../tests/test_distribution.py)を更新します。
 - Rust の通常依存をたどり，ビルド専用と手続きマクロを除きます。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録します。本文が見つからない場合は [supplemental.json](../crates/scrinium-bib/supplemental.json) の同名・同版の記録を使います。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加します。
 - MPL 2.0 の第 3.2 条に対応するため，`option-ext` はライセンスに加えて同じ版のソース，元の Cargo マニフェスト，配布元の URL を収録します。更新時はソースの構成を再確認します。
 - `mac 0.1.1` と `seahash 4.1.0` には個別の本文が含まれません。Cargo の著者情報と SPDX の標準文であることを明記しています。依存の更新時は個別の著作権表示，内部に同梱された別のソフトウェア，フォント等の追加条件も確認します。

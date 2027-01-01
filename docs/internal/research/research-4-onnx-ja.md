@@ -84,12 +84,12 @@ batch = 2
 
 ## 通信を伴わない推論の検証
 
-[実装テスト](../../../tests/test_semantic_worker.py)は検査対象のファイルを自動取得しない。手元に small INT8 がある場合は，量子化した重みを `model.onnx` という名前で専用ディレクトリに置き，対応する `tokenizer.json` と組み合わせる。上で作成した仮想環境を使い，リポジトリ直下で次を実行する。
+[実装テスト](../../../tests/quality/test_semantic_worker.py)は検査対象のファイルを自動取得しない。手元に small INT8 がある場合は，量子化した重みを `model.onnx` という名前で専用ディレクトリに置き，対応する `tokenizer.json` と組み合わせる。上で作成した仮想環境を使い，リポジトリ直下で次を実行する。
 
 ```nu
 let folder = (input "Local small INT8 directory: " | path expand)
 with-env { SCRINIUM_TEST_ONNX_DIR: $folder } {
-    ^$exe -I -B tests/test_semantic_worker.py
+    ^$exe -I -B tests/quality/test_semantic_worker.py
 }
 ```
 
