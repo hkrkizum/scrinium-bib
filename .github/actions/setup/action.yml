@@ -10,19 +10,19 @@ inputs:
     description: Nix shell (desktop or cross)
     required: true
   lane:
-    description: Dependency cache (core, compare, desktop, linux or windows)
+    description: Dependency cache (desktop, linux or windows)
     required: true
 runs:
   using: composite
   steps:
-    # cachix/install-nix-action v32.1.1
-    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
+    - uses: ./.github/actions/nu
     - name: Prepare a path flake for SHA-256 repositories
       shell: bash
       run: |
         test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
         mkdir -p "$RUNNER_TEMP/flake"
-        git archive HEAD flake.nix flake.lock rust-toolchain.toml nix scripts |
+        git archive HEAD flake.nix flake.lock rust-toolchain.toml nix \
+          scripts/dev/welcome.nu scripts/dev/check-setup.nu |
           tar -x -C "$RUNNER_TEMP/flake"
         echo "FLAKE=path:$RUNNER_TEMP/flake" >> "$GITHUB_ENV"
     - id: cache
@@ -31,7 +31,8 @@ runs:
         PROFILE: ${{ inputs.profile }}
         KEY: >-
           ${{ hashFiles('flake.lock', 'flake.nix', 'nix/**',
-          'rust-toolchain.toml', 'scripts/welcome.nu') }}
+          'rust-toolchain.toml', 'scripts/dev/welcome.nu',
+          'scripts/dev/check-setup.nu') }}
         SAVE: >-
           ${{ inputs.save-cache == 'true' &&
           (github.ref == 'refs/heads/main' ||
@@ -41,7 +42,9 @@ runs:
         test -n "$KEY"
         echo "key=ubuntu24-${{ runner.arch }}-$KEY" >> "$GITHUB_OUTPUT"
         echo "save=$SAVE" >> "$GITHUB_OUTPUT"
-        python3 -B tests/ci_cache.py start
+        nu --no-config-file scripts/ci/cache.nu start
+    # cachix/install-nix-action v32.1.1
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
     # nix-community/cache-nix-action v7.0.2. Both cross jobs use the same
     # environment. Only Linux saves it. PRs and tags only restore caches.
     - id: nix
@@ -53,7 +56,7 @@ runs:
           ${{ steps.cache.outputs.save == 'true' && inputs.lane != 'windows' }}
     - id: cargo
       shell: bash
-      run: python3 -B tests/ci_cache.py cargo
+      run: nu --no-config-file scripts/ci/cache.nu cargo
     # Swatinem/rust-cache v2.9.3. Keep only dependencies, not the local
     # crates, staged executables, packages or Nix's Cargo tools.
     - id: rust
@@ -69,12 +72,11 @@ runs:
           'crates/reference-inference' || '' }}
           ${{ inputs.profile == 'desktop' && 'crates/reference-runtime' || '' }}
           ${{ inputs.lane == 'desktop' && 'crates/reference-pdf' || '' }}
-          ${{ inputs.profile == 'desktop' && inputs.lane != 'core' &&
+          ${{ inputs.profile == 'desktop' &&
           'crates/docx-compare' || '' }}
-          ${{ inputs.profile == 'desktop' && inputs.lane != 'core' &&
+          ${{ inputs.profile == 'desktop' &&
           'crates/pdf-compare' || '' }}
-          ${{ inputs.lane != 'core' && inputs.lane != 'compare' &&
-          'crates/scrinium-bib' || '' }}
+          crates/scrinium-bib
         cache-directories: >-
           ${{ inputs.lane == 'linux' && 'target/linux-downloads' || '' }}
         cache-bin: "false"
@@ -91,4 +93,4 @@ runs:
         NIX_RESTORED: ${{ steps.nix.outputs.restored-key }}
         RESTORE_RESULT: ${{ steps.rust.outcome }}
         RESTORE_EXACT: ${{ steps.rust.outputs.cache-hit }}
-      run: python3 -B tests/ci_cache.py report
+      run: nu --no-config-file scripts/ci/cache.nu report
