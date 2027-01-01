@@ -260,7 +260,7 @@ impl Wizard {
             cx.notify();
             return;
         };
-        let job = if let Some(preview) = self.preview.take().filter(|p| p.plan == plan) {
+        let job = if let Some(preview) = self.preview.take().filter(|p| p.plan() == &plan) {
             self.message = text(if self.restoring {
                 "restoring"
             } else {
@@ -292,22 +292,16 @@ impl Wizard {
                     .check(&db)
                     .map(|p| Reply::Ready(Box::new(p)))
                     .map_err(Failure::from),
-                Job::Save(preview) => {
-                    let partial = preview.review.stats().missing > 0;
-                    let result = preview
-                        .execute(&db, partial, move |done, total| {
-                            // A pending progress frame is sufficient. Never stall
-                            // a write while the UI catches up with a large batch.
-                            let _ = progress.try_send((done, total));
-                        })
-                        .map(|outcome| Reply::Done(outcome.message));
-                    if result.as_ref().is_err_and(|e| !e.is_busy())
-                        && let Some(updated) = preview.recheck(&db)
-                    {
-                        return Ok(Reply::Ready(Box::new(updated)));
-                    }
-                    result.map_err(Failure::from)
-                }
+                Job::Save(preview) => preview
+                    .confirm(&db, move |done, total| {
+                        // Never block a write while a progress frame is pending.
+                        let _ = progress.try_send((done, total));
+                    })
+                    .map(|decision| match decision {
+                        plan::Confirmation::Done(outcome) => Reply::Done(outcome.message),
+                        plan::Confirmation::Changed(next) => Reply::Ready(next),
+                    })
+                    .map_err(Failure::from),
             }
         });
         cx.spawn(async move |view, cx| {
@@ -457,7 +451,7 @@ impl Wizard {
     }
 
     fn summary(&self, preview: &Preview, cx: &Context<Self>) -> Div {
-        let stats = preview.review.stats();
+        let stats = preview.review().stats();
         let title = if stats.automatic {
             "auto-source"
         } else if self.restoring && stats.library_id.is_empty() {
@@ -467,7 +461,8 @@ impl Wizard {
         } else {
             "save-summary"
         };
-        let available = preview.free >= preview.needed;
+        let available = preview.fits();
+        let (needed, free) = preview.space();
         let counts = format!(
             "{} {}  ({} {})     {} {}     {} {}     {} {}",
             text("work"),
@@ -484,9 +479,9 @@ impl Wizard {
         let capacity = format!(
             "{} {}   /   {} {}",
             text("needed"),
-            backups::size(preview.needed),
+            backups::size(needed),
             text("free"),
-            backups::size(preview.free)
+            backups::size(free)
         );
         v_flex()
             .w_full()
@@ -523,12 +518,12 @@ impl Wizard {
                     .child(
                         uniform_list(
                             "backup-missing",
-                            preview.review.missing().len(),
+                            preview.review().missing().len(),
                             cx.processor(|this, range: std::ops::Range<usize>, _, _| {
                                 range
                                     .filter_map(|index| {
                                         let pdf =
-                                            this.preview.as_ref()?.review.missing().get(index)?;
+                                            this.preview.as_ref()?.review().missing().get(index)?;
                                         Some(
                                             div()
                                                 .h(px(24.))
@@ -552,8 +547,8 @@ impl Render for Wizard {
         let restoring = self.restoring;
         let confirm = match &self.preview {
             None => "preflight",
-            Some(p) if p.review.stats().missing > 0 && restoring => "restore-partial",
-            Some(p) if p.review.stats().missing > 0 => "save-partial",
+            Some(p) if p.review().stats().missing > 0 && restoring => "restore-partial",
+            Some(p) if p.review().stats().missing > 0 => "save-partial",
             _ if restoring => "restore-confirm",
             _ => "save-confirm",
         };
@@ -718,10 +713,7 @@ impl Render for Wizard {
                     .child(
                         Button::new("backup-submit")
                             .primary()
-                            .disabled(
-                                self.busy
-                                    || self.preview.as_ref().is_some_and(|p| p.needed > p.free),
-                            )
+                            .disabled(self.busy || self.preview.as_ref().is_some_and(|p| !p.fits()))
                             .label(text(confirm))
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     )

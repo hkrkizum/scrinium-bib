@@ -52,11 +52,11 @@ pub struct Plan {
 }
 
 pub struct Preview {
-    pub plan: Plan,
-    pub review: BackupReview,
+    plan: Plan,
+    review: BackupReview,
     pub changes: String,
-    pub needed: u64,
-    pub free: u64,
+    needed: u64,
+    free: u64,
 }
 
 impl Plan {
@@ -147,7 +147,52 @@ fn difference(items: &[MissingPdf], other: &[MissingPdf], key: &'static str) -> 
     Some(message)
 }
 
+/// A changed backup requires a new explicit decision, never an automatic retry.
+pub enum Confirmation {
+    /// The action succeeded.
+    Done(Box<Outcome>),
+    /// Review these new facts before proceeding.
+    Changed(Box<Preview>),
+}
+
 impl Preview {
+    /// The exact request accepted by preflight.
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+    /// Read-only evidence for this decision.
+    pub fn review(&self) -> &BackupReview {
+        &self.review
+    }
+    /// Disk budget shown to the reviewer.
+    pub fn space(&self) -> (u64, u64) {
+        (self.needed, self.free)
+    }
+    /// Whether the destination can hold the proposed copies.
+    pub fn fits(&self) -> bool {
+        self.needed <= self.free
+    }
+
+    /// Confirm the entire displayed plan, including its exact set of missing PDFs.
+    /// A failed write can request new consent but must never repeat the write.
+    pub fn confirm(
+        &self,
+        db: &Path,
+        progress: impl Fn(u64, u64),
+    ) -> Result<Confirmation, StorageError> {
+        match self.execute(db, self.review.stats().missing > 0, progress) {
+            Ok(done) => Ok(Confirmation::Done(Box::new(done))),
+            Err(error) => {
+                if !error.is_busy()
+                    && let Some(next) = self.recheck(db)
+                {
+                    return Ok(Confirmation::Changed(Box::new(next)));
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Never retry a write. Show an updated preflight for a separate confirmation.
     pub fn recheck(&self, db: &Path) -> Option<Self> {
         let mut next = self.plan.check(db).ok()?;
@@ -176,7 +221,7 @@ impl Preview {
         allow_partial: bool,
         progress: impl Fn(u64, u64),
     ) -> Result<Outcome, StorageError> {
-        if (self.review.stats().missing > 0) != allow_partial || self.needed > self.free {
+        if (self.review.stats().missing > 0) != allow_partial || !self.fits() {
             return Err(Snapshot);
         }
         let target = &self.plan.target;
