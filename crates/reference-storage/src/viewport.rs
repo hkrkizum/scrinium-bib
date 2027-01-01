@@ -164,7 +164,9 @@ impl ListStore for SqliteStore {
     fn list_rows(&mut self, ids: &[ReferenceId], trash: bool) -> Result<Vec<ListRow>> {
         let tx = self.db.transaction()?;
         let pdf = crate::sort_keys::PDF;
-        let mut rows = tx.prepare(&format!(
+        // A bounded JSON array keeps one cached statement shape for every
+        // viewport size. The outer index preserves caller order and repeats.
+        let mut rows = tx.prepare_cached(&format!(
             "SELECT w.citation_key, w.kind, w.title, coalesce(w.year || '', ''),
                 coalesce(a.organization, trim(a.family || ' ' || a.given_name), ''),
                 coalesce(w.container_title,''),coalesce(w.doi,''),coalesce(d.pmid,''),t.id,
@@ -174,26 +176,35 @@ impl ListStore for SqliteStore {
                 coalesce((SELECT value FROM work_metadata WHERE work_id=w.id
                           AND author IS NULL AND name='issue' ORDER BY position LIMIT 1),''),
                 coalesce((SELECT value FROM work_metadata WHERE work_id=w.id
-                          AND author IS NULL AND name='pages' ORDER BY position LIMIT 1),'')
-             FROM works w LEFT JOIN work_details d ON d.work_id=w.id
+                          AND author IS NULL AND name='pages' ORDER BY position LIMIT 1),''),
+                (SELECT json_group_array(label_id ORDER BY label_id)
+                  FROM work_labels WHERE work_id=w.id), w.id
+             FROM json_each(?1) requested CROSS JOIN works w ON w.id=requested.value
+             LEFT JOIN work_details d ON d.work_id=w.id
              LEFT JOIN authors a ON a.work_id=w.id AND a.position=0
              LEFT JOIN trash t ON t.work_id=w.id
-             WHERE w.id=?1 AND (t.id IS NOT NULL)=?2",
+             WHERE (t.id IS NOT NULL)=?2 ORDER BY requested.key",
         ))?;
-        let mut links =
-            tx.prepare("SELECT label_id FROM work_labels WHERE work_id=?1 ORDER BY label_id")?;
-        ids.iter()
-            .map(|&id| {
-                let labels = links
-                    .query_map([id.0], |r| Ok(LabelId(r.get(0)?)))?
-                    .collect::<rusqlite::Result<_>>()?;
-                let mut selected = rows.query(params![id.0, trash])?;
+        let mut result = Vec::with_capacity(ids.len());
+        for page in ids.chunks(500) {
+            let input = serde_json::to_string(&page.iter().map(|id| id.0).collect::<Vec<_>>())
+                .map_err(|_| StorageError::InvalidField("viewport ids"))?;
+            let mut selected = rows.query(params![input, trash])?;
+            for &id in page {
                 let row = selected
                     .next()?
                     .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                if row.get::<_, i64>(14)? != id.0 {
+                    return Err(rusqlite::Error::QueryReturnedNoRows.into());
+                }
+                let labels = serde_json::from_str::<Vec<i64>>(&row.get::<_, String>(13)?)
+                    .map_err(|_| StorageError::InvalidField("viewport labels"))?
+                    .into_iter()
+                    .map(LabelId)
+                    .collect();
                 let kind = ReferenceKind::from_code(&row.get::<_, String>(1)?)
                     .ok_or(StorageError::InvalidField("kind"))?;
-                Ok(ListRow {
+                result.push(ListRow {
                     id,
                     key: row.get(0)?,
                     kind,
@@ -218,9 +229,10 @@ impl ListStore for SqliteStore {
                     volume: row.get(10)?,
                     issue: row.get(11)?,
                     pages: row.get(12)?,
-                })
-            })
-            .collect()
+                });
+            }
+        }
+        Ok(result)
     }
 
     fn list_keys(&mut self, ids: &[ReferenceId]) -> Result<Vec<String>> {
@@ -248,5 +260,54 @@ impl ListStore for SqliteStore {
             [id.0],
         )?
         .pop())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[test]
+    fn viewport_scroll_reuses_batched_queries() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library.sqlite"))?;
+        store.db.execute_batch(
+            "WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<200)
+             INSERT INTO works (id,citation_key,kind,title)
+             SELECT i,'key'||i,'report','Sample '||i FROM seq",
+        )?;
+        let count = Arc::new(AtomicUsize::new(0));
+        let observe = Arc::clone(&count);
+        store.db.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(move |event: TraceEvent<'_>| {
+                if let TraceEvent::Stmt(_, sql) = event
+                    && (sql.trim_start().starts_with("SELECT")
+                        || sql.trim_start().starts_with("WITH"))
+                {
+                    observe.fetch_add(1, Ordering::Relaxed);
+                }
+            }),
+        )?;
+        let mut rows = 0;
+        for range in [1..=150, 151..=200, 1..=50] {
+            let ids: Vec<_> = range.rev().map(ReferenceId).collect();
+            let page = store.list_rows(&ids, false)?;
+            rows += page.len();
+            assert!(page.iter().map(|row| row.id).eq(ids));
+        }
+        let statements = count.load(Ordering::Relaxed);
+        println!("\nPERF_Q02 {{\"rows\":{rows},\"statements\":{statements}}}");
+        assert_eq!((rows, statements), (250, 3));
+        let id = ReferenceId(88);
+        let repeated = store.list_rows(&[id, id], false)?;
+        assert_eq!(repeated[0].id, repeated[1].id);
+        assert!(store.list_rows(&[id, ReferenceId(300)], false).is_err());
+        Ok(())
     }
 }
