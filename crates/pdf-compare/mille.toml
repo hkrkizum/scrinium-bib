@@ -6,6 +6,14 @@ root      = "."
 [[layers]]
 allow           = ["root"]
 dependency_mode = "opt-in"
+external_allow  = ["nix", "pdf_compare", "serde_json"]
+external_mode   = "opt-in"
+name            = "measure-pdf"
+paths           = ["src/bin/measure-pdf.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
 external_allow  = ["hayro", "pdf_compare"]
 external_mode   = "opt-in"
 name            = "probe-hayro"
