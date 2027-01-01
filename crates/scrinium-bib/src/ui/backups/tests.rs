@@ -273,9 +273,9 @@ fn reused_database_name_does_not_suppress_idle_backup_or_prune_another_library()
 
 #[test]
 fn verified_archive_is_not_proof_of_current_pdf_coverage() -> TestResult {
+    use crate::services::operations::fixtures::{AttachmentMode, AttachmentRole};
     use reference_application::ReferenceStore;
     use reference_domain::CitationKey;
-    use crate::services::operations::fixtures::{AttachmentMode, AttachmentRole};
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");
     let mut store = SqliteStore::open(&db)?;

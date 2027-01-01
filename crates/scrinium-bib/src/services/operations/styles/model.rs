@@ -1,6 +1,6 @@
 //! Shared query and rendering operations independent of GPUI.
-use super::contract::{Filters, Output, Source};
-pub(super) use crate::services::samples::samples;
+use super::{Filters, Output, Source};
+pub(crate) use crate::services::samples::samples;
 use reference_citation::{
     Cite, Error, Rendered, Result,
     catalog::{Catalog, Resolved, StyleInfo},
@@ -9,7 +9,7 @@ use reference_citation::{
 };
 use reference_domain::{Reference, ReferenceId};
 
-pub(super) fn filtered(
+pub(crate) fn filtered(
     catalog: &Catalog,
     filters: &Filters,
     query: &str,
@@ -53,7 +53,7 @@ pub(super) fn filtered(
     styles
 }
 
-pub(super) fn pinned(catalog: &Catalog, id: &str, revision: &str) -> Result<Resolved> {
+pub(crate) fn pinned(catalog: &Catalog, id: &str, revision: &str) -> Result<Resolved> {
     let resolved = catalog.resolve(id)?;
     if !revision.is_empty() && resolved.revision != revision {
         return Err(Error::Invalid("Style revision changed".into()));
@@ -61,7 +61,7 @@ pub(super) fn pinned(catalog: &Catalog, id: &str, revision: &str) -> Result<Reso
     Ok(resolved)
 }
 
-pub(super) fn format(
+pub(crate) fn format(
     xml: &str,
     locale: &str,
     works: &[Reference],
@@ -70,12 +70,12 @@ pub(super) fn format(
     format_sites(xml, locale, works, pages, &Default::default())
 }
 
-pub(super) fn format_sites(
+pub(crate) fn format_sites(
     xml: &str,
     locale: &str,
     works: &[Reference],
     pages: &[String],
-    sites: &crate::ui::papers::Sites,
+    sites: &crate::services::papers::Sites,
 ) -> Result<Rendered> {
     if !pages.is_empty() && pages.len() != works.len() {
         return Err(Error::Invalid("Missing locator rows".into()));
@@ -104,14 +104,14 @@ pub(super) fn format_sites(
     engine::render(xml, locale, &distinct, &groups)
 }
 
-pub(super) fn document(output: &Rendered, which: Output) -> Result<Document> {
+pub(crate) fn document(output: &Rendered, which: Output) -> Result<Document> {
     match which {
         Output::Citation => Document::new(&output.citations, false),
         Output::Bibliography => Document::new(&output.bibliography, output.hanging_indent),
     }
 }
 
-pub(super) fn reorder(
+pub(crate) fn reorder(
     works: &mut [Reference],
     pages: &mut [String],
     from: usize,
@@ -133,14 +133,14 @@ pub(super) fn reorder(
 
 /// The original table order is independent of reordering inside the preview.
 #[derive(Default, Clone)]
-pub(super) struct Selection {
+pub(crate) struct Selection {
     generation: u64,
     ids: Vec<ReferenceId>,
     current: Option<ReferenceId>,
 }
 
 impl Selection {
-    pub(super) fn new(generation: u64, ids: &[ReferenceId], current: Option<ReferenceId>) -> Self {
+    pub(crate) fn new(generation: u64, ids: &[ReferenceId], current: Option<ReferenceId>) -> Self {
         Self {
             generation,
             ids: ids.to_vec(),
@@ -148,7 +148,7 @@ impl Selection {
         }
     }
 
-    pub(super) fn matches(
+    pub(crate) fn matches(
         &self,
         generation: u64,
         ids: &[ReferenceId],

@@ -3,6 +3,20 @@
 use crate::services::worker::SearchField;
 use reference_storage::advanced::{Condition, FlatQuery, inspect};
 
+use std::{
+    io::{self, Write},
+    path::Path,
+};
+pub(crate) fn write_query(path: &Path, query: &str) -> io::Result<()> {
+    // Publish only the complete file. A concurrent creator must win the race.
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(query.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(path).map_err(|err| err.error)?;
+    Ok(())
+}
+
 const DEFAULTS: [&str; 4] = ["title", "author", "journal", "year"];
 // The search grammar permits 80 tokens, including the operators.
 pub(crate) const MAX_ROWS: usize = 40;

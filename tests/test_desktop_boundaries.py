@@ -84,6 +84,8 @@ class DesktopBoundaries(unittest.TestCase):
             "config",
             "services",
             "worker",
+            "operations",
+            "renderer",
             "publishing",
             "batch",
             "papers",
@@ -108,6 +110,10 @@ class DesktopBoundaries(unittest.TestCase):
                 {"serde", "reference_domain", "reference_application"},
             )
 
+        self.assertFalse(
+            set(layers["desktop-ui"]["external_allow"])
+            & {"reference_storage", "reqwest"}
+        )
         # Check all edges including paths not compiled on the CI host.
         for name, layer in layers.items():
             self.assertLessEqual(set(layer["allow"]), layers.keys(), name)
@@ -165,7 +171,9 @@ class DesktopBoundaries(unittest.TestCase):
     def test_project_writes_are_owned_by_headless_services(self):
         registry = SRC / "services/publishing.rs"
         projects = registry.with_suffix("") / "projects.rs"
-        self.assertIn("struct Registry", (projects.parent / "destination.rs").read_text())
+        self.assertIn(
+            "struct Registry", (projects.parent / "destination.rs").read_text()
+        )
         self.assertIn("fn publish_with(", projects.read_text())
         for module in ("events", "panel"):
             self.assertTrue((SRC / "ui/styles/updates" / f"{module}.rs").is_file())

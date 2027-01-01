@@ -20,10 +20,10 @@ use crate::services::backups::{
     now,
 };
 pub(super) use crate::services::backups::{Operation, before_change};
-use gpui::{Context, Window};
-use gpui_kit::component::WindowExt as _;
 #[cfg(test)]
 use crate::services::operations::fixtures::SqliteStore;
+use gpui::{Context, Window};
+use gpui_kit::component::WindowExt as _;
 use time::OffsetDateTime;
 
 use crate::{config::BackupConfig, i18n::file_text as text, ui::LibraryView};

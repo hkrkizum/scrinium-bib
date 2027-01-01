@@ -5,55 +5,18 @@ mod save;
 #[cfg(test)]
 mod tests;
 
-use self::{picker::Picker, save::Format};
-
-use std::{collections::BTreeSet, path::PathBuf};
-
+use self::picker::Picker;
+use super::contract::{Action, Manager, Output};
+#[cfg(test)]
+use crate::services::operations::styles::model::{document, format, samples};
+pub(super) use crate::services::operations::styles::trial;
+use crate::services::operations::styles::{Done, Format, Job, can_delete, invalid};
+use crate::ui::label;
 use gpui::{Context, PromptButton, PromptLevel, Window, prelude::*, px};
 use gpui_kit::component::{WindowExt as _, button::Button, v_flex};
-use reference_citation::{
-    Error, Rendered, Result,
-    catalog::{Catalog, ImportPlan},
-};
-
-use super::{
-    contract::{Action, Manager, Output},
-    model::{document, format, samples},
-};
-use crate::ui::{config, label};
-
-fn invalid(key: &'static str) -> Error {
-    Error::Invalid(label(key).to_owned())
-}
-
-/// Test every staged style and affected child, including non-selected siblings.
-pub(super) fn trial(plan: &ImportPlan) -> Result<()> {
-    let records = samples(None)?;
-    let mut tested = BTreeSet::new();
-    for change in &plan.changes {
-        for id in std::iter::once(&change.next.id).chain(&change.children) {
-            if !tested.insert(id) {
-                continue;
-            }
-            let resolved = plan.resolve(id)?;
-            let check = || -> Result<()> {
-                let rendered = format(&resolved.xml, "", &records, &[])?;
-                document(&rendered, Output::Citation)?;
-                document(&rendered, Output::Bibliography)?;
-                Ok(())
-            };
-            check().map_err(|err| {
-                Error::Invalid(format!(
-                    "{} {} ({err})",
-                    label("csl-failed-trial"),
-                    resolved.info.title
-                ))
-            })?;
-        }
-    }
-    Ok(())
-}
-
+use reference_citation::Error;
+#[cfg(test)]
+use reference_citation::{Rendered, catalog::Catalog};
 fn feedback(error: Error) -> String {
     let detail = error.to_string();
     if let Some((name, id)) = detail.rsplit_once(" requires independent parent ") {
@@ -66,90 +29,6 @@ fn feedback(error: Error) -> String {
         "Stale CSL import" | "CSL catalog changed. Reopen to review." => label("csl-stale").into(),
         text if text.starts_with("Protected bundled CSL:") => label("csl-protected").into(),
         _ => format!("{} {detail}", label("csl-failed")),
-    }
-}
-
-fn can_delete(catalog: &Catalog, id: &str, default: &str) -> Result<()> {
-    if catalog.get(id).is_none_or(|s| s.builtin) {
-        return Err(invalid("csl-delete-builtin"));
-    }
-    if id == default {
-        return Err(invalid("csl-delete-default"));
-    }
-    if let Some(child) = catalog
-        .styles()
-        .iter()
-        .find(|s| s.parent.as_deref() == Some(id))
-    {
-        return Err(Error::Invalid(format!(
-            "{} {}",
-            label("csl-delete-parent"),
-            child.title
-        )));
-    }
-    Ok(())
-}
-
-enum Job {
-    Stage(Vec<PathBuf>),
-    Rollback(String),
-    Confirm(Box<ImportPlan>, usize),
-    Duplicate(String),
-    Delete(PathBuf, String),
-    Export(PathBuf),
-    Save(PathBuf, Output, Format, Rendered, bool),
-}
-
-enum Done {
-    Review(Box<ImportPlan>),
-    Select(String, &'static str),
-    Message(String),
-    Saved(String, Vec<String>, Option<PathBuf>),
-}
-
-impl Job {
-    fn run(self, catalog: &mut Catalog, id: &str) -> Result<Done> {
-        let staged = match self {
-            Self::Stage(files) => catalog.stage(&files)?,
-            Self::Rollback(revision) => catalog.stage_rollback(id, &revision)?,
-            Self::Confirm(plan, index) => {
-                let selected = plan
-                    .changes
-                    .get(index)
-                    .ok_or_else(|| invalid("csl-no-result"))?
-                    .next
-                    .id
-                    .clone();
-                catalog.apply(*plan, true)?;
-                return Ok(Done::Select(selected, "csl-applied"));
-            }
-            Self::Duplicate(title) => {
-                let copy = catalog.duplicate(id, &title)?;
-                return Ok(Done::Select(copy.id, "csl-duplicate-ok"));
-            }
-            Self::Delete(db, default) => {
-                let latest = config::library(&db)?.style_id;
-                can_delete(catalog, id, &latest)?;
-                catalog.delete(id, &[default, latest.clone()])?;
-                return Ok(Done::Select(latest, "csl-delete-ok"));
-            }
-            Self::Export(folder) => {
-                let file = catalog.export(id, &folder)?;
-                return Ok(Done::Message(format!(
-                    "{} {}",
-                    label("csl-export-ok"),
-                    file.display()
-                )));
-            }
-            Self::Save(path, output, format, result, remember) => {
-                return format.save(path, output, &result, remember.then_some(id));
-            }
-        };
-        if staged.changes.is_empty() {
-            return Ok(Done::Message(label("csl-import-none").to_owned()));
-        }
-        trial(&staged)?;
-        Ok(Done::Review(Box::new(staged)))
     }
 }
 

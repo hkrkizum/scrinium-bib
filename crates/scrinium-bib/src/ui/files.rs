@@ -25,7 +25,7 @@ use crate::ui::theme::rgb;
 #[cfg(test)]
 use crate::{
     i18n::cleanup_warning,
-    services::operations::files::{added_message, pdf_target, preferred_pdf, run},
+    services::operations::files::{added_message, preferred_pdf, run},
 };
 use gpui::{
     App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, PromptButton,

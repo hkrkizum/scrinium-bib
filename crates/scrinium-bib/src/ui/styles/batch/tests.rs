@@ -1,11 +1,11 @@
 use super::*;
+use crate::services::operations::fixtures::SqliteStore;
 use crate::ui::styles::model::samples;
 use crate::{
     contracts::SearchField,
     policy::{Origin, SavedView},
 };
 use reference_application::{Library, PdfFilter, SearchSort};
-use crate::services::operations::fixtures::SqliteStore;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

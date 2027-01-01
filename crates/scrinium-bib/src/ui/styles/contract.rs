@@ -13,31 +13,7 @@ use reference_domain::Reference;
 use crate::ui::LibraryView;
 use crate::widgets::disclosure::Disclosure;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum Source {
-    #[default]
-    All,
-    Favorites,
-    Recent,
-    Builtin,
-    Personal,
-}
-
-// None selects everything. An empty string matches missing metadata.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) struct Filters {
-    pub(super) source: Source,
-    pub(super) format: Option<String>,
-    pub(super) subject: Option<String>,
-    pub(super) language: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Output {
-    Citation,
-    Bibliography,
-}
-
+pub(super) use crate::services::operations::styles::{Filters, Output, Source};
 #[derive(Clone, Debug)]
 pub(super) enum Action {
     Filter(Filters),

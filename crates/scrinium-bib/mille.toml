@@ -264,6 +264,9 @@ allow = [
   "desktop-i18n",
   "desktop-publishing",
   "desktop-research-service",
+  "desktop-samples",
+  "desktop-snapshot",
+  "desktop-papers",
   "desktop-worker",
 ]
 dependency_mode = "opt-in"
@@ -278,6 +281,7 @@ external_allow = [
   "reference_word",
   "reference_word_docx",
   "serde",
+  "reqwest",
   "scrinium_model",
   "serde_json",
   "tempfile",
@@ -330,7 +334,6 @@ external_allow = [
   "reference_pdf",
   "reference_word",
   "reference_word_docx",
-  "reqwest",
   "scrinium_model",
   "serde",
   "serde_json",

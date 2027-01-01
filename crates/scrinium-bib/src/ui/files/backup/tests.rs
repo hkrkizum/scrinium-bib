@@ -1,11 +1,11 @@
 use super::*;
-use crate::ui::files::tests::{TestResult, seed_missing};
 use crate::services::operations::fixtures::SqliteStore;
+use crate::ui::files::tests::{TestResult, seed_missing};
 
 #[test]
 fn stale_consent_shows_the_changed_ids_and_requires_fresh_confirmation() -> TestResult {
-    use crate::ui::files::tests::seed_work;
     use crate::services::operations::fixtures::{AttachmentMode, AttachmentRole};
+    use crate::ui::files::tests::seed_work;
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     let db = root.join("library.sqlite3");

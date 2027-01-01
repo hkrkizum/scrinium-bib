@@ -5,6 +5,7 @@ pub(crate) mod journals;
 pub(crate) mod libraries;
 pub(crate) mod query;
 pub(crate) mod sources;
+pub(crate) mod styles;
 #[cfg(test)]
 pub(crate) mod fixtures {
     pub(crate) use reference_storage::{

@@ -6,11 +6,11 @@ mod tests;
 mod transfer;
 
 use super::{Catalog, Manager, batch, config, label};
+#[cfg(test)]
+use crate::services::operations::fixtures::SqliteStore;
 pub(super) use crate::services::snapshot::unchanged;
 use crate::ui::papers::{Paper, Review, Sites};
 use reference_domain::{Reference, ReferenceId};
-#[cfg(test)]
-use crate::services::operations::fixtures::SqliteStore;
 use std::{collections::BTreeMap, io, path::Path};
 
 /// An external selection starts a new work session. In-window refresh and

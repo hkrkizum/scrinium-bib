@@ -4,12 +4,8 @@ use crate::services::operations::libraries as paths;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-use std::path::Path;
 use std::path::PathBuf;
 
-#[cfg(test)]
-use crate::services::operations::fixtures::SqliteStore;
 use gpui::{App, Context, WeakEntity, Window, prelude::*};
 use gpui_kit::component::WindowExt as _;
 

@@ -10,9 +10,9 @@ mod view;
 use self::portable::{Position, Snapshot, Style, VERSION};
 use super::store::references::{Entry, match_entries};
 use super::{LibraryView, Path, PathBuf, ReferenceId, label, store};
-use reference_citation::{catalog::Catalog, quarto};
 #[cfg(test)]
 use crate::services::operations::fixtures::SqliteStore;
+use reference_citation::{catalog::Catalog, quarto};
 use reference_word_docx::draft::{Draft, Syntax};
 use serde::{Deserialize, Serialize};
 

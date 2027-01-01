@@ -5,6 +5,7 @@ use std::{
     process::Command,
 };
 
+use super::paths::BackupReport;
 use crate::ui::theme::rgb;
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, PathPromptOptions, WeakEntity, Window,
@@ -14,7 +15,6 @@ use gpui_kit::component::{
     WindowExt as _,
     input::{InputEvent, InputState},
 };
-use super::paths::BackupReport;
 
 use super::{create, existing, legacy, relocate, switch_allowed};
 use crate::ui::{LibraryView, config, label};

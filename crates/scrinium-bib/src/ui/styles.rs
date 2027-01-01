@@ -4,12 +4,11 @@ mod contract;
 mod detail;
 mod editing;
 mod editor;
-mod feed;
+use crate::services::operations::styles::{feed, manuscript, model};
 mod files;
 pub(crate) mod journals;
 mod launcher;
-mod manuscript;
-mod model;
+
 mod preflight;
 mod quarto;
 pub(crate) use self::quarto::suggest_path;
@@ -22,8 +21,6 @@ mod updates;
 mod view;
 mod writing;
 
-#[cfg(test)]
-use crate::services::operations::fixtures::SqliteStore;
 use gpui::{AnyWindowHandle, App, Context, WeakEntity, Window, prelude::*};
 use gpui_kit::component::{
     WindowExt as _,
