@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn space_cannot_check_an_offscreen_row_even_when_cached() {
         let (mut table, mut checks) = trash_table();
-        table.rows.push(ListRow {
+        let row = ListRow {
             id: ReferenceId(1),
             kind: ReferenceKind::Book,
             pdf: ListPdf::None,
@@ -177,7 +177,15 @@ mod tests {
             pmid: String::new(),
             labels: vec![],
             trash: None,
-        });
+        };
+        assert!(table.window.merge(
+            &table.ids,
+            0..1,
+            reference_application::ListChunk {
+                rows: vec![row],
+                revision: (1, 0)
+            }
+        ));
         assert_eq!(table.space_target(0), Some(ReferenceId(1)));
         assert_eq!(table.space_target(1), None);
         table.move_viewport(29..43, &mut checks);

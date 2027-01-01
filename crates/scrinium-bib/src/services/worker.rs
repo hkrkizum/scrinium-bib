@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use crate::contracts::{KeyCopy, ProjectCopy, PublishRequest};
 pub(crate) use crate::contracts::{Query, Scope, SearchField};
 use reference_application::{
-    EditError, LabelError, Library, ListIndex, ListRow, ListScope, RegistrationError, TrashEntry,
+    EditError, LabelError, Library, ListChunk, ListIndex, ListScope, RegistrationError, TrashEntry,
     TrashError,
 };
 use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
@@ -136,7 +136,7 @@ pub(crate) enum Event<Publication = ()> {
     Rows {
         generation: u64,
         start: usize,
-        result: Result<Vec<ListRow>, Failure>,
+        result: Result<ListChunk, Failure>,
     },
     Detail {
         generation: u64,
@@ -344,7 +344,7 @@ fn execute<P>(
         } => Event::Rows {
             generation,
             start,
-            result: library.list_rows(&ids, trash).map_err(Failure::from),
+            result: library.versioned_rows(&ids, trash).map_err(Failure::from),
         },
         Command::Detail { generation, id } => Event::Detail {
             generation,

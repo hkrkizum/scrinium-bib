@@ -1,7 +1,8 @@
 //! Select compact rows by ID without joining the abstract or all authors.
 mod identity;
 use reference_application::{
-    ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter, SearchRequest, TrashEntry,
+    ListChunk, ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter, SearchRequest,
+    TrashEntry,
 };
 use reference_domain::{LabelId, Reference, ReferenceId, ReferenceKind};
 use rusqlite::{Connection, OpenFlags, Transaction, params, params_from_iter};
@@ -148,6 +149,8 @@ impl SqliteStore {
 }
 
 impl ListStore for SqliteStore {
+    type Error = StorageError;
+
     fn filtered_list_index(
         &mut self,
         request: SearchRequest<'_>,
@@ -161,8 +164,10 @@ impl ListStore for SqliteStore {
         Ok(ListIndex { ids, labels })
     }
 
-    fn list_rows(&mut self, ids: &[ReferenceId], trash: bool) -> Result<Vec<ListRow>> {
+    fn versioned_rows(&mut self, ids: &[ReferenceId], trash: bool) -> Result<ListChunk> {
         let tx = self.db.transaction()?;
+        let external = tx.pragma_query_value(None, "data_version", |row| row.get(0))?;
+        let revision = (external, tx.total_changes());
         let pdf = crate::sort_keys::PDF;
         // A bounded JSON array keeps one cached statement shape for every
         // viewport size. The outer index preserves caller order and repeats.
@@ -232,7 +237,10 @@ impl ListStore for SqliteStore {
                 });
             }
         }
-        Ok(result)
+        Ok(ListChunk {
+            rows: result,
+            revision,
+        })
     }
 
     fn list_keys(&mut self, ids: &[ReferenceId]) -> Result<Vec<String>> {
@@ -295,15 +303,37 @@ mod tests {
             }),
         )?;
         let mut rows = 0;
-        for range in [1..=150, 151..=200, 1..=50] {
-            let ids: Vec<_> = range.rev().map(ReferenceId).collect();
-            let page = store.list_rows(&ids, false)?;
-            rows += page.len();
-            assert!(page.iter().map(|row| row.id).eq(ids));
+        let mut window = reference_application::ListWindow::default();
+        let ids: Vec<_> = (1..=200).rev().map(ReferenceId).collect();
+        for range in [0..150, 50..200, 0..150] {
+            let missing = window.missing(&ids, range.clone());
+            let page = store.versioned_rows(&ids[missing], false)?;
+            rows += page.rows.len();
+            assert!(window.merge(&ids, range.clone(), page));
+            assert!(
+                window
+                    .rows()
+                    .iter()
+                    .map(|row| row.id)
+                    .eq(ids[range].iter().copied())
+            );
         }
         let statements = count.load(Ordering::Relaxed);
         println!("\nPERF_Q02 {{\"rows\":{rows},\"statements\":{statements}}}");
         assert_eq!((rows, statements), (250, 3));
+        let other = Connection::open(dir.path().join("library.sqlite"))?;
+        other.execute("UPDATE works SET title='Changed' WHERE id=100", [])?;
+        let page = store.versioned_rows(&ids[150..200], false)?;
+        assert!(!window.merge(&ids, 50..200, page));
+        assert!(window.rows().is_empty());
+        let page = store.versioned_rows(&ids[50..200], false)?;
+        assert!(window.merge(&ids, 50..200, page));
+        assert_eq!(window.rows()[50].title, "Changed");
+        store
+            .db
+            .execute("UPDATE works SET title='Local' WHERE id=100", [])?;
+        let page = store.versioned_rows(&ids[..50], false)?;
+        assert!(!window.merge(&ids, 0..150, page));
         let id = ReferenceId(88);
         let repeated = store.list_rows(&[id, id], false)?;
         assert_eq!(repeated[0].id, repeated[1].id);
