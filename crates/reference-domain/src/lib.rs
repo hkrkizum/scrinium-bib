@@ -5,6 +5,11 @@ pub mod appraisal;
 pub mod attachment;
 pub mod citation_sites;
 pub mod discovery;
+pub mod field;
+pub mod retention;
+
+/// Default number of references requested in a paginated view.
+pub const DEFAULT_PAGE_SIZE: u32 = 50;
 pub mod identity;
 mod kind;
 pub mod project;
@@ -13,6 +18,8 @@ pub mod reconcile;
 pub mod relations;
 pub mod research;
 pub mod review;
+pub mod selection;
+pub mod transfer;
 pub mod worksheet;
 
 pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};

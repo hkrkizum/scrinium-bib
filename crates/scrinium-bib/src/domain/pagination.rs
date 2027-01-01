@@ -1,7 +1,7 @@
 //! Translate one-based page numbers to bounded search offsets.
 
 /// The library requests at most this many works for a single page.
-pub const PAGE_SIZE: u32 = 50;
+pub const PAGE_SIZE: u32 = reference_domain::DEFAULT_PAGE_SIZE;
 
 /// Number of pages including the final partial page.
 pub fn page_count(total: u64) -> u64 {

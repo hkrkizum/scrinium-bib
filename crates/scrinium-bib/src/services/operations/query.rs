@@ -157,7 +157,7 @@ pub(crate) fn valid(text: &str) -> bool {
 
 pub(crate) fn from_bar(field: SearchField, original: &str, display: &str) -> String {
     if field == SearchField::Advanced {
-        scrinium_model::form::field_value(original, display)
+        reference_domain::field::field_value(original, display)
     } else {
         display.to_owned()
     }
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn multiline_expressions_round_trip_through_the_quick_search_bar() {
         let raw = "title:Alpha\nOR\nyear:1997";
-        let shown = scrinium_model::form::single_line(raw);
+        let shown = reference_domain::field::single_line(raw);
         assert_eq!(shown, "title:Alpha OR year:1997");
         assert_eq!(from_bar(SearchField::Advanced, raw, &shown), raw);
         assert_eq!(from_bar(SearchField::Title, raw, &shown), shown);

@@ -4,7 +4,7 @@ use crate::{
     policy::{Area, Filters, SavedView},
 };
 use reference_domain::{Label, LabelId, LabelKind};
-use scrinium_model::pagination::PAGE_SIZE;
+use reference_domain::DEFAULT_PAGE_SIZE as PAGE_SIZE;
 
 impl Area {
     pub(crate) fn of(label: &Label) -> Self {

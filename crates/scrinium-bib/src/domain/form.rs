@@ -56,19 +56,7 @@ pub enum FormError {
     Author,
 }
 
-/// Single-line inputs would otherwise silently drop these characters.
-pub fn single_line(text: &str) -> String {
-    text.replace(['\r', '\n', '\t'], " ")
-}
-
-/// Preserve the stored spelling when the user changed another field.
-pub fn field_value(original: &str, display: &str) -> String {
-    if original.contains(['\r', '\n', '\t']) && single_line(original) == display {
-        original.to_owned()
-    } else {
-        display.to_owned()
-    }
-}
+pub use reference_domain::field::{field_value, single_line};
 
 /// Editable text for one row, including values temporarily hidden by a type switch.
 #[derive(Clone, Default)]

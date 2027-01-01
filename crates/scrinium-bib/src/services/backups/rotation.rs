@@ -5,9 +5,7 @@ use time::OffsetDateTime;
 /// Candidates must be verified and sorted newest first. One generation can
 /// cover several periods. Never prune the newest snapshot.
 pub(crate) fn keep(times: &[i64], counts: [usize; 3]) -> Vec<bool> {
-    let mut previous = [None; 3];
-    let mut remaining = counts;
-    let mut retained = Vec::with_capacity(times.len());
+    let mut ids = Vec::with_capacity(times.len());
     for &timestamp in times {
         let Ok(date) = OffsetDateTime::from_unix_timestamp(timestamp) else {
             return vec![true; times.len()];
@@ -18,17 +16,9 @@ pub(crate) fn keep(times: &[i64], counts: [usize; 3]) -> Vec<bool> {
             (week_year, u16::from(week)),
             (date.year(), date.month() as u16),
         ];
-        let mut keep = retained.is_empty();
-        for (i, period) in periods.into_iter().enumerate() {
-            if remaining[i] > 0 && previous[i] != Some(period) {
-                remaining[i] -= 1;
-                previous[i] = Some(period);
-                keep = true;
-            }
-        }
-        retained.push(keep);
+        ids.push(periods);
     }
-    retained
+    reference_domain::retention::retain_periods(&ids,counts)
 }
 
 #[cfg(test)]
