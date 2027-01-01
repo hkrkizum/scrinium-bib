@@ -1037,3 +1037,140 @@ fn cleanup_is_bound_to_the_exact_preview_and_preserves_search_and_similarity() -
     assert_eq!(cache.get(&generation, &similar, &stamp, 1)?, Some(vec![1.]));
     Ok(())
 }
+
+#[test]
+fn perf_q04_cache_boundaries() -> Test {
+    use super::{Failure, engine::Encoder, run_with};
+    use reference_application::ReferenceStore;
+    use reference_domain::{Bibliography, CitationKey, ReferenceKind};
+    use reference_storage::{SqliteStore, vectors::Cache};
+    use std::{cell::Cell, sync::atomic::Ordering};
+
+    // A single controlled failure, after the first cache window was committed.
+    // The encoder is deterministic. Nothing loads model files or talks to a network.
+    #[derive(Default)]
+    struct Counters {
+        starts: Cell<usize>,
+        drops: Cell<usize>,
+        encoded: Cell<usize>,
+    }
+    struct Fixed<'a>(&'a Counters);
+    impl Drop for Fixed<'_> {
+        fn drop(&mut self) {
+            self.0.drops.set(self.0.drops.get() + 1);
+        }
+    }
+    impl Encoder for Fixed<'_> {
+        fn encode(&mut self, texts: &[String], stop: &AtomicBool) -> Result<Vec<Vec<f32>>, String> {
+            if self.0.encoded.get() == 128 && self.0.starts.get() == 1 {
+                stop.store(true, Ordering::Release);
+                return Err("test cancellation".into());
+            }
+            self.0.encoded.set(self.0.encoded.get() + texts.len());
+            Ok(texts
+                .iter()
+                .map(|t| {
+                    if t.ends_with("blue") {
+                        vec![0., 1.]
+                    } else {
+                        vec![1., 0.]
+                    }
+                })
+                .collect())
+        }
+    }
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("library");
+    let mut db = SqliteStore::open(&path)?;
+    let mut ids = Vec::new();
+    for i in 0..259 {
+        let title = if i == 256 || i == 257 {
+            "Trial blue"
+        } else {
+            "Trial green"
+        };
+        let paper = Bibliography {
+            kind: ReferenceKind::JournalArticle,
+            title: title.into(),
+            authors: vec![],
+            year: Some(2026),
+            container_title: None,
+            doi: None,
+            pmid: None,
+            abstract_text: None,
+            metadata: vec![],
+        };
+        ids.push(
+            db.insert(&CitationKey::new(format!("q04x{i}")).ok_or("key")?, &paper)?
+                .ok_or("id")?,
+        );
+    }
+    drop(db);
+    let mut model = Model::preset(0, tmp.path())?;
+    model.dimension = 2;
+    model.batch = 16;
+    Cache::open(&path)?.activate(&model.generation()?, &serde_json::to_string(&model)?, &[])?;
+    let c = Counters::default();
+    let start = |_: &Path, _: &Model, _: &AtomicBool| Ok(Fixed(&c));
+    let stop = AtomicBool::new(false);
+    let plan = |n: usize, method| Plan {
+        source: Corpus::Brief,
+        method,
+        term: String::new(),
+        seeds: ids[..n].to_vec(),
+    };
+    let run_fixed = |n, method| run_with(&path, &plan(n, method), &ids, &stop, |_, _| {}, &start);
+    assert!(matches!(
+        run_fixed(257, Method::Hybrid),
+        Err(Failure::Stopped)
+    ));
+    assert_eq!(c.drops.get(), 1);
+    stop.store(false, Ordering::Release);
+    let retry = run_fixed(257, Method::Semantic)?;
+    assert_eq!(retry.rows.len(), 2);
+    assert_eq!(retry.rows[0].work, ids[258]);
+    // One blue vote out of 257 must not count as an entire 128-row batch.
+    let blue = retry.rows[1]
+        .semantic
+        .as_ref()
+        .ok_or("missing evidence")?
+        .score;
+    assert!((blue - 1. / (256_f64.powi(2) + 1.).sqrt()).abs() < 1e-7);
+    assert_eq!(c.encoded.get(), 259);
+    let mut cache_hits = 0;
+    for n in [127, 128, 129, 256, 257] {
+        for method in [Method::Hybrid, Method::Semantic] {
+            let out = run_fixed(n, method)?;
+            assert!(out.model.is_some() && out.fallback.is_none());
+            assert_eq!(out.reused, ids.len() - n);
+            assert_eq!(out.rows.len(), ids.len() - n);
+            let unique = out
+                .rows
+                .iter()
+                .map(|r| r.work)
+                .collect::<std::collections::HashSet<_>>();
+            assert_eq!(unique.len(), out.rows.len());
+            assert!(ids[n..].iter().all(|id| unique.contains(id)));
+            cache_hits += out.reused;
+        }
+    }
+    // No weights are installed. Even the real factory must be unnecessary.
+    assert!(
+        run(&path, &plan(129, Method::Semantic), &ids, &stop, |_, _| {})?
+            .model
+            .is_some()
+    );
+    assert_eq!(
+        (c.starts.get(), c.drops.get(), c.encoded.get()),
+        (2, 2, 259)
+    );
+    reused_worker_obeys_deadline_and_runtime_profile()?;
+    println!(
+        "\nPERF_Q04 {}",
+        serde_json::json!({
+            "model_starts": c.starts.get(), "worker_drops": c.drops.get(), "vectors_encoded":c.encoded.get(),
+            "retries":1, "cache_hits":cache_hits
+        })
+    );
+    Ok(())
+}

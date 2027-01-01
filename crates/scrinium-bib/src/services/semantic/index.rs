@@ -69,13 +69,7 @@ pub(crate) struct Settings {
 pub(crate) fn settings(path: &Path) -> Result<Settings, Failure> {
     let (status, revision) = Cache::review(path)?;
     let model = parse(status)?.1;
-    let mut usage = Cache::usage(path, &revision)?;
-    if model.as_ref().is_some_and(|m| m.automatic)
-        && let Some(reason) = super::jobs::last_failure(path)
-    {
-        usage.pending = true;
-        usage.failure = reason.to_owned();
-    }
+    let usage = Cache::usage(path, &revision)?;
     Ok(Settings {
         model,
         revision,
@@ -300,8 +294,11 @@ fn fingerprints(items: &[Item], recommend: bool) -> Vec<(String, String)> {
         .collect()
 }
 
-pub(super) struct Session<'a> {
-    pub worker: super::pool::Lease,
+pub(super) type Factory<'a, E> = dyn Fn(&Path, &Model, &AtomicBool) -> Result<E, String> + 'a;
+
+pub(super) struct Session<'a, E = super::pool::Lease> {
+    worker: Option<E>,
+    acquire: &'a Factory<'a, E>,
     pub profile: &'a Model,
     cache: Cache,
     gen_id: String,
@@ -311,13 +308,28 @@ pub(super) struct Session<'a> {
 
 impl<'a> Session<'a> {
     pub fn open(path: &'a Path, m: &'a Model, stop: &'a AtomicBool) -> Result<Self, String> {
+        Self::with_factory(path, m, stop, &super::pool::Lease::acquire)
+    }
+
+    pub(super) fn selected(&self) -> Result<Option<String>, Failure> {
+        Ok(self.cache.active()?)
+    }
+}
+
+impl<'a, E: Encoder> Session<'a, E> {
+    pub(super) fn with_factory(
+        path: &'a Path,
+        m: &'a Model,
+        stop: &'a AtomicBool,
+        acquire: &'a Factory<'a, E>,
+    ) -> Result<Self, String> {
         let gen_id = m.generation()?;
         // Snapshot the selection before loading weights. The cache checks it
         // under its write lock before each checkpoint and eventual activation.
         let cache = Cache::open(path).map_err(|e| e.to_string())?;
-        let worker = super::pool::Lease::acquire(path, m, stop)?;
         Ok(Self {
-            worker,
+            worker: None,
+            acquire,
             profile: m,
             cache,
             gen_id,
@@ -325,8 +337,24 @@ impl<'a> Session<'a> {
             stop,
         })
     }
-    pub(super) fn selected(&self) -> Result<Option<String>, Failure> {
-        Ok(self.cache.active()?)
+
+    fn encoder(&mut self) -> Result<&mut E, String> {
+        self.check()?;
+        match &mut self.worker {
+            Some(encoder) => Ok(encoder),
+            slot @ None => Ok(slot.insert((self.acquire)(self.path, self.profile, self.stop)?)),
+        }
+    }
+    pub(super) fn encode(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        let stop = self.stop;
+        let encoded = self.encoder()?.encode(texts, stop)?;
+        self.check()?;
+        check_vectors(encoded, texts.len(), self.profile.dimension)
+    }
+    pub(super) fn park(self) {
+        if let Some(encoder) = self.worker {
+            encoder.park();
+        }
     }
     fn check(&self) -> Result<(), String> {
         if self.stop.load(Ordering::Acquire) {
@@ -384,11 +412,7 @@ impl<'a> Session<'a> {
                 .iter()
                 .map(|&i| format!("{prefix}{}", items[i].text))
                 .collect();
-            let rows = check_vectors(
-                self.worker.encode(&texts, self.stop)?,
-                chunk.len(),
-                m.dimension,
-            )?;
+            let rows = self.encode(&texts)?;
             self.check()?;
             for (ids, vectors) in chunk.chunks(m.batch).zip(rows.chunks(m.batch)) {
                 self.check()?;
@@ -432,6 +456,8 @@ pub(crate) fn install(
     if !session.cache.matches(&shown.revision) {
         return Err(Failure::Stale);
     }
+    // An explicit installation must validate the runtime even with a full cache.
+    session.encoder()?;
     let mut expected = Vec::new();
     let mut reused = 0;
     batches(path, m, ids, pdf, stop, |items| {
@@ -466,7 +492,7 @@ pub(crate) fn install(
     session
         .cache
         .activate(&session.gen_id, &profile, &expected)?;
-    session.worker.park();
+    session.park();
     Ok(Stats {
         total: seen,
         reused,

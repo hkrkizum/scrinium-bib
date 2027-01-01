@@ -1,6 +1,52 @@
 //! Exact search over a caller-selected scope, with at most one result per report.
 use std::collections::BTreeMap;
 
+/// Streaming sum of verified unit embeddings, normalized once per recommendation.
+/// Batches have no statistical weight of their own.
+pub struct Centroid {
+    sum: Vec<f64>,
+}
+
+impl Centroid {
+    /// Start a recommendation in the selected model's embedding space.
+    pub fn new(dimension: usize) -> Self {
+        Self {
+            sum: vec![0.; dimension],
+        }
+    }
+
+    /// Include one vote. A dimension mismatch invalidates the whole query.
+    pub fn add(&mut self, vector: &[f32]) {
+        if self.sum.len() != vector.len() {
+            self.sum.clear();
+            return;
+        }
+        for (x, &y) in self.sum.iter_mut().zip(vector) {
+            *x += f64::from(y);
+        }
+    }
+
+    /// Empty, cancelling, incompatible or non-finite votes have no direction.
+    pub fn finish(self) -> Option<Vec<f32>> {
+        let norm = self.sum.iter().map(|x| x * x).sum::<f64>().sqrt();
+        (norm > 0. && norm.is_finite())
+            .then(|| self.sum.into_iter().map(|x| (x / norm) as f32).collect())
+    }
+}
+
+/// Score already normalized embeddings in the same coordinate space.
+pub fn unit_cosine(a: &[f32], b: &[f32]) -> Option<f64> {
+    if a.is_empty() || a.len() != b.len() {
+        return None;
+    }
+    let dot = a
+        .iter()
+        .zip(b)
+        .map(|(&x, &y)| f64::from(x) * f64::from(y))
+        .sum::<f64>();
+    dot.is_finite().then(|| dot.clamp(-1., 1.))
+}
+
 /// Which evidence should determine the ordering of reports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Method {
@@ -416,6 +462,25 @@ impl Ranker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centroid_normalizes_after_all_votes_and_rejects_invalid_inputs() {
+        let mut mean = Centroid::new(2);
+        mean.add(&[1., 0.]);
+        mean.add(&[1., 0.]);
+        mean.add(&[0., 1.]);
+        assert_eq!(
+            mean.finish(),
+            Some(vec![2. / 5_f32.sqrt(), 1. / 5_f32.sqrt()])
+        );
+        for other in [&[0.][..], &[-1., 0.], &[f32::NAN, 0.]] {
+            let mut mean = Centroid::new(2);
+            mean.add(&[1., 0.]);
+            mean.add(other);
+            assert!(mean.finish().is_none());
+        }
+        assert!(Centroid::new(2).finish().is_none());
+    }
 
     fn part<'a>(report: i64, text: &'a str, vector: &'a [f32]) -> Passage<'a> {
         Passage {

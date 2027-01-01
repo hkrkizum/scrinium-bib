@@ -119,7 +119,7 @@ pub(crate) fn brief(paper: &Reference) -> String {
 }
 
 // Avoid retaining the raw pages or overlapping fragment text outside one batch.
-const BATCH: usize = 128;
+use reference_storage::vectors::BATCH_LIMIT as BATCH;
 
 pub(super) fn visit(
     path: &Path,

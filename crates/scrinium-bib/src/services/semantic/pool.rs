@@ -142,6 +142,10 @@ impl Lease {
     }
 }
 impl Encoder for Lease {
+    fn park(self) {
+        Lease::park(self);
+    }
+
     fn encode(&mut self, texts: &[String], stop: &AtomicBool) -> Result<Vec<Vec<f32>>, String> {
         self.worker.encode(texts, stop)
     }

@@ -8,6 +8,7 @@ pub(crate) mod jobs;
 pub(crate) mod literal;
 mod model;
 pub(crate) mod native;
+mod overview;
 pub(crate) mod pdf;
 mod pool;
 mod rten;
@@ -20,14 +21,14 @@ pub(crate) use self::{
     index::cached_features,
     index::{
         Change, Cleanup, Probe, Settings, active, change, generation, inspect, install, prepare,
-        settings,
     },
     model::Model,
+    overview::settings,
 };
 pub(crate) use reference_application::pdf::{PDF_INDEX_REVISION, PdfHit, PdfSource, PdfState};
 use reference_domain::{
     ReferenceId,
-    discovery::{Method, Ranker},
+    discovery::{Centroid, Method, Ranker, unit_cosine},
 };
 use reference_storage::{SqliteStore, StorageError};
 use std::{
@@ -99,52 +100,48 @@ pub(crate) struct Output {
     pub reused: usize,
 }
 
-fn center(session: &mut Session<'_>, seeds: &[Item]) -> Result<Vec<f32>, String> {
-    let mut mean = vec![0.; session.profile.dimension];
-    session.scan(
-        seeds,
-        true,
-        |_, _| {},
-        |_, v| {
-            for (x, y) in mean.iter_mut().zip(v) {
-                *x += *y;
-            }
-        },
-    )?;
-    let norm = mean.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm <= 0. || !norm.is_finite() {
-        return Err("Invalid seed embeddings".into());
+fn optional_model<T>(
+    result: Result<T, String>,
+    method: Method,
+    stop: &AtomicBool,
+    fallback: &mut Option<Failure>,
+) -> Result<Option<T>, Failure> {
+    if stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
     }
-    for x in &mut mean {
-        *x /= norm;
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if method == Method::Hybrid => {
+            *fallback = Some(Failure::Model(error));
+            Ok(None)
+        }
+        Err(error) => Err(Failure::Model(error)),
     }
-    Ok(mean)
 }
 
-struct Dense<'a> {
-    session: Session<'a>,
+struct Dense<'a, E> {
+    session: Session<'a, E>,
     query: Vec<f32>,
     scores: Vec<Option<f64>>,
     reused: usize,
 }
 
-impl<'a> Dense<'a> {
+impl<'a, E: Encoder> Dense<'a, E> {
     fn new(
         path: &'a Path,
         model: &'a Model,
-        term: &str,
-        seeds: &[Item],
+        plan: &Plan,
         stop: &'a AtomicBool,
+        acquire: &'a index::Factory<'a, E>,
     ) -> Result<Self, String> {
-        let mut session = Session::open(path, model, stop)?;
-        let query = if seeds.is_empty() {
+        let mut session = Session::with_factory(path, model, stop, acquire)?;
+        let query = if plan.seeds.is_empty() {
             session
-                .worker
-                .encode(&[format!("{}{}", model.query_prefix, term)], stop)?
+                .encode(&[format!("{}{}", model.query_prefix, plan.term.trim())])?
                 .pop()
                 .ok_or("Empty query")?
         } else {
-            center(&mut session, seeds)?
+            Vec::new()
         };
         Ok(Self {
             session,
@@ -167,12 +164,7 @@ impl<'a> Dense<'a> {
             recommend,
             |n, _| progress(offset + n),
             |i, v| {
-                let dot = v
-                    .iter()
-                    .zip(&self.query)
-                    .map(|(x, y)| f64::from(*x) * f64::from(*y))
-                    .sum::<f64>();
-                self.scores[offset + i] = Some(dot.clamp(-1., 1.));
+                self.scores[offset + i] = unit_cosine(v, &self.query);
             },
         )?;
         self.reused += stats.reused;
@@ -459,25 +451,26 @@ pub(crate) fn run(
     plan: &Plan,
     ids: &[ReferenceId],
     stop: &AtomicBool,
-    mut progress: impl FnMut(usize, Option<usize>),
+    progress: impl FnMut(usize, Option<usize>),
 ) -> Result<Output, Failure> {
-    let mut seeds = Vec::new();
-    corpus::visit(path, Corpus::Brief, &plan.seeds, "", stop, 0, |batch| {
-        seeds.extend(batch);
-        Ok(())
-    })?;
-    let term = if seeds.is_empty() {
-        if plan.term.trim().is_empty() {
-            return Err(Failure::Empty);
-        }
-        plan.term.trim().to_owned()
-    } else {
-        seeds
-            .iter()
-            .map(|item| item.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+    run_with(path, plan, ids, stop, progress, &pool::Lease::acquire)
+}
+
+fn run_with<E: Encoder>(
+    path: &Path,
+    plan: &Plan,
+    ids: &[ReferenceId],
+    stop: &AtomicBool,
+    mut progress: impl FnMut(usize, Option<usize>),
+    acquire: &index::Factory<'_, E>,
+) -> Result<Output, Failure> {
+    if stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
+    let recommend = !plan.seeds.is_empty();
+    if !recommend && plan.term.trim().is_empty() {
+        return Err(Failure::Empty);
+    }
     let omit: std::collections::HashSet<_> = plan.seeds.iter().copied().collect();
     let ids: Vec<_> = ids
         .iter()
@@ -501,18 +494,52 @@ pub(crate) fn run(
         }
     };
     let width = model.as_ref().map_or(DEFAULT_WIDTH, index::width);
-    let mut dense = match model
-        .as_ref()
-        .map(|m| Dense::new(path, m, &term, &seeds, stop))
-        .transpose()
-    {
-        Ok(result) => result,
-        Err(error) if plan.method == Method::Hybrid => {
-            fallback = Some(Failure::Model(error));
-            None
-        }
-        Err(error) => return Err(Failure::Model(error)),
+    let mut dense = match &model {
+        Some(m) => optional_model(
+            Dense::new(path, m, plan, stop, acquire),
+            plan.method,
+            stop,
+            &mut fallback,
+        )?,
+        None => None,
     };
+    // Stream votes in the same bounded windows as ordinary corpus reads. Only
+    // the lexical query needs the complete concatenated text.
+    let mut term = String::new();
+    if recommend {
+        let mut center = Centroid::new(model.as_ref().map_or(0, |m| m.dimension));
+        corpus::visit(path, Corpus::Brief, &plan.seeds, "", stop, 0, |batch| {
+            if plan.method != Method::Semantic {
+                for item in &batch {
+                    if !term.is_empty() {
+                        term.push(' ');
+                    }
+                    term.push_str(&item.text);
+                }
+            }
+            if let Some(engine) = dense.as_mut() {
+                let votes = engine
+                    .session
+                    .scan(&batch, true, |_, _| {}, |_, v| center.add(v));
+                if optional_model(votes, plan.method, stop, &mut fallback)?.is_none() {
+                    dense = None;
+                }
+            }
+            Ok(())
+        })?;
+        if let Some(engine) = dense.as_mut() {
+            let query = center
+                .finish()
+                .ok_or_else(|| "Invalid seed embeddings".to_owned());
+            if let Some(vector) = optional_model(query, plan.method, stop, &mut fallback)? {
+                engine.query = vector;
+            } else {
+                dense = None;
+            }
+        }
+    } else {
+        term.push_str(plan.term.trim());
+    }
     let mut candidates = Candidates {
         ranker: Ranker::new(plan.method, &term),
         papers: Vec::new(),
@@ -525,14 +552,11 @@ pub(crate) fn run(
             .flatten(),
     );
     let files = corpus::visit(path, plan.source, &ids, &term, stop, width, |mut items| {
-        if let Some(engine) = &mut dense
-            && let Err(error) = engine.compare(&items, !seeds.is_empty(), |n| progress(n, total))
-        {
-            if plan.method != Method::Hybrid {
-                return Err(Failure::Model(error));
+        if let Some(engine) = &mut dense {
+            let result = engine.compare(&items, recommend, |n| progress(n, total));
+            if optional_model(result, plan.method, stop, &mut fallback)?.is_none() {
+                dense = None;
             }
-            fallback = Some(Failure::Model(error));
-            dense = None;
         }
         for item in &mut items {
             if !item.extra.is_empty() {
@@ -562,7 +586,7 @@ pub(crate) fn run(
     };
     let (scores, reused) = dense
         .map(|d| {
-            d.session.worker.park();
+            d.session.park();
             (d.scores, d.reused)
         })
         .unwrap_or_default();
