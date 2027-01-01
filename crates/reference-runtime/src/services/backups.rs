@@ -1,6 +1,7 @@
 //! Backup, recovery, retention and import protection without window state.
 pub mod history;
 mod rotation;
+pub mod schedule;
 use self::history::{Coverage, Generation, History, Integrity, Trigger, Verification};
 use crate::config::{self, BackupConfig};
 use reference_storage::StorageError;

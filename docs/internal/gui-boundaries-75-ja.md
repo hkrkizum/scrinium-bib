@@ -41,6 +41,7 @@ git grep -n -F background_spawn 60c0f3c -- 'crates/scrinium-bib/src/ui/*.rs' 'cr
 | `styles.rs`，`styles/detail.rs`，`styles/launcher.rs`，`styles/preflight.rs`，`styles/recommend.rs`，`styles/editing.rs`，`style_smoke.rs` | [formatting](../../crates/reference-runtime/src/services/operations/formatting.rs) の `load`，`Choice`，`Request::run` が対象を取得し，書式と見本を解決する。比較先の失敗で主結果を破棄しない。投稿前検査，推薦，個人用 CSL の比較，見本の一括検査も同じモジュールから呼べる |
 | `styles/writing/dialog.rs`，`guard.rs`，`transfer.rs` | [formatting::paper](../../crates/reference-runtime/src/services/operations/formatting/paper.rs) が引用リストの版，所属文献，書式を照合し，保存，転送前の比較，転送を行う。名前だけで同じリストと判断しない |
 | `styles/quarto.rs`，`styles/updates/panel.rs` | [formatting::quarto](../../crates/reference-runtime/src/services/operations/formatting/quarto.rs) の `Bibliography` が対象文献と書出し内容を一緒に保持する。重複 ID の版が異なれば中止する。出力後に自動更新の登録だけ失敗した場合は `Published::TrackingFailed` を返す。`Command::run` も更新結果と直後の一覧取得を分けて返す |
+| `backups.rs` のアイドル時の判定 | [backups::schedule](../../crates/reference-runtime/src/services/backups/schedule.rs) の `Schedule::poll` が入力時刻，実行中の操作，設定から要求を作る。`Request::run` の完了を `Schedule::finish` に渡すと，次の試行時刻と通知の要否が決まる。最初の再試行は 60 秒後，その後は最長 30 分まで待ち時間を倍にする |
 | `imports/presets.rs`，`imports/changes.rs`，`imports/profiles.rs`，`view/advanced/saved.rs`，`saved_views.rs` | [presets](../../crates/reference-runtime/src/services/operations/presets.rs) の `PROFILES`，`SEARCHES`，`VIEWS` から各ライブラリの定義を読む。`Snapshot::edit` は検証，競合検出，保存を行う。`Snapshot::open` は保存ビューの識別子と値を再照合し，最新のペイン幅や分類順を維持して列だけを復元する |
 
 ## 画面に残る処理と再利用時の注意

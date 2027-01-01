@@ -125,7 +125,7 @@ pub(crate) fn open_backup(db: PathBuf, cx: &mut Context<crate::ui::LibraryView>)
                     error: false,
                 };
                 cx.observe_global::<backups::IdleStatus>(|this, cx| {
-                    if cx.try_global::<backups::IdleStatus>() == Some(&backups::IdleStatus::Waiting)
+                    if cx.try_global::<backups::IdleStatus>() == Some(&backups::IdleStatus::WAITING)
                     {
                         this.refresh(cx);
                     }
