@@ -91,50 +91,52 @@ pub(crate) fn open_backup(db: PathBuf, cx: &mut Context<crate::ui::LibraryView>)
         window_min_size: Some(size(px(590.), px(475.))),
         ..crate::ui::window_options()
     };
-    let opening = crate::ui::dock::open(options, text("backup-title"), cx, move |window, cx| {
-        cx.new(|cx: &mut Context<Wizard>| {
-            let closing = cx.entity();
-            crate::ui::dock::guard(cx, move |_, cx| !closing.read(cx).busy);
-            crate::ui::dismiss::on_escape(window, cx, |this, window, cx| {
-                if !this.blocked(cx) {
-                    crate::ui::dock::close(window, cx);
-                }
-            });
-            let paths = LABELS.map(|label| {
-                let field = cx.new(|cx| InputState::new(window, cx).placeholder(text(label)));
-                cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        this.changed(cx);
+    let opening =
+        crate::ui::dock::open_form(options, text("backup-title"), cx, move |window, cx| {
+            cx.new(|cx: &mut Context<Wizard>| {
+                let closing = cx.entity();
+                crate::ui::dock::guard(cx, move |_, cx| !closing.read(cx).busy);
+                crate::ui::dismiss::on_escape(window, cx, |this, window, cx| {
+                    if !this.blocked(cx) {
+                        crate::ui::dock::close(window, cx);
                     }
+                });
+                let paths = LABELS.map(|label| {
+                    let field = cx.new(|cx| InputState::new(window, cx).placeholder(text(label)));
+                    cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            this.changed(cx);
+                        }
+                    })
+                    .detach();
+                    field
+                });
+                let mut this = Wizard {
+                    db,
+                    restoring: false,
+                    restore_guard: None,
+                    paths,
+                    relink: false,
+                    zip: config::app().is_ok_and(|a| a.backup.zip),
+                    preview: None,
+                    busy: false,
+                    status: None,
+                    loading: None,
+                    message: String::new(),
+                    error: false,
+                };
+                cx.observe_global::<backups::IdleStatus>(|this, cx| {
+                    if cx.try_global::<backups::IdleStatus>() == Some(&backups::IdleStatus::Waiting)
+                    {
+                        this.refresh(cx);
+                    }
+                    cx.notify();
                 })
                 .detach();
-                field
-            });
-            let mut this = Wizard {
-                db,
-                restoring: false,
-                restore_guard: None,
-                paths,
-                relink: false,
-                zip: config::app().is_ok_and(|a| a.backup.zip),
-                preview: None,
-                busy: false,
-                status: None,
-                loading: None,
-                message: String::new(),
-                error: false,
-            };
-            cx.observe_global::<backups::IdleStatus>(|this, cx| {
-                if cx.try_global::<backups::IdleStatus>() == Some(&backups::IdleStatus::Waiting) {
-                    this.refresh(cx);
-                }
-                cx.notify();
+                this.refresh(cx);
+                this
             })
-            .detach();
-            this.refresh(cx);
-            this
-        })
-    });
+        });
     crate::ui::feedback::observe_window(
         cx.weak_entity(),
         crate::policy::keymap::Action::Backup,

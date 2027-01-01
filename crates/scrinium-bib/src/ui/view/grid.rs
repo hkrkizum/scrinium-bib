@@ -216,6 +216,7 @@ impl LibraryView {
             .id("table-toolbar")
             .role(gpui::Role::Toolbar)
             .aria_label(label("toolbar-table"))
+            .flex_wrap()
             .gap_2()
             .px_2()
             .py_1()
@@ -266,29 +267,33 @@ impl LibraryView {
             .p_2()
             .gap_1()
             .child(
-                h_flex().gap_2().child(caption("pane-widths")).children(
-                    [
-                        crate::ui::layout::Side::Left,
-                        crate::ui::layout::Side::Right,
-                    ]
-                    .map(|side| {
-                        let width = self.pane_width(side, window);
-                        h_flex()
-                            .gap_1()
-                            .children([false, true].map(|wider| {
-                                Button::new(("pane", side as usize * 2 + wider as usize))
-                                    .small()
-                                    .outline()
-                                    .label(if wider { "+" } else { "-" })
-                                    .disabled(width <= crate::ui::layout::RAIL)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.step_pane(side, wider, window);
-                                        cx.notify();
-                                    }))
-                            }))
-                            .child(width.to_string())
-                    }),
-                ),
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(caption("pane-widths"))
+                    .children(
+                        [
+                            crate::ui::layout::Side::Left,
+                            crate::ui::layout::Side::Right,
+                        ]
+                        .map(|side| {
+                            let width = self.pane_width(side, window);
+                            h_flex()
+                                .gap_1()
+                                .children([false, true].map(|wider| {
+                                    Button::new(("pane", side as usize * 2 + wider as usize))
+                                        .small()
+                                        .outline()
+                                        .label(if wider { "+" } else { "-" })
+                                        .disabled(width <= crate::ui::layout::RAIL)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.step_pane(side, wider, window);
+                                            cx.notify();
+                                        }))
+                                }))
+                                .child(width.to_string())
+                        }),
+                    ),
             )
             .children(self.layout.columns.iter().enumerate().map(|(index, col)| {
                 h_flex()

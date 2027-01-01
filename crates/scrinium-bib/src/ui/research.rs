@@ -110,6 +110,30 @@ struct Desk {
     scroll: gpui::ScrollHandle,
 }
 
+#[derive(Clone, Copy)]
+struct ResearchPane {
+    origin: f32,
+    width: f32,
+}
+
+impl ResearchPane {
+    const MIN_WIDTH: f32 = 760.;
+    const DIVIDER: f32 = 7.;
+
+    fn compact(self) -> bool {
+        self.width < Self::MIN_WIDTH
+    }
+
+    fn fields(self, requested: f32) -> Option<f32> {
+        // Keep 485 pixels for the embedded PDF reader and its toolbar.
+        (!self.compact()).then(|| requested.clamp(245., self.width - 485. - Self::DIVIDER))
+    }
+
+    fn drag(self, x: f32) -> Option<f32> {
+        self.fields(self.origin + self.width - x)
+    }
+}
+
 enum Entry {
     Projects,
     Settings,
@@ -139,7 +163,7 @@ impl LibraryView {
                 size(px(1150.), px(750.)),
                 cx,
             ))),
-            window_min_size: Some(size(px(760.), px(510.))),
+            window_min_size: Some(size(px(ResearchPane::MIN_WIDTH), px(510.))),
             ..crate::ui::window_options()
         };
         let task = crate::ui::dock::open(options, t("title"), cx, move |window, cx| {

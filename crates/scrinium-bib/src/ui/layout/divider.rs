@@ -26,6 +26,10 @@ impl LibraryView {
         )
     }
 
+    pub(crate) fn list_visible(&self, window: &Window) -> bool {
+        !self.panes(window).replaces_list
+    }
+
     pub(crate) fn sidebar_visible(&self, window: &Window) -> bool {
         self.panes(window).sidebar
     }

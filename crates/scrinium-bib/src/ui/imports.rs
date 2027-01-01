@@ -88,7 +88,7 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
         window_min_size: Some(size(px(880.), px(580.))),
         ..crate::ui::window_options()
     };
-    let task = crate::ui::dock::open(options, label("import-title"), cx, move |window, cx| {
+    let task = crate::ui::dock::open_form(options, label("import-title"), cx, move |window, cx| {
         cx.new(|cx| ImportView::new(db, events, window, cx))
     });
     crate::ui::feedback::observe_window(

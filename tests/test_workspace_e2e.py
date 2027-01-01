@@ -9,6 +9,30 @@ def exercise_workspace(d):
         # The active tab has a navy bottom border across the entire tab.
         return min(d.pixels(90, 32, 38, 2)[::3]) < 16
 
+    def drag_tab(start, end):
+        # GPUI starts a drag once the pointer leaves the tab's press point.
+        # Move over the destination separately so that it receives a drop.
+        from test_library_e2e import xdo
+
+        window = d.window()
+        xdo("mousemove", "--window", window, str(start), "17")
+        xdo("mousedown", "1")
+        try:
+            xdo("mousemove", "--window", window, str(start + 16), "17")
+            xdo("sleep", "0.1", "mousemove", "--window", window, str(end), "17")
+        finally:
+            xdo("mouseup", "1")
+
+    def library_active(x):
+        return max(d.pixels(x + 12, 32, 30, 1)[::3]) < 16
+
+    def divider_at(x):
+        # The same separator must span the tab bar, toolbar, body and status bar.
+        line = d.pixels(x - 1, 0, 2, 884)
+        return line[:3] in (b"\xdc\xe3\xe8", b"\x00\x46\x8b") and line == line[:3] * (
+            884 * 2
+        )
+
     with d.start(path=d.db):
         library = d.window()
         visible("research entry", 64, 400)
@@ -27,9 +51,22 @@ def exercise_workspace(d):
         d.click(96, 17)
         d.wait("reactivated draft", active_editor)
         d.click(1405, 17)
-        visible("library beside draft", 64, 436)
+        d.wait("full-height group divider", lambda: divider_at(800))
+        visible("library tab in left group", 12, 9)
+        visible("draft tab in right group", 820, 9)
         visible("draft beside library", 1037, 130)
-        d.click(1503, 17)
+        d.drag(800, 720, 380)
+        d.wait("resized group divider", lambda: divider_at(720))
+        visible("draft follows its tab", 957, 130)
+        d.drag(720, 800, 380)
+        d.wait("restored group divider", lambda: divider_at(800))
+        drag_tab(35, 926)
+        d.wait("library active on the right", lambda: library_active(803))
+        visible("draft moved to left group", 236, 130)
+        drag_tab(840, 100)
+        d.wait("library active on the left", lambda: library_active(0))
+        visible("draft moved back to right group", 1037, 130)
+        d.click(1550, 17)
         d.wait("detached from library", lambda: d.window() != library)
         visible("restored draft", 236, 94)
         d.click(246, 100)

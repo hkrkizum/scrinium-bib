@@ -201,6 +201,7 @@ impl LibraryView {
             Find => {
                 if self.narrow(window) {
                     self.show_editor = false;
+                    self.layout.show_list();
                 }
                 self.search.update(cx, |field, cx| {
                     field.focus(window, cx);

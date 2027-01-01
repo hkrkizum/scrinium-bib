@@ -178,7 +178,9 @@ impl Manager {
 
 impl Render for Manager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let layout = Layout::new(f32::from(crate::ui::dock::width(window, cx)));
+        let layout = Layout::new(f32::from(
+            crate::ui::dock::pane_bounds(window, cx.entity_id(), cx).1,
+        ));
         if self.list_mode {
             return self.list_editor(layout, cx);
         }

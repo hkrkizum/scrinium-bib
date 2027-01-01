@@ -62,6 +62,7 @@ pub(crate) fn pin<T: Editor>(this: &T, cx: &Context<T>) -> Option<Button> {
                     view: view.into(),
                     title: label(T::TITLE).into(),
                     minimum: size(px(T::WIDTH), px(560.)),
+                    fixed_form: true,
                     guard: Some(Rc::new(move |_, cx| {
                         check.upgrade().is_none_or(|v| !v.read(cx).locked(cx))
                     })),
@@ -71,7 +72,7 @@ pub(crate) fn pin<T: Editor>(this: &T, cx: &Context<T>) -> Option<Button> {
                 desk.update(cx, |desk, cx| {
                     let i = desk.items.len();
                     desk.items.push(panel);
-                    desk.select(i, cx);
+                    desk.pin(i, cx);
                 });
             })),
     )

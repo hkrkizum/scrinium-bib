@@ -27,6 +27,8 @@ pub(super) struct Layout {
     column_drag: Option<ColumnResize>,
     left_collapsed: bool,
     right_collapsed: bool,
+    compact: bool,
+    compact_panel: Option<Side>,
     collection_order: Vec<i64>,
     tag_order: Vec<i64>,
 }
@@ -43,6 +45,7 @@ pub(super) enum Side {
 
 #[derive(Clone, Copy)]
 struct Panes {
+    replaces_list: bool,
     sidebar: bool,
     inspector: bool,
     left: u16,
@@ -116,6 +119,8 @@ impl Layout {
             path,
             left_collapsed: false,
             right_collapsed: false,
+            compact: false,
+            compact_panel: None,
             collection_order: Vec::new(),
             tag_order: Vec::new(),
         }
@@ -200,11 +205,37 @@ impl Layout {
         Ok(())
     }
 
-    // Shrinking a window must never overwrite preferences. A hidden panel
-    // reserves its rail, an open panel reserves its divider. Trash has no inspector.
+    // Shrinking a window must never overwrite preferences. At widths where the
+    // inspector and the list cannot coexist, both sides start as rails.
+    fn compact_group(viewport: f32) -> bool {
+        viewport < f32::from(TABLE_SPACE + MIN_RIGHT + DIVIDER + RAIL)
+    }
+
+    pub(super) fn fit_group(&mut self, viewport: f32) {
+        let compact = Self::compact_group(viewport);
+        if self.compact != compact {
+            self.compact = compact;
+            self.compact_panel = None;
+            self.drag = None;
+        }
+    }
+
+    pub(super) fn show_list(&mut self) {
+        self.compact_panel = None;
+    }
+
     fn panes(&self, viewport: f32, narrow: bool, editor: bool, trash: bool) -> Panes {
-        let sidebar = !self.left_collapsed && (trash || !narrow || !editor || self.right_collapsed);
-        let inspector = !self.right_collapsed && !trash && (!narrow || editor);
+        let (sidebar, inspector) = if Self::compact_group(viewport) {
+            (
+                self.compact_panel == Some(Side::Left),
+                !trash && self.compact_panel == Some(Side::Right),
+            )
+        } else {
+            (
+                !self.left_collapsed && (trash || !narrow || !editor || self.right_collapsed),
+                !self.right_collapsed && !trash && (!narrow || editor),
+            )
+        };
         let left_space = if sidebar { DIVIDER } else { RAIL };
         let right_space = if trash {
             0
@@ -214,6 +245,25 @@ impl Layout {
             RAIL
         };
         let budget = (viewport as u16).saturating_sub(TABLE_SPACE + left_space + right_space);
+        if (sidebar && budget < MIN_LEFT) || (inspector && budget < MIN_RIGHT) {
+            // Only one side can be open here. Its toolbar toggle returns to the list.
+            return Panes {
+                replaces_list: true,
+                sidebar,
+                inspector,
+                budget,
+                left: if sidebar {
+                    (viewport as u16).saturating_sub(right_space)
+                } else {
+                    RAIL
+                },
+                right: if inspector {
+                    (viewport as u16).saturating_sub(RAIL)
+                } else {
+                    right_space
+                },
+            };
+        }
         // Keep the opposite pane still during the gesture, even when its
         // preferred width is larger than the space available in this window.
         let preferred = |side, saved| match &self.drag {
@@ -222,6 +272,7 @@ impl Layout {
             None => saved,
         };
         let mut panes = Panes {
+            replaces_list: false,
             sidebar,
             inspector,
             budget,
@@ -238,6 +289,11 @@ impl Layout {
     }
 
     fn set_collapsed(&mut self, side: Side, collapsed: bool) -> io::Result<()> {
+        if self.compact {
+            self.compact_panel = (!collapsed).then_some(side);
+            self.drag = None;
+            return Ok(());
+        }
         let old = match side {
             Side::Left => &mut self.left_collapsed,
             Side::Right => &mut self.right_collapsed,
@@ -368,7 +424,7 @@ mod tests {
         assert_eq!(layout.panes(930., true, true, false).right, 428);
         assert_eq!(layout.panes(1110., false, false, false).right, 416);
         assert_eq!(layout.panes(1600., false, false, false).right, 800);
-        assert_eq!(layout.panes(300., true, true, false).right, 360);
+        assert_eq!(layout.panes(300., true, true, false).right, RAIL);
         Ok(())
     }
 
@@ -458,6 +514,50 @@ mod tests {
         layout.finish_resize(Some(1900.), preview)?;
         let layout = Layout::load(&db);
         assert_eq!((layout.left, layout.right), (638, 396));
+        Ok(())
+    }
+
+    #[test]
+    fn split_group_keeps_the_list_visible_until_a_rail_is_opened() {
+        let layout = Layout::defaults(Path::new("split"));
+        for viewport in [440., 600., 800.] {
+            for editor in [false, true] {
+                let panes = layout.panes(viewport, true, editor, false);
+                assert!(!panes.sidebar && !panes.inspector);
+                assert_eq!((panes.left, panes.right), (RAIL, RAIL));
+            }
+            let trash = layout.panes(viewport, true, false, true);
+            assert_eq!((trash.left, trash.right), (RAIL, 0));
+        }
+    }
+
+    #[test]
+    fn compact_rails_share_one_slot_and_leave_wide_preferences_untouched() -> io::Result<()> {
+        let mut layout = Layout::defaults(Path::new("split"));
+        layout.fit_group(440.);
+        for side in [Side::Left, Side::Right] {
+            layout.set_collapsed(side, false)?;
+            let pane = layout.panes(440., true, side == Side::Right, false);
+            assert!(pane.replaces_list);
+            assert_eq!(pane.left + pane.right, 440);
+            assert_eq!(pane.width(side), 440 - RAIL);
+        }
+        layout.show_list();
+        let list = layout.panes(440., true, true, false);
+        assert!(!list.replaces_list && !list.inspector);
+        layout.set_collapsed(Side::Right, false)?;
+        layout.set_collapsed(Side::Right, true)?;
+        let closed = layout.panes(440., true, true, false);
+        assert!(!closed.replaces_list && !closed.inspector);
+        layout.set_collapsed(Side::Left, false)?;
+        let wide_enough = layout.panes(800., true, false, false);
+        assert!(wide_enough.sidebar && !wide_enough.replaces_list);
+        assert!(wide_enough.left + DIVIDER + TABLE_SPACE + RAIL <= 800);
+        layout.fit_group(1200.);
+        let wide = layout.panes(1200., false, false, false);
+        assert!(wide.sidebar && wide.inspector && !wide.replaces_list);
+        layout.fit_group(440.);
+        assert!(!layout.panes(440., true, false, false).sidebar);
         Ok(())
     }
 

@@ -265,7 +265,7 @@ impl LibraryView {
             window_min_size: Some(size(px(770.), px(510.))),
             ..crate::ui::window_options()
         };
-        let task = crate::ui::dock::open(options, text("title"), cx, move |window, cx| {
+        let task = crate::ui::dock::open_form(options, text("title"), cx, move |window, cx| {
             cx.new(|cx: &mut Context<Dialog>| {
                 let closing = cx.entity();
                 crate::ui::dock::guard(cx, move |_, cx| closing.read(cx).state.is_some());

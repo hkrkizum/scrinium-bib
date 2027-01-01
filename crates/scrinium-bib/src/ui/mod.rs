@@ -301,7 +301,7 @@ struct LibraryView {
     verifying_index: bool,
     copying: usize,
     classification: Classification,
-    split: std::rc::Rc<std::cell::Cell<bool>>,
+    split: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     show_editor: bool,
     search: Entity<InputState>,
     page_input: Entity<InputState>,
@@ -572,12 +572,9 @@ impl LibraryView {
     }
 
     fn available_width(&self, window: &Window) -> gpui::Pixels {
-        let width = window.viewport_size().width;
-        if self.split.get() {
-            (width / 2.).max(px(930.))
-        } else {
-            width
-        }
+        self.split
+            .get()
+            .unwrap_or_else(|| window.viewport_size().width)
     }
 
     fn narrow(&self, window: &Window) -> bool {

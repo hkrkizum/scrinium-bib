@@ -45,6 +45,7 @@ impl LibraryView {
     pub(crate) fn style_menu(
         &self,
         detail: Option<ReferenceId>,
+        icons: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let view = cx.entity();
@@ -64,8 +65,16 @@ impl LibraryView {
         })
         .small()
         .outline()
-        .dropdown_caret(true)
-        .label(label("styles-menu"))
+        .dropdown_caret(!icons)
+        .map(|b| {
+            if icons {
+                b.icon(gpui_kit::assets::IconName::Copy)
+                    .tooltip(label("styles-menu"))
+                    .accessibility_label(label("styles-menu"))
+            } else {
+                b.label(label("styles-menu"))
+            }
+        })
         .dropdown_menu(move |mut menu, _, cx| {
             let main = view.read(cx);
             let enabled = !main.style_ids(detail).is_empty();
@@ -296,7 +305,7 @@ impl LibraryView {
             window_min_size: Some(size(px(840.), px(600.))),
             ..crate::ui::window_options()
         };
-        let opening = crate::ui::dock::open(
+        let opening = crate::ui::dock::open_form(
             options,
             label(if lists { "paper-open" } else { "style-manager" }),
             cx,

@@ -898,7 +898,7 @@ pub(super) fn open_for_library(
         window_min_size: Some(size(px(720.), px(455.))),
         ..crate::ui::window_options()
     };
-    let opening = crate::ui::dock::open(options, text("window"), cx, move |window, cx| {
+    let opening = crate::ui::dock::open_form(options, text("window"), cx, move |window, cx| {
         cx.new(|cx: &mut Context<Files>| {
             let closing = cx.entity();
             crate::ui::dock::guard(cx, move |_, cx| !closing.read(cx).busy);

@@ -29,6 +29,7 @@ struct Panel {
     guard: Option<Guard>,
     restore: Option<Restore>,
     minimum: gpui::Size<gpui::Pixels>,
+    fixed_form: bool,
 }
 struct Host {
     main: AnyWindowHandle,
@@ -40,7 +41,8 @@ struct Host {
 impl Global for Host {}
 
 pub(super) struct Workspace {
-    split: Rc<std::cell::Cell<bool>>,
+    split: Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    dragging: bool,
     library: WeakEntity<LibraryView>,
     tabs: Tabs,
     items: Vec<Panel>,
@@ -55,6 +57,7 @@ pub(super) fn main(
     let split = library.read(cx).split.clone();
     let desk = cx.new(|_| Workspace {
         split,
+        dragging: false,
         library: library.downgrade(),
         tabs: Tabs::default(),
         items: vec![Panel {
@@ -63,6 +66,7 @@ pub(super) fn main(
             guard: None,
             restore: None,
             minimum: size(px(930.), px(640.)),
+            fixed_form: false,
         }],
         pending: None,
     });
@@ -93,12 +97,25 @@ pub(super) fn is_main(window: &Window, cx: &App) -> bool {
         .is_some_and(|h| h.main.window_id() == window.window_handle().window_id())
 }
 
-pub(super) fn width(window: &Window, cx: &App) -> gpui::Pixels {
-    if is_main(window, cx) && workspace(cx).is_some_and(|d| d.read(cx).tabs.right.is_some()) {
-        window.viewport_size().width / 2.
-    } else {
-        window.viewport_size().width
+/// Return the editor origin and width in logical window coordinates.
+/// A floating window always owns its whole viewport.
+pub(super) fn pane_bounds(window: &Window, id: EntityId, cx: &App) -> (gpui::Pixels, gpui::Pixels) {
+    let width = window.viewport_size().width;
+    if is_main(window, cx)
+        && let Some(entity) = workspace(cx)
+    {
+        let desk = entity.read(cx);
+        if let Some(right) = desk.tabs.right {
+            let (a, b) = desk.tabs.widths(width.into());
+            if desk.items[right].view.entity_id() == id {
+                return (px(a + tabs::HANDLE), px(b));
+            }
+            if desk.items[desk.tabs.left].view.entity_id() == id {
+                return (px(0.), px(a));
+            }
+        }
     }
+    (px(0.), width)
 }
 
 pub(super) fn guard(cx: &mut App, check: impl Fn(&mut Window, &mut App) -> bool + 'static) {
@@ -115,6 +132,27 @@ pub(super) fn open<V: Render>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> Task<gpui::Result<(AnyWindowHandle, Entity<V>)>> {
+    open_panel(options, title, false, cx, build)
+}
+
+// Forms with fixed-width fields can scroll inside their editor. Neither the
+// group's tab strip nor the library participates in that scroll area.
+pub(super) fn open_form<V: Render>(
+    options: WindowOptions,
+    title: impl Into<String>,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Task<gpui::Result<(AnyWindowHandle, Entity<V>)>> {
+    open_panel(options, title, true, cx, build)
+}
+
+fn open_panel<V: Render>(
+    options: WindowOptions,
+    title: impl Into<String>,
+    fixed_form: bool,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Task<gpui::Result<(AnyWindowHandle, Entity<V>)>> {
     let title = title.into();
     let minimum = options.window_min_size.unwrap_or(size(px(670.), px(500.)));
     let task = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -126,6 +164,7 @@ pub(super) fn open<V: Render>(
             guard: cx.global_mut::<Host>().building.take(),
             restore: None,
             minimum,
+            fixed_form,
         };
         Popup::host(panel, window, cx)
     });
@@ -169,7 +208,7 @@ impl Popup {
             desk.update(cx, |desk, cx| {
                 let i = desk.items.len();
                 desk.items.push(item);
-                desk.select(i, cx);
+                desk.pin(i, cx);
             });
             w.activate_window();
             true
@@ -246,8 +285,11 @@ impl Workspace {
     fn index(&self, id: EntityId) -> Option<usize> {
         self.items.iter().position(|p| p.view.entity_id() == id)
     }
-    fn changed(&self, cx: &mut Context<Self>) {
-        self.split.set(self.tabs.right.is_some());
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.right.is_none() {
+            self.dragging = false;
+            self.split.set(None);
+        }
         let id = cx.global::<Host>().main.window_id();
         let hosts = &mut cx.global_mut::<Hosts>().0;
         for (i, panel) in self.items.iter().enumerate().skip(1) {
@@ -258,13 +300,17 @@ impl Workspace {
         }
         cx.notify();
     }
+    fn pin(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.tabs.pin(i);
+        self.changed(cx);
+    }
     fn select(&mut self, i: usize, cx: &mut Context<Self>) {
         self.tabs.select(i);
         self.changed(cx);
     }
     fn remove(&mut self, id: EntityId, cx: &mut Context<Self>) {
         if let Some(index) = self.index(id)
-            && self.tabs.remove(index)
+            && self.tabs.remove(index, self.items.len())
         {
             self.items.remove(index);
             self.changed(cx);
@@ -315,56 +361,96 @@ impl Workspace {
     }
 }
 
-impl Workspace {
-    fn pane(&self, index: usize, cx: &Context<Self>) -> impl IntoElement {
-        let item = &self.items[index];
-        let min = if self.tabs.right.is_some() {
-            item.minimum.width
-        } else {
-            px(0.)
-        };
-        let active = self.tabs.active == index;
+use gpui::{
+    CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Orientation, Role,
+    canvas,
+};
+use gpui_kit::assets::IconName;
+
+#[derive(Clone)]
+struct DraggedTab {
+    id: EntityId,
+    title: String,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .id(("dock-pane", item.view.entity_id()))
+            .bg(rgb(TINT))
+            .text_color(rgb(INK))
+            .px_3()
+            .py_1()
+            .max_w(px(240.))
+            .truncate()
+            .child(self.title.clone())
+    }
+}
+
+impl Workspace {
+    fn group(&self, index: usize, cx: &Context<Self>) -> impl IntoElement {
+        let item = &self.items[index];
+        let split = self.tabs.right.is_some();
+        let secondary = self.tabs.secondary(index);
+        // Clip both axes at the group boundary, including nested scroll views.
+        v_flex()
+            .id(("dock-pane", usize::from(secondary)))
+            .size_full()
             .min_w_0()
-            .flex_1()
-            .h_full()
-            .overflow_x_scroll()
-            .when(self.tabs.right.is_some(), |d| {
-                d.border_t_2()
-                    .border_color(rgb(if active { ACCENT } else { LINE }))
+            .min_h_0()
+            .overflow_hidden()
+            .when(self.items.len() > 1, |group| {
+                group.child(self.strip(index, cx))
             })
-            .capture_any_mouse_down(cx.listener(move |desk, _, _, cx| {
-                if desk.tabs.active != index {
-                    desk.select(index, cx);
-                }
-            }))
             .child(
                 div()
-                    .id("dock-dialog-body")
-                    .size_full()
-                    .min_w(min)
-                    .when(item.restore.is_some(), |d| {
-                        d.overflow_y_scroll().p_4().bg(rgb(0xffffff))
-                    })
-                    .child(item.view.clone()),
+                    .id(("dock-editor", item.view.entity_id()))
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .when(split && item.fixed_form, |body| body.overflow_x_scroll())
+                    .capture_any_mouse_down(cx.listener(move |desk, _, _, cx| {
+                        if desk.tabs.active != index {
+                            desk.select(index, cx);
+                        }
+                    }))
+                    .child(
+                        div()
+                            .id("dock-dialog-body")
+                            .size_full()
+                            .when(split && item.fixed_form, |d| d.min_w(item.minimum.width))
+                            .when(item.restore.is_some(), |d| {
+                                d.overflow_y_scroll().p_4().bg(rgb(0xffffff))
+                            })
+                            .child(item.view.clone()),
+                    ),
             )
     }
-    fn strip(&self, cx: &Context<Self>) -> impl IntoElement {
-        let mut tabs = h_flex()
+
+    fn strip(&self, visible: usize, cx: &Context<Self>) -> impl IntoElement {
+        let secondary = self.tabs.secondary(visible);
+        let single = self.tabs.right.is_none();
+        let mut strip = h_flex()
             .id("dock-tabs")
             .flex_1()
             .min_w_0()
             .overflow_x_scroll()
             .h_full();
         for (index, panel) in self.items.iter().enumerate() {
-            let active = self.tabs.active == index;
+            if self.tabs.secondary(index) != secondary {
+                continue;
+            }
             let title = if index == 0 {
                 label("dock-library").to_owned()
             } else {
                 panel.title.clone()
             };
-            tabs = tabs.child(
+            let dragged = DraggedTab {
+                id: panel.view.entity_id(),
+                title: title.clone(),
+            };
+            strip = strip.child(
                 div()
                     .id(("dock-tab", index))
                     .flex_shrink_0()
@@ -376,11 +462,19 @@ impl Workspace {
                     .max_w(px(230.))
                     .border_r_1()
                     .border_color(rgb(LINE))
-                    .when(active, |d| {
-                        d.bg(rgb(TINT)).border_b_2().border_color(rgb(ACCENT))
+                    .when(visible == index, |d| {
+                        let line = if self.tabs.active == index {
+                            ACCENT
+                        } else {
+                            LINE
+                        };
+                        d.bg(rgb(TINT)).border_b_2().border_color(rgb(line))
                     })
                     .hover(|d| d.bg(rgb(TINT)))
                     .child(div().truncate().child(title))
+                    .when(!single, |d| {
+                        d.on_drag(dragged, |tab, _, _, cx| cx.new(|_| tab.clone()))
+                    })
                     .on_click(cx.listener(move |desk, _, w, cx| {
                         if !modal(w, cx) {
                             w.blur(cx);
@@ -389,54 +483,89 @@ impl Workspace {
                     })),
             );
         }
-        let single = self.tabs.right.is_none();
         h_flex()
+            .id(("dock-strip", usize::from(secondary)))
             .h(px(34.))
             .flex_shrink_0()
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .text_sm()
             .text_color(rgb(INK))
             .bg(rgb(HOVER))
             .border_b_1()
             .border_color(rgb(LINE))
             .pr_1()
-            .child(tabs)
+            .when(!single, |bar| {
+                bar.drag_over::<DraggedTab>(|style, _, _, _| style.bg(rgb(TINT)))
+                    .on_drop(cx.listener(move |desk, tab: &DraggedTab, w, cx| {
+                        if let Some(i) = desk.index(tab.id)
+                            && desk.tabs.secondary(i) != secondary
+                        {
+                            desk.move_tab(i, w, cx);
+                        }
+                    }))
+            })
+            .child(strip)
+            .when(!single, |bar| {
+                bar.child(
+                    Button::new("dock-move")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ArrowLeftRight)
+                        .tooltip(label("dock-move"))
+                        .accessibility_label(label("dock-move"))
+                        .on_click(cx.listener(move |desk, _, w, cx| desk.move_tab(visible, w, cx))),
+                )
+            })
             .child(
                 Button::new("dock-split")
                     .small()
                     .ghost()
                     .label(label(if single { "dock-split" } else { "dock-single" }))
-                    .on_click(cx.listener(|desk, _, w, cx| {
-                        if !modal(w, cx) {
+                    .on_click(cx.listener(move |desk, _, w, cx| {
+                        if !modal(w, cx) && desk.pending.is_none() {
+                            w.blur(cx);
+                            desk.tabs.select(visible);
                             desk.tabs.split(desk.items.len());
                             desk.changed(cx);
                         }
                     })),
             )
-            .when(self.tabs.active != 0, |d| {
+            .when(visible != 0, |d| {
+                let key = if self.items[visible].restore.is_some() {
+                    "dock-restore"
+                } else {
+                    "dock-float"
+                };
                 d.child(
                     Button::new("dock-float")
                         .small()
                         .ghost()
-                        .label(label(if self.items[self.tabs.active].restore.is_some() {
-                            "dock-restore"
-                        } else {
-                            "dock-float"
-                        }))
-                        .on_click(cx.listener(|desk, _, w, cx| desk.detach(w, cx))),
+                        .when(single, |button| button.label(label(key)))
+                        .when(!single, |button| {
+                            button
+                                .icon(IconName::ExternalLink)
+                                .tooltip(label(key))
+                                .accessibility_label(label(key))
+                        })
+                        .on_click(cx.listener(move |desk, _, w, cx| {
+                            desk.select(visible, cx);
+                            desk.detach(w, cx);
+                        })),
                 )
                 .child(
                     Button::new("dock-close")
                         .small()
                         .ghost()
-                        .icon(gpui_kit::assets::IconName::X)
+                        .icon(IconName::X)
                         .accessibility_label(label("dock-close"))
                         .tooltip(label("dock-close"))
-                        .on_click(cx.listener(|desk, _, w, cx| {
+                        .on_click(cx.listener(move |desk, _, w, cx| {
                             if desk.pending.is_some() || modal(w, cx) {
                                 return;
                             }
-                            let item = &desk.items[desk.tabs.active];
+                            let item = &desk.items[visible];
                             if item.guard.as_ref().is_none_or(|guard| guard(w, cx)) {
                                 desk.remove(item.view.entity_id(), cx);
                             }
@@ -444,22 +573,112 @@ impl Workspace {
                 )
             })
     }
-}
-impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .when(self.items.len() > 1, |d| d.child(self.strip(cx)))
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.pane(self.tabs.left, cx))
-                    .when_some(self.tabs.right, |d, i| {
-                        d.child(div().w(px(2.)).h_full().bg(rgb(LINE)))
-                            .child(self.pane(i, cx))
-                    }),
+
+    fn move_tab(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pending.is_none() && !modal(w, cx) {
+            w.blur(cx);
+            self.tabs.move_across(index, self.items.len());
+            self.changed(cx);
+        }
+    }
+
+    fn divider(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .id("dock-divider")
+            .role(Role::Splitter)
+            .aria_orientation(Orientation::Vertical)
+            .aria_label(label("dock-resize"))
+            .h_full()
+            .w(px(tabs::HANDLE))
+            .flex_shrink_0()
+            .bg(rgb(LINE))
+            .cursor_col_resize()
+            .hover(|d| d.bg(rgb(ACCENT)))
+            .when(self.dragging, |d| d.bg(rgb(ACCENT)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|desk, event: &MouseDownEvent, w, cx| {
+                    if event.click_count == 2 {
+                        desk.dragging = false;
+                        desk.tabs.reset();
+                    } else {
+                        desk.dragging = true;
+                    }
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
             )
+    }
+
+    fn stop_resize(&mut self, event: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.dragging && event.button == MouseButton::Left {
+            self.tabs
+                .resize(w.viewport_size().width.into(), event.position.x.into());
+            self.dragging = false;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = w.viewport_size().width;
+        let mut root = h_flex()
+            .size_full()
+            .min_w_0()
+            .overflow_hidden()
+            .capture_any_mouse_up(cx.listener(Self::stop_resize))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::stop_resize));
+        if let Some(right) = self.tabs.right {
+            let (a, b) = self.tabs.widths(width.into());
+            self.split
+                .set(Some(px(if self.tabs.secondary(0) { b } else { a })));
+            let group = |index, width| {
+                div()
+                    .w(px(width))
+                    .h_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .child(self.group(index, cx))
+            };
+            root = root
+                .child(group(self.tabs.left, a))
+                .child(self.divider(cx))
+                .child(group(right, b));
+        } else {
+            self.split.set(None);
+            root = root.child(self.group(self.tabs.left, cx));
+        }
+        if self.dragging {
+            let update = cx.listener(|desk, event: &MouseMoveEvent, w, cx| {
+                if desk.dragging {
+                    if event.dragging() {
+                        desk.tabs
+                            .resize(w.viewport_size().width.into(), event.position.x.into());
+                    } else {
+                        desk.dragging = false;
+                    }
+                    cx.notify();
+                }
+            });
+            root = root.child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, w, _| {
+                        w.set_window_cursor_style(CursorStyle::ResizeColumn);
+                        w.on_mouse_event(move |event: &MouseMoveEvent, phase, w, cx| {
+                            if phase.capture() {
+                                update(event, w, cx);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0(),
+            );
+        }
+        root
     }
 }

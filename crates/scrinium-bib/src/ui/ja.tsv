@@ -392,5 +392,7 @@ dock-pin	タブに移す
 dock-float	別ウィンドウに戻す
 dock-split	左右に分割
 dock-single	分割を解除
+dock-move	反対側のグループへ移動
+dock-resize	左右の幅を変更（ダブルクリックで等幅）
 dock-close	タブを閉じる
 dock-restore	ダイアログに戻す

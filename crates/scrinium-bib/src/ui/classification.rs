@@ -55,6 +55,7 @@ impl LibraryView {
         }
         self.query.scope = scope;
         if self.classification.form.is_none() {
+            self.layout.show_list();
             self.classification.feedback = None;
         }
         self.load(0, cx);
