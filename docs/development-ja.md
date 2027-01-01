@@ -4,13 +4,13 @@
 
 [開発環境](#linuxwsl2-で開発を始める) · [プルリクエスト](#変更を提出する) · [画面試験](#実際のウィンドウで一連の操作を検査する) · [原稿の検証](#原稿ファイルを検証する) · [ビルド](#linux-と-windows-の-x64-版をビルドする)
 
-Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で保存した原稿を読み取ります。原稿の整形とプレビューに Word，LibreOffice，専用のアドインは不要です。Rust のコードは [crates/](../crates/) に集め，[用途ごとに 5 つの Cargo ワークスペース](#本体の構成とテスト)に分けています。
+Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で保存した原稿を読み取ります。原稿の整形とプレビューに Word，LibreOffice，専用のアドインは不要です。Rust のコードは [crates/](../crates/) に集め，[用途ごとに 6 つの Cargo ワークスペース](#本体の構成とテスト)に分けています。
 
 | 目的 | Nix のシェル | 主なコマンド |
 | --- | --- | --- |
 | 本体のテスト，依存方向の検査と監査 | `default` または `desktop` | `mise run QA-full` |
 | 全ワークスペースの Clippy 検査 | `desktop` | `mise run lint:rust` |
-| DOCX・PDF の比較ツールを検査する | `desktop` | `mise run compare:check` |
+| DOCX・PDF・推論の比較ツールを検査する | `desktop` | `mise run compare:check` |
 | アプリを起動する | `desktop` | `mise run library` |
 | GUI と PDF の検査，仮想画面での操作試験 | `desktop` | `mise run library:check`，`mise run library:e2e` |
 | 配布用のアーカイブをビルドして検査する | `cross` に自動で切り替え | `mise run dist:linux`，`mise run dist:windows` |
@@ -98,7 +98,7 @@ mise run library:e2e
 | --- | --- | --- |
 | `docs` | README，マニュアル，画面例，練習用ファイル | 文書の表記，リンク，画像，引用例，検査範囲の回帰テスト。Nix は起動しません |
 | `core` | CLI の Rust コード，ドメイン・ストレージ・取込・引用などの結合テスト | `mise run QA-full`。文書検査，Clippy，nextest，Mille と cargo-bylaw による依存方向の検査，依存関係の監査を含みます |
-| `compare` | DOCX・PDF の比較ツール | `core` に加え `compare:check`。デスクトップ版のビルドや画面操作は省略します |
+| `compare` | DOCX・PDF・推論の比較ツール | `core` に加え `compare:check`。デスクトップ版のビルドや画面操作は省略します |
 | `desktop` | GUI から使う共通コード，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `compare` に加え Quarto の書誌出力検査，`library:check` と `library:e2e` |
 | `full` | ビルド設定，依存関係，CI，OS 別の処理を含むアプリのソース，分類できない変更 | `desktop` に加え [Linux・Windows の配布と起動の検査](distribution-ja.md#リリースを公開する) |
 
@@ -152,8 +152,11 @@ mise run PR
 | [reference-pdf](../crates/reference-pdf/Cargo.toml) | Hayro による PDF 閲覧と検索 | `mise run pdf:check`。デスクトップの検査にも含みます |
 | [docx-compare](../crates/docx-compare/Cargo.toml) | DOCX 出力の比較 | `mise run compare:check` |
 | [pdf-compare](../crates/pdf-compare/Cargo.toml) | Hayro と PDFium の描画・テキスト比較 | `mise run compare:check` |
+| [inference-compare](../crates/inference-compare/Cargo.toml) | E5 の推論エンジンとトークナイザーの比較 | `mise run compare:check` |
 
-`compare:check` は両ツールの全ターゲットに Clippy をかけ，PDF 比較の Rust テストと両ツールの Python テストを実行します。デスクトップ用シェルには画像比較に使う NumPy が含まれます。Word の起動や PDFium のダウンロードは不要です。実際の比較実験は [DOCX](internal/docx-25-results-ja.md) と [PDF](internal/pdf-17/README.md) の手順を参照してください。
+`compare:check` は三つの比較ツールの全ターゲットに Clippy をかけます。Rust のテストは PDF と推論，Python のテストは DOCX と PDF で実行します。デスクトップ用シェルには画像比較に使う NumPy が含まれます。通常の検査に Word，PDFium，学習済みモデルや実論文は不要です。
+
+実際の比較実験は [DOCX](internal/docx-25-results-ja.md)，[PDF](internal/pdf-17/README.md)，[推論エンジン](internal/probes/inference64/README.md)の手順を参照してください。推論の比較用クレートは既定で RTen を使います。実験用の GPU 構成はデスクトップ版には含めていません。
 
 本体，GUI，PDF レンダラーは[配布版の番号を共有](distribution-ja.md#検証済みのコミットにタグを付ける)します。比較ツールを含めて各ワークスペースの `Cargo.lock` をコミットします。共通ライブラリの依存を変更したら，そのライブラリを使うワークスペースでもロックファイルを更新してください。
 
@@ -191,7 +194,7 @@ cargo test --locked --workspace --doc
 
 1. [ルートの Mille 設定](../mille.toml)でクレート間の依存先を，[クレート別の設定](../crates/scrinium-bib/mille.toml)で内部の依存先を制限します。[構文検査](../crates/scrinium-bib/tests/architecture.rs)も同じ設定を使い，グループ化したインポート，`crate::` や `super::` から始まる参照，実行環境では無効な条件付きコードを確認します。`ui` 直下の機能同士については，明示したモジュール参照の循環も検出します。
 2. 既定の機能を無効にしてモデルのテストを実行します。画面への依存を追加すると，この構成ではコンパイルできません。
-3. [検査プログラム](../tests/architecture.py)で本体，PDF 描画，二つの比較ツールの各ワークスペースに対し cargo-bylaw を実行します。公開範囲の指定や再公開しか根拠がない参照を除き，モジュール間の循環と各クレート内の依存方向を検査します。同じ層の中の循環も対象です。
+3. [検査プログラム](../tests/architecture.py)で本体，PDF 描画，三つの比較ツールの各ワークスペースに対し cargo-bylaw を実行します。公開範囲の指定や再公開しか根拠がない参照を除き，モジュール間の循環と各クレート内の依存方向を検査します。同じ層の中の循環も対象です。
 4. デスクトップ版では cargo-bylaw で [モデル単独](../bylaw.toml)と [GUI を有効にした構成](../bylaw-desktop.toml)の名前を解決し，モデル内の循環，画面への逆依存，層をまたぐ循環を検査します。解析が不完全な場合も失敗します。別のファイルで実装した同じ型のメソッド間の呼び出しまで，すべての循環を検出できるわけではありません。
 
 [デスクトップ用シェル](../flake.nix)に [cargo-bylaw v0.1.1](https://github.com/danielgerlag/cargo-bylaw/tree/v0.1.1) が含まれます。[Nix のパッケージ定義](../nix/cargo-bylaw.nix)でソースと依存関係のハッシュを固定し，アプリと同じ Rust ツールチェーンでビルドします。初回は時間がかかります。次回からは Nix ストアの成果物を再利用します。GitHub Actions も既存のデスクトップ用 Nix キャッシュを使います。配布物には含めません。
@@ -214,7 +217,7 @@ cargo test --locked --workspace --doc
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
 | `mise run QA` | 全ワークスペースの書式，Mille，本体の Clippy，スクリプト，配布計画を検査。自動修正は行わない |
 | `mise run lint:coverage` | Rust ファイルのレイヤー割り当てと Cargo の依存宣言を検査 |
-| `mise run lint:rust` | デスクトップ用シェルで全 5 ワークスペースの Clippy を実行。描画診断単独のビルド構成も検査 |
+| `mise run lint:rust` | デスクトップ用シェルで全 6 ワークスペースの Clippy を実行。描画診断単独のビルド構成も検査 |
 | `mise run version:check` | 本体，配布設定，各ワークスペースの版番号を読み取り専用で検査 |
 | `mise run check` | 環境確認，整形検査，Clippy，Mille，設定の検査，本体のテストと依存ポリシーの確認 |
 | `cargo nextest run --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
@@ -232,6 +235,12 @@ cargo test --locked --workspace --doc
 操作や配布方法を変えたときは，[README](../README.md) と [マニュアル一覧](README.md) の該当する手順から，変更後の画面にたどり着けるか確認します。同じ版の文書には相対リンクを使い，廃止した機能の説明には当時のタグを指定します。[設計と試験の記録](internal/README.md)には検証時点の条件と結果を残します。
 
 画面例には架空の文献，原稿，保存先を使います。[画面試験](#実際のウィンドウで一連の操作を検査する)と同じく，普段使うライブラリと設定から分けてください。[画像フォルダー](images)に保存し，操作の結果が伝わる代替テキストを付けます。
+
+v0.13.0 の画面例は，公開した Linux 版を日本語で起動し，[仮想画面と一時ホーム](../tests/test_library_e2e.py)で撮影しました。撮り直すときは，次の点を確認してください。
+
+1. [配布ファイルの照合](distribution-ja.md#linux)を済ませ，画面と説明で同じ版を使います。ライブラリ，設定，クリップボードは試験用に分けます。
+2. [入門手順](getting-started-ja.md)で文献を登録し，その場で発行された ID を原稿にコピーします。文献名，件数，選択中のタブ，ダイアログの決定ボタンを画像と照合します。
+3. 文書内で参照する画像を更新し，個人名や実際の保存場所が写っていないことを確認します。`python3 -B tests/test_documentation.py` でリンク，画像形式，見本の引用を検査し，`mise run QA` で表記を確認します。
 
 ### yomiyasu で文書を検査する
 
@@ -291,6 +300,10 @@ Build を手動で起動し，`compare_e2e` を有効にすると，同じラン
 | シナリオ | 確認すること |
 | --- | --- |
 | [登録と検索](../tests/test_library_e2e.py) | 架空の文献を 2 件登録し，アプリを終了します。再起動後にそれぞれの表題で検索し，コピーした引用キーと照合します。 |
+| [研究プロジェクト](../tests/test_research_e2e.py) | 文献の参加，採否，独自項目の追加と表・ボード・比較表の値を確認します。 |
+| [PDF 本文と根拠](../tests/test_extraction_e2e.py) | 本文の検索から該当ページに移動し，値と引用箇所を保存します。PDF 差し替え後の再確認も試します。 |
+| [選別](../tests/test_review_e2e.py)・[測定値とバイアス](../tests/test_appraisal_e2e.py) | 重複と PRISMA 集計，群別の測定値と評価の記録を確認します。 |
+| [検索と推薦](../tests/test_discovery_e2e.py)・[研究分析](../tests/test_analysis_e2e.py) | 検索範囲の切り替え，分析結果とテーマの保存を確認します。 |
 | [保存ビュー](../tests/test_views_e2e.py) | 表題列の幅変更と並べ替えを区別し，逆順と Ctrl+0 を試します。PDF 条件と並び順を保存して再起動後の結果を確かめます。 |
 | [文献詳細の出力](../tests/test_output_e2e.py) | NLM と APA の本文引用と参考文献をコピーして照合します。行を続けて選んだときの表示と右クリックでのタブ切り替えも確認します。 |
 | [サイドバー](../tests/test_sidebar_e2e.py) | タグの作成，割り当て，改名，移動と名前順への復帰を試します。再起動後に折りたたんだ状態でも順番を確認します。 |

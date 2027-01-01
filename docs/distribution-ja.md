@@ -12,9 +12,11 @@
 | [Windows 11 x64・単体版](#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
 | [Ubuntu 22.04・24.04 x64](#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
-**v0.11.2 以前の Windows 版は ZIP のみです。** 初回起動で「ライブラリを選択」が開いたら，[はじめての Scrinium Bib](getting-started-ja.md#ライブラリを作る) に進みます。
+初回起動で「ライブラリを選択」が開いたら，[はじめての Scrinium Bib](getting-started-ja.md#ライブラリを作る) に進みます。
 
 [v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 以降は [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
+
+文献管理，研究ノート，PDF 本文の語句検索と BM25 は配布版だけで利用できます。意味検索と統合検索を使う場合は，[検索モデルの設定](research-ja.md#モデルを設定する)を参照してください。標準の RTen は本体に含まれます。モデルとトークナイザーは別途入手します。
 
 ZIP または tar.gz を展開した場合は実行ファイル 1 個を移して使えます。PDF ビューア，原稿プレビュー，標準の引用スタイルと言語データを内蔵しています。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で変更できます。
 

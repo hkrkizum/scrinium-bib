@@ -4,6 +4,8 @@
 
 ## 研究プロジェクトと文献分析
 
+[v0.13.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.13.0) で研究プロジェクト，PDF 全文索引，レビューと文献分析を公開しました。現行の[操作手順](../research-ja.md)と[依存方向](../architecture-ja.md#研究プロジェクトの判定と共有文献)を先に参照してください。下記は各段階での記録です。意味検索の初回設定には RTen INT8 を採用し，ONNX Runtime と Candle も選べます。
+
 - [要求仕様書 草案 1.0](research-requirements-ja.md) · [現行実装との対応と開発計画](research-plan-ja.md)
 - [最初の実装と検証結果](research-results-ja.md) · [DB と復旧](research-db-ja.md) · [PDF の原文と位置](research-pdf-ja.md) · [日英検索と CPU 推論](research-search-ja.md)
 - [段階 1B・1C の実装と試験](research-1bc-results-ja.md) · [段階 2 の PDF 全文索引と根拠の確認](research-2-results-ja.md) · [段階 3 の二段階選別と PRISMA](research-3-results-ja.md) · [研究プロジェクトの操作](../research-ja.md)
