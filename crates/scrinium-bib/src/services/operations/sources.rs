@@ -9,11 +9,11 @@ use crate::services::word_documents::{
 };
 use reference_storage::SqliteStore;
 use reference_word::protocol::Work;
-use std::time::SystemTime;
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
+use std::{sync::Arc, time::SystemTime};
 
 /// Keep an open panel attached to the same project after a destination switch.
 #[derive(Clone)]
@@ -23,6 +23,14 @@ pub(crate) struct Target {
     pub(crate) path: PathBuf,
     identity: String,
     pub(crate) dictionary: PathBuf,
+}
+
+fn project_error(error: &'static str) -> Failure {
+    if error == projects::BUSY {
+        Failure::Label(projects::BUSY)
+    } else {
+        Failure::Label("project-unavailable")
+    }
 }
 
 impl Target {
@@ -42,8 +50,8 @@ impl Target {
     }
 
     pub(crate) fn current(&self) -> Result<Project> {
-        let project = projects::load(&self.db)
-            .map_err(|_| Failure::Label("project-unavailable"))?
+        let project = projects::published(&self.db)
+            .map_err(project_error)?
             .projects
             .into_iter()
             .find(|p| {
@@ -197,15 +205,30 @@ impl LibraryStamp {
 pub(crate) struct Observation {
     pub(crate) file: Stamp,
     pub(crate) catalog: Option<Stamp>,
-    pub(crate) project: Option<crate::services::publishing::projects::Project>,
+    pub(crate) project: Option<Arc<Project>>,
+    publication: Option<(PathBuf, Stamp)>,
     pub(crate) library: Option<LibraryStamp>,
 }
 
 impl Observation {
-    pub(crate) fn read(path: &Path, target: Option<&Target>) -> std::result::Result<Self, Failure> {
+    fn read(path: &Path, target: Option<&Target>, previous: Option<&Self>) -> Result<Self> {
         let file = stamp(path)?;
-        let project = target.map(Target::current).transpose()?;
         let library = target.map(LibraryStamp::read).transpose()?;
+        let publication = target
+            .map(|t| {
+                let file = projects::published_file(t.database()).map_err(project_error)?;
+                let metadata = stamp(&file)?;
+                Ok::<_, Failure>((file, metadata))
+            })
+            .transpose()?;
+        // The watcher's periodic verification never supplies a previous snapshot.
+        let project = if let Some(old) =
+            previous.filter(|old| old.publication == publication && old.library == library)
+        {
+            old.project.clone()
+        } else {
+            target.map(Target::current).transpose()?.map(Arc::new)
+        };
         Ok(Self {
             file,
             catalog: stamp(
@@ -215,9 +238,45 @@ impl Observation {
             )
             .ok(),
             project,
+            publication,
             library,
         })
     }
+}
+
+/// One headless read attempt. Capture all inputs on both sides of rendering.
+/// A watcher hint may skip parsing; it never grants permission to publish.
+pub(crate) fn inspect_latest(
+    path: &Path,
+    target: Option<&Target>,
+    rendering: Rendering<'_>,
+    baseline: Option<&Observation>,
+    verify: bool,
+    snapshot: Option<&Preview>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<(Observation, Result<Preview>)>> {
+    if cancelled() {
+        return Ok(None);
+    }
+    let before = Observation::read(path, target, if verify { None } else { baseline })?;
+    if Some(&before) == baseline && (!verify || snapshot.is_some_and(Preview::source_current)) {
+        return Ok(None);
+    }
+    if cancelled() {
+        return Ok(None);
+    }
+    let loaded = if let Some((target, project)) = target.zip(before.project.as_deref()) {
+        target.inspect(project, rendering)
+    } else {
+        crate::services::word_documents::inspect(path, rendering)
+    };
+    if cancelled() {
+        return Ok(None);
+    }
+    if Observation::read(path, target, None)? != before {
+        return Err(Failure::Document(reference_word_docx::Error::Changed));
+    }
+    Ok(Some((before, loaded)))
 }
 
 pub(crate) fn stamp(path: &Path) -> std::result::Result<Stamp, Failure> {

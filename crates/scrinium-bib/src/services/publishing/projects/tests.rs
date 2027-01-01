@@ -605,3 +605,19 @@ fn recording_and_repair_share_the_same_verified_public_ids() -> Test {
     assert!(project.verified_references(db).is_err());
     Ok(())
 }
+
+#[test]
+fn committed_projects_are_readable_during_writes_without_replaying_recovery() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let path = dir.path().join("refs.json");
+    store.create("Paper", &path, Format::CslJson)?;
+    let expected = store.publish("Paper", &[a])?.catalog;
+    let _lock = store.lock()?;
+    assert_eq!(store.published()?, expected);
+    let pending = store.catalog_path()?.with_extension("pending");
+    fs::write(&pending, b"interrupted publication")?;
+    assert_eq!(store.published(), Err(BUSY));
+    assert_eq!(fs::read(pending)?, b"interrupted publication");
+    Ok(())
+}

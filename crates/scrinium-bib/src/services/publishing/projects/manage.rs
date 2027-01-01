@@ -1,5 +1,5 @@
 //! A review is valid for one project revision and one exact output.
-use super::super::EXTERNAL;
+use super::super::destination::EXTERNAL;
 use super::*;
 
 /// Requested membership change in the displayed project.

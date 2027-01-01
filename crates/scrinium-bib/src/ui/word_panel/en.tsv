@@ -73,6 +73,7 @@ no-source	Missing source
 many-sources	Duplicate tag
 unowned	Unmanaged source
 changed-source	Metadata mismatch
+project-publishing	A bibliography update is pending. If it persists, reopen the project list to recover the update.
 project-unavailable	Cannot verify the project or original library. Reopen this project from the library.
 project-changed	Project or references changed. Reload and review the formatting.
 draft-empty	No placeholders match the selected syntax. Check Active project → Citation placeholders, paste a citation from “Copy citation” and save.

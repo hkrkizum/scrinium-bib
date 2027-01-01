@@ -8,14 +8,16 @@ mod find;
 mod live;
 mod pages;
 mod reading;
-use crate::services::operations::sources::{Observation, Target, stamp};
+use crate::services::operations::sources::{Observation, Target, inspect_latest, stamp};
 mod state;
 mod view;
 mod watch;
 mod zoom;
 
 use self::state::{Mode, Session, Trigger};
-use crate::services::word_documents::{Failure, Output, Preview, Rendering, inspect, styles};
+#[cfg(debug_assertions)]
+use crate::services::word_documents::inspect;
+use crate::services::word_documents::{Failure, Output, Preview, Rendering, styles};
 use gpui::{
     App, Bounds, Context, Entity, PathPromptOptions, SharedString, Window, WindowBounds,
     WindowOptions, prelude::*, px, size,
@@ -496,33 +498,25 @@ impl Panel {
         let task = cx.background_spawn(async move {
             let cancelled = || cancel.load(std::sync::atomic::Ordering::Acquire);
             let load = || {
-                if cancelled() {
-                    return Ok(None);
-                }
-                let before = Observation::read(&path, target.as_ref())?;
-                if Some(&before) == baseline.as_ref()
-                    && (!verify || snapshot.as_ref().is_some_and(|p| p.source_current()))
-                {
-                    return Ok(None);
-                }
-                if cancelled() {
-                    return Ok(None);
-                }
-                let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.as_ref()) {
-                    t.inspect(p, rendering(&style, &locale))
-                } else {
-                    inspect(&path, rendering(&style, &locale))
-                };
-                if cancelled() {
-                    return Ok(None);
-                }
-                if Observation::read(&path, target.as_ref())? != before {
-                    return Err(Failure::Document(reference_word_docx::Error::Changed));
-                }
-                Ok(Some((before, loaded)))
+                inspect_latest(
+                    &path,
+                    target.as_ref(),
+                    rendering(&style, &locale),
+                    baseline.as_ref(),
+                    verify,
+                    snapshot.as_deref(),
+                    cancelled,
+                )
             };
             match load() {
-                Err(e) | Ok(Some((_, Err(e)))) if !cancelled() && e.retryable() => {
+                Err(e) | Ok(Some((_, Err(e))))
+                    if !cancelled()
+                        && (e.retryable()
+                            || matches!(
+                                e,
+                                Failure::Label(crate::services::publishing::projects::BUSY)
+                            )) =>
+                {
                     executor.timer(Duration::from_millis(200)).await;
                     load()
                 }

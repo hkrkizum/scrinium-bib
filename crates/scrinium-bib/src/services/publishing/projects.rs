@@ -1,9 +1,9 @@
 //! Device-local Quarto and manuscript projects.
-use super::{
-    LIBRARY, LIMIT, LOCAL, Outcome, Registry, SOURCE, WRITE, config, digest, keys, replace,
+use super::destination::{
+    LIBRARY, LIMIT, LOCAL, Outcome, Registry, SOURCE, WRITE, digest, file_digest, keys, replace,
     unchanged,
 };
-use crate::{policy::MAX_WORKS, services::snapshot};
+use crate::{config, policy::MAX_WORKS, services::snapshot};
 use reference_citation::quarto::{self, Format};
 use reference_domain::ReferenceId;
 use reference_storage::SqliteStore;
@@ -122,6 +122,19 @@ pub(crate) struct Published {
 /// Read local destinations without granting new export permissions.
 pub(crate) fn load(db: &Path) -> Outcome<Catalog> {
     Store::at(&config::config_dir(), db)?.load()
+}
+
+/// A pending output must be recovered by a writer, never by the watch loop.
+pub(crate) const BUSY: &str = "project-publishing";
+
+/// Poll only the committed catalog path. Recovery belongs to an explicit writer.
+pub(crate) fn published_file(db: &Path) -> Outcome<PathBuf> {
+    Store::at(&config::config_dir(), db)?.published_file()
+}
+
+/// Read only the last atomic commit, without creating lock files or recovering outputs.
+pub(crate) fn published(db: &Path) -> Outcome<Catalog> {
+    Store::at(&config::config_dir(), db)?.published()
 }
 
 /// Create and activate a new dedicated bibliography in an existing folder.
@@ -276,14 +289,41 @@ impl Store {
         }
     }
 
-    fn read(&self, path: &Path) -> Outcome<Catalog> {
-        // The previous writer may have published the bibliography but failed
-        // the catalog rename. Recover only the exact bytes, never replay I/O.
-        let mut previous: Catalog = match config::legacy_text(path, LIMIT).map_err(|_| LOCAL)? {
+    fn published_file(&self) -> Outcome<PathBuf> {
+        let file = self.catalog_path()?;
+        if file
+            .with_extension("pending")
+            .try_exists()
+            .map_err(|_| LOCAL)?
+        {
+            Err(BUSY)
+        } else {
+            Ok(file)
+        }
+    }
+
+    fn published(&self) -> Outcome<Catalog> {
+        let file = self.published_file()?;
+        let catalog = Self::committed(&file)?;
+        if self.published_file()? != file {
+            return Err(LIBRARY);
+        }
+        Ok(catalog)
+    }
+
+    fn committed(path: &Path) -> Outcome<Catalog> {
+        let catalog: Catalog = match config::legacy_text(path, LIMIT).map_err(|_| LOCAL)? {
             Some(json) => serde_json::from_str(&json).map_err(|_| LOCAL)?,
             None => Catalog::default(),
         };
-        previous.validate()?;
+        catalog.validate()?;
+        Ok(catalog)
+    }
+
+    fn read(&self, path: &Path) -> Outcome<Catalog> {
+        // The previous writer may have published the bibliography but failed
+        // the catalog rename. Recover only the exact bytes, never replay I/O.
+        let mut previous = Self::committed(path)?;
         let pending = path.with_extension("pending");
         if let Some(json) = config::legacy_text(&pending, LIMIT).map_err(|_| LOCAL)? {
             let next: Catalog = serde_json::from_str(&json).map_err(|_| LOCAL)?;
@@ -313,7 +353,7 @@ impl Store {
         }
         let mut changed = false;
         for output in std::mem::take(&mut previous.deferred) {
-            let Ok(actual) = super::file_digest(&output.path) else {
+            let Ok(actual) = file_digest(&output.path) else {
                 previous.deferred.push(output);
                 continue;
             };
