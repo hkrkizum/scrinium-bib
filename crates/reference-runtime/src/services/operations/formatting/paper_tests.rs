@@ -266,3 +266,41 @@ fn stale_write_does_not_overwrite_the_reviewed_list_or_its_identity() -> Test {
     assert_eq!(config::library(&db)?.papers["article"], saved);
     Ok(())
 }
+
+#[test]
+fn every_citation_including_repeats_must_match_its_reviewed_record() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    crate::services::research::samples::seed(&db)?;
+    let mut works = SqliteStore::read_selection(&db, &[ReferenceId(1), ReferenceId(2)])?;
+    works.push(works[0].clone());
+    let paper = Paper::capture(
+        &works,
+        &["15".into(), "22".into(), "28".into()],
+        &Sites::from([2]),
+        &sample_paper().style,
+        &"1".repeat(64),
+        "en-US",
+        None,
+    )
+    .ok_or("capture")?;
+    let save = |replacement, rows: &[reference_domain::Reference]| {
+        persist(&db, "test", None, Some(replacement), rows, Save::Explicit)
+    };
+    assert_eq!(save(paper.clone(), &works[1..]), Err("paper-stale"));
+    let mut reversed = works.clone();
+    reversed.swap(0, 1);
+    assert_eq!(save(paper.clone(), &reversed), Err("paper-stale"));
+    let mut stale = paper.clone();
+    stale.entries[2].fingerprint = "2".repeat(64);
+    assert_eq!(save(stale, &works), Err("paper-stale"));
+    let mut wrong = paper.clone();
+    wrong.entries[2].key = paper.entries[1].key.clone();
+    assert_eq!(save(wrong, &works), Err("paper-stale"));
+    assert!(config::library(&db)?.papers.is_empty());
+    assert_eq!(
+        save(paper.clone(), &works)?.ok_or("missing list")?.entries,
+        paper.entries
+    );
+    Ok(())
+}

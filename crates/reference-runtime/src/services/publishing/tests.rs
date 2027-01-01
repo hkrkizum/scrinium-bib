@@ -653,3 +653,36 @@ fn scoped_refresh_does_not_touch_unrelated_fixed_outputs_and_keeps_legacy_source
     assert!(link.affected(&inbox.take()));
     Ok(())
 }
+
+#[test]
+fn tracking_rejects_mixed_exports_and_mislabeled_files_without_poisoning_the_registry() -> Test {
+    let root = tempfile::tempdir()?;
+    let db = root.path().join("library");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let data = samples(None)?;
+    let a = library.register("alpha", &data[0].bibliography)?;
+    let b = library.register("beta", &data[1].bibliography)?;
+    let first = SqliteStore::read_selection(&db, &[a])?;
+    let other = SqliteStore::read_selection(&db, &[b])?;
+    let export = quarto::prepare(&first)?;
+    let path = root.path().join("original.json");
+    export.save(&path)?;
+    let registry = Registry::at(root.path(), &db)?;
+    assert!(
+        registry
+            .track(&path, Source::Fixed(vec![b.0]), &other, &export)
+            .is_err()
+    );
+    assert!(registry.list()?.is_empty());
+    assert_eq!(fs::read_to_string(&path)?, export.content());
+    let link = registry.track(&path, Source::Fixed(vec![a.0]), &first, &export)?;
+    let invalid = root.path().join("wrong.bib");
+    fs::copy(&path, &invalid)?;
+    assert!(
+        registry
+            .track(&invalid, Source::Fixed(vec![a.0]), &first, &export)
+            .is_err()
+    );
+    assert_eq!(registry.list()?, [link]);
+    Ok(())
+}

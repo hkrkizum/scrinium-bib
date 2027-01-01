@@ -198,7 +198,7 @@ pub fn tracked_uses(db: &Path, works: &[Reference; 2]) -> Option<[usize; 2]> {
 }
 
 impl Registry {
-    pub fn track(
+    pub(crate) fn track(
         &self,
         path: &Path,
         source: Source,
@@ -209,6 +209,14 @@ impl Registry {
             return Err(LOCAL);
         }
         let path = path.canonicalize().map_err(|_| LOCAL)?;
+        // Enforce the same file contract on both sides of the registry.
+        if !destination::compatible(&path, export.format()) {
+            return Err(LOCAL);
+        }
+        let expected = quarto::prepare_as(works, export.format()).map_err(|_| SOURCE)?;
+        if !expected.errors().is_empty() || expected.content() != export.content() {
+            return Err(SOURCE);
+        }
         let current = source.records(&self.db)?;
         let selected = works
             .iter()

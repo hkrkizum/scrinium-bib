@@ -80,6 +80,16 @@ impl Paper {
         paper.valid().then_some(paper)
     }
 
+    // A locator is approved for a specific occurrence, including repeated works.
+    pub(crate) fn matches_works(&self, works: &[Reference]) -> bool {
+        self.entries.len() == works.len()
+            && self.entries.iter().zip(works).all(|(entry, work)| {
+                entry.id == work.id.0
+                    && entry.key == work.citation_key.publication()
+                    && entry.fingerprint == fingerprint(&work.bibliography)
+            })
+    }
+
     /// Compare the saved order against one read-only database snapshot. An
     /// unavailable source (`None`) is distinct from a live, empty selection.
     pub fn review(&self, path: &Path, live: Option<&[ReferenceId]>) -> io::Result<Review> {

@@ -278,7 +278,7 @@ pub fn persist(
                 return Err("paper-stale");
             }
         }
-        if !unchanged(db, works) {
+        if !paper.matches_works(works) || !unchanged(db, works) {
             return Err("paper-stale");
         }
         Some(with_identity(paper, expected).map_err(|_| "paper-save-error")?)

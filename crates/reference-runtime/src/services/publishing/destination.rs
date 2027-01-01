@@ -166,6 +166,13 @@ pub struct Registry {
     pub(super) projects: PathBuf,
 }
 
+pub(super) fn compatible(path: &Path, format: Format) -> bool {
+    path.is_absolute()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(format.extension()))
+}
+
 impl Registry {
     pub fn local(db: &Path) -> Outcome<Self> {
         Self::at(&config::config_dir(), db)
@@ -270,12 +277,7 @@ impl Registry {
         };
         let links: Vec<Link> = serde_json::from_str(&json).map_err(|_| LOCAL)?;
         for link in &links {
-            if !link.path.is_absolute()
-                || !link
-                    .path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case(link.format.extension()))
-            {
+            if !compatible(&link.path, link.format) {
                 return Err(LOCAL);
             }
         }
