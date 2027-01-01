@@ -3,6 +3,7 @@ pub(crate) mod atlas;
 mod candle;
 mod corpus;
 mod engine;
+mod error;
 mod index;
 pub(crate) mod jobs;
 pub(crate) mod literal;
@@ -12,61 +13,37 @@ mod overview;
 pub(crate) mod pdf;
 mod pool;
 mod rten;
+mod terms;
 #[cfg(test)]
 mod tests;
 
-use self::{corpus::Item, engine::Encoder, index::Session};
+use self::{
+    corpus::Item,
+    engine::Encoder,
+    error::NativeResult,
+    index::Session,
+    terms::{Blocks, DEFAULT_WIDTH},
+};
 pub(crate) use self::{
     corpus::{Corpus, brief},
+    error::Failure,
     index::{
         Change, Cleanup, Probe, Settings, active, change, generation, inspect, install, prepare,
     },
     model::Model,
     overview::settings,
+    terms::precompute_pages,
 };
 pub(crate) use reference_application::pdf::{PDF_INDEX_REVISION, PdfHit, PdfSource, PdfState};
 use reference_domain::{
     ReferenceId,
     discovery::{Centroid, Method, Ranker, unit_cosine},
 };
-use reference_storage::{SqliteStore, StorageError};
+use reference_storage::SqliteStore;
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
-
-type NativeResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
-#[derive(Debug)]
-pub(crate) enum Failure {
-    NoModel,
-    Model(String),
-    Database,
-    Stopped,
-    Stale,
-    Trash,
-    Empty,
-    Protected,
-}
-
-impl std::fmt::Display for Failure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-impl std::error::Error for Failure {}
-
-impl From<StorageError> for Failure {
-    fn from(_: StorageError) -> Self {
-        Self::Database
-    }
-}
-
-impl From<String> for Failure {
-    fn from(error: String) -> Self {
-        Self::Model(error)
-    }
-}
 
 pub(crate) struct Plan {
     pub method: Method,
@@ -194,18 +171,6 @@ struct Candidates {
     positions: Vec<corpus::Position>,
 }
 
-// Keep the cache unit aligned with corpus::visit. Never trust a partial block.
-fn unpack(mut bytes: &[u8], count: usize) -> Option<Vec<&[u8]>> {
-    let mut rows = Vec::with_capacity(count);
-    for _ in 0..count {
-        let (n, rest) = bytes.split_first_chunk::<4>()?;
-        let (row, tail) = rest.split_at_checked(u32::from_le_bytes(*n) as usize)?;
-        rows.push(row);
-        bytes = tail;
-    }
-    bytes.is_empty().then_some(rows)
-}
-
 impl Candidates {
     fn push(&mut self, item: Item, data: Option<&[u8]>) {
         if !data.is_some_and(|bytes| self.ranker.push_index(item.work.0, bytes, item.direct)) {
@@ -298,140 +263,18 @@ impl Candidates {
     }
 }
 
-const DEFAULT_WIDTH: usize = 504;
-
-struct Blocks {
-    cache: Option<reference_storage::terms::TermCache>,
-    pending: Vec<([u8; 32], Vec<u8>)>,
-    buffered: usize,
-}
-
-impl Blocks {
-    fn new(cache: Option<reference_storage::terms::TermCache>) -> Self {
-        Self {
-            cache,
-            pending: Vec::new(),
-            buffered: 0,
-        }
-    }
-    fn flush(&mut self) -> Result<(), Failure> {
-        if let Some(store) = &mut self.cache {
-            store.save(&self.pending)?;
-        }
-        self.pending.clear();
-        self.buffered = 0;
-        Ok(())
-    }
-    fn visit(
-        &mut self,
-        items: Vec<Item>,
-        singles: bool,
-        stop: &AtomicBool,
-        mut consume: impl FnMut(Item, Option<&[u8]>),
-    ) -> Result<bool, Failure> {
-        let block = self
-            .cache
-            .as_ref()
-            .filter(|_| items.iter().map(|item| item.text.len()).sum::<usize>() <= 1024 * 1024)
-            .map(|store| {
-                let key = store.block(items.iter().map(|item| item.text.as_str()), singles);
-                (key, store.fetch(&key).ok().flatten())
-            });
-        let rows = block
-            .as_ref()
-            .and_then(|(_, data)| unpack(data.as_deref()?, items.len()));
-        let mut output = Vec::new();
-        for (i, item) in items.into_iter().enumerate() {
-            if stop.load(Ordering::Acquire) {
-                return Err(Failure::Stopped);
-            }
-            if let Some(rows) = rows.as_ref() {
-                consume(item, Some(rows[i]));
-            } else if block.is_some() {
-                let data = Ranker::frequencies(&item.text, singles);
-                output.extend_from_slice(&(data.len() as u32).to_le_bytes());
-                output.extend_from_slice(&data);
-                consume(item, Some(&data));
-            } else {
-                consume(item, None);
-            }
-        }
-        if let Some((key, _)) = block
-            && !output.is_empty()
-        {
-            self.buffered += output.len();
-            self.pending.push((key, output));
-        }
-
-        // Bound transactions outside inference. Interactive searches can continue
-        // without the cache. Explicit preparation must report failed writes.
-        if self.buffered >= 1024 * 1024 && self.flush().is_err() {
-            *self = Self::new(None);
-        }
-        Ok(rows.is_some())
-    }
-}
-
-pub(crate) struct Prepared {
-    pub files: Vec<PdfSource>,
-    pub total: usize,
-    pub reused: usize,
-}
-
-/// Compute ordinary BM25 counts without running a query, loading a model or
-/// retaining page text. Single-character CJK counts remain demand driven.
-pub(crate) fn precompute_pages(
-    path: &Path,
-    ids: &[ReferenceId],
-    stop: &AtomicBool,
-    mut progress: impl FnMut(usize),
-) -> Result<Prepared, Failure> {
-    if stop.load(Ordering::Acquire) {
-        return Err(Failure::Stopped);
-    }
-    let mut blocks = Blocks::new(Some(reference_storage::terms::TermCache::open(path)?));
-    let mut total = 0;
-    let mut reused = 0;
-    let mut files = Vec::new();
-    let custom = active(path)
-        .ok()
-        .flatten()
-        .as_ref()
-        .map(index::width)
-        .filter(|w| *w != DEFAULT_WIDTH);
-    for width in std::iter::once(DEFAULT_WIDTH).chain(custom) {
-        files = corpus::visit(path, Corpus::Pages, ids, "", stop, width, |items| {
-            total += items.len();
-            let count = items.len();
-            if blocks.visit(items, false, stop, |_, _| {})? {
-                reused += count;
-            }
-            if blocks.cache.is_none() {
-                return Err(Failure::Database);
-            }
-            progress(total);
-            Ok(())
-        })?;
-        if stop.load(Ordering::Acquire) {
-            return Err(Failure::Stopped);
-        }
-        blocks.flush()?;
-    }
-    Ok(Prepared {
-        files,
-        total,
-        reused,
-    })
-}
-
 // Speculation uses the same exclusive lease and expiry as interactive queries.
 // Never start a second worker, select a profile or materialize a vector index.
 pub(crate) fn prewarm(
     path: &Path,
     method: Option<Method>,
+    recommendation: bool,
     stop: &AtomicBool,
 ) -> Result<bool, Failure> {
-    if !matches!(method, Some(Method::Semantic | Method::Hybrid)) || stop.load(Ordering::Acquire) {
+    if recommendation
+        || !matches!(method, Some(Method::Semantic | Method::Hybrid))
+        || stop.load(Ordering::Acquire)
+    {
         return Ok(false);
     }
     let Some(model) = active(path)? else {

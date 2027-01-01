@@ -20,9 +20,10 @@ impl Budget {
 }
 
 use super::{
-    Failure, active,
-    index::{Session, batches},
+    error::Failure,
+    index::{Session, active, batches},
     pdf,
+    terms::precompute_pages,
 };
 use reference_domain::ReferenceId;
 use reference_storage::{
@@ -291,7 +292,7 @@ pub(super) fn update(
         pdf::refresh(path, &ids, false, stop, |_, _, _| {}, decode)?;
         // Optional lexical storage may be full. Keep the neural update available.
         if matches!(
-            super::precompute_pages(path, &ids, stop, |_| {}),
+            precompute_pages(path, &ids, stop, |_| {}),
             Err(Failure::Stopped)
         ) {
             return Err(Failure::Stopped);

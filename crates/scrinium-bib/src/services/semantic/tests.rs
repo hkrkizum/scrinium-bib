@@ -755,10 +755,13 @@ fn bm25_blocks_bind_order_and_boundaries_and_reject_missing_rows() -> Test {
     assert_ne!(key, cache.block(["bc", "a"], false));
     assert_ne!(key, cache.block(["a", "bc"], true));
     let data = [1, 0, 0, 0, 12, 0, 0, 0, 0];
-    assert_eq!(super::unpack(&data, 2), Some(vec![&data[4..5], &data[9..]]));
-    assert!(super::unpack(&data, 1).is_none());
-    assert!(super::unpack(&data[..8], 2).is_none());
-    assert!(super::unpack(&[255; 4], 1).is_none());
+    assert_eq!(
+        super::terms::unpack(&data, 2),
+        Some(vec![&data[4..5], &data[9..]])
+    );
+    assert!(super::terms::unpack(&data, 1).is_none());
+    assert!(super::terms::unpack(&data[..8], 2).is_none());
+    assert!(super::terms::unpack(&[255; 4], 1).is_none());
     Ok(())
 }
 
@@ -807,7 +810,7 @@ fn prewarm_only_for_selected_neural_queries_and_reuse_process() -> Test {
     let path = dir.path().join("db");
     let ids = seed(&path)?;
     let stop = AtomicBool::new(false);
-    let warm = |method| super::prewarm(&path, method, &stop);
+    let warm = |method| super::prewarm(&path, method, false, &stop);
     assert!(!warm(Some(Method::Hybrid))?);
     let Some(root) = std::env::var_os("SCRINIUM_TEST_CUSTOM") else {
         return Ok(());
@@ -1120,6 +1123,16 @@ fn perf_q04_cache_boundaries() -> Test {
     model.dimension = 2;
     model.batch = 16;
     Cache::open(&path)?.activate(&model.generation()?, &serde_json::to_string(&model)?, &[])?;
+    // Switching ranking while browsing recommendations must not speculatively
+    // boot a model, even before determining whether a seed is cached.
+    for method in [Method::Hybrid, Method::Semantic] {
+        assert!(!super::prewarm(
+            &path,
+            Some(method),
+            true,
+            &AtomicBool::new(false)
+        )?);
+    }
     let c = Counters::default();
     let start = |_: &Path, _: &Model, _: &AtomicBool| {
         c.starts.set(c.starts.get() + 1);
