@@ -48,6 +48,61 @@ pub(crate) fn changes_existing(actions: &[Action]) -> bool {
         .any(|a| matches!(a, Action::Update | Action::Reconcile))
 }
 
+/// Editable choices for a single preview. Approval always rechecks the original plan.
+#[derive(Default)]
+pub(crate) struct Decisions {
+    actions: Vec<Action>,
+    cached: std::cell::OnceCell<Impact>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Impact {
+    pub(crate) selected: usize,
+    pub(crate) conflict: Option<usize>,
+    pub(crate) updates: usize,
+    pub(crate) overwrites: bool,
+}
+
+impl Decisions {
+    pub(crate) fn defaults(plan: &Preview) -> Self {
+        Self {
+            actions: plan.rows().map(|r| choices(r.status)[0]).collect(),
+            cached: Default::default(),
+        }
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<&Action> {
+        self.actions.get(index)
+    }
+
+    pub(crate) fn get_mut(&mut self, index: usize) -> Option<&mut Action> {
+        self.cached.take();
+        self.actions.get_mut(index)
+    }
+
+    pub(crate) fn skip_all(&mut self) {
+        self.cached.take();
+        self.actions.fill(Action::Skip);
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<Action> {
+        self.actions.clone()
+    }
+
+    pub(crate) fn impact(&self, plan: &Preview) -> Impact {
+        *self.cached.get_or_init(|| Impact {
+            selected: self.actions.iter().filter(|a| **a != Action::Skip).count(),
+            conflict: plan.conflicting_targets(&self.actions),
+            updates: self
+                .actions
+                .iter()
+                .filter(|a| matches!(a, Action::Update | Action::Reconcile))
+                .count(),
+            overwrites: self.actions.contains(&Action::Update),
+        })
+    }
+}
+
 /// The preview and exact write decisions reviewed together.
 pub(crate) struct Approved {
     plan: Arc<Preview>,
@@ -231,6 +286,12 @@ mod tests {
         };
         std::fs::write(&file, "TY  - JOUR\nID  - A\nTI  - Sample\nER  -\n")?;
         let plan = preview()?;
+        let mut decisions = Decisions::defaults(&plan);
+        assert_eq!(decisions.impact(&plan).selected, 1);
+        assert!(decisions.cached.get().is_some());
+        *decisions.get_mut(0).ok_or("missing action")? = Action::Skip;
+        assert!(decisions.cached.get().is_none());
+        assert_eq!(decisions.impact(&plan).selected, 0);
         assert!(Request::approved(plan.clone(), vec![], Selections::new(), true).is_none());
         let request = Request::approved(plan, vec![Action::Insert], Selections::new(), false)
             .ok_or("insert")?;

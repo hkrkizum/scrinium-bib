@@ -3,7 +3,7 @@ mod profiles;
 mod reconcile;
 
 use crate::services::imports::{
-    Lookup, Preview, PreviewRow, Reply, Request, changes_existing, choices, source_id,
+    Decisions, Impact, Lookup, Preview, PreviewRow, Reply, Request, choices, source_id,
 };
 use crate::ui::theme::rgb;
 use gpui::{
@@ -135,7 +135,7 @@ struct ImportView {
     root: Entity<InputState>,
     format: Format,
     plan: Option<Arc<Preview>>,
-    actions: Vec<Action>,
+    actions: Decisions,
     fields: Selections,
     selected: usize,
     previous: Option<(ReferenceId, String)>,
@@ -198,7 +198,7 @@ impl ImportView {
             root,
             format: Format::Nbib,
             plan: None,
-            actions: Vec::new(),
+            actions: Decisions::default(),
             fields: Selections::new(),
             selected: 0,
             previous: None,
@@ -294,11 +294,11 @@ impl ImportView {
         };
         let Some(request) = Request::approved(
             plan.clone(),
-            self.actions.clone(),
+            self.actions.snapshot(),
             self.fields.clone(),
             self.confirm,
         ) else {
-            self.confirm = changes_existing(&self.actions);
+            self.confirm = self.actions.impact(plan).updates > 0;
             cx.notify();
             return;
         };
@@ -352,7 +352,7 @@ impl ImportView {
                     .is_some_and(|flag| flag.load(Ordering::Relaxed));
                 match result {
                     Ok(Reply::Preview(plan)) => {
-                        this.actions = plan.rows().map(|r| choices(r.status)[0]).collect();
+                        this.actions = Decisions::defaults(&plan);
                         this.fields.clear();
                         this.counts = Counts::from_rows(plan.rows().map(|r| (r.status, r.missing)));
                         this.counts.conflicts =
@@ -414,7 +414,7 @@ impl ImportView {
         self.plan = None;
         self.previous = None;
         self.selected = 0;
-        self.actions.clear();
+        self.actions = Decisions::default();
         self.fields.clear();
         self.confirm = false;
         self.message = "";
@@ -1221,13 +1221,12 @@ impl ImportView {
         .w_full()
         .flex_1()
         .min_h_0();
-        let selected = self.actions.iter().filter(|a| **a != Action::Skip).count();
-        let conflict = plan.conflicting_targets(&self.actions);
-        let updates = self
-            .actions
-            .iter()
-            .filter(|a| matches!(a, Action::Update | Action::Reconcile))
-            .count();
+        let Impact {
+            selected,
+            conflict,
+            updates,
+            overwrites,
+        } = self.actions.impact(plan);
         let file = self.file.read(cx).value();
         let summary = if self.lookup_mode {
             Lookup::parse(&self.identifier.read(cx).value())
@@ -1356,10 +1355,7 @@ impl ImportView {
                                                 if let Some(plan) = &mut this.plan {
                                                     Arc::make_mut(plan).clear_approvals();
                                                     this.fields.clear();
-                                                    this.actions = plan
-                                                        .rows()
-                                                        .map(|r| choices(r.status)[0])
-                                                        .collect();
+                                                    this.actions = Decisions::defaults(plan);
                                                 }
                                                 this.confirm = false;
                                                 cx.notify();
@@ -1370,7 +1366,7 @@ impl ImportView {
                                             .ghost()
                                             .disabled(self.busy)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.actions.fill(Action::Skip);
+                                                this.actions.skip_all();
                                                 if let Some(plan) = &mut this.plan {
                                                     Arc::make_mut(plan).clear_approvals();
                                                 }
@@ -1400,16 +1396,13 @@ impl ImportView {
                         .child(reconcile::text("warning")),
                 )
             })
-            .when(
-                self.confirm && self.actions.contains(&Action::Update),
-                |panel| {
-                    panel.child(
-                        div()
-                            .text_color(rgb(WARNING))
-                            .child(label("import-overwrite-warning")),
-                    )
-                },
-            )
+            .when(self.confirm && overwrites, |panel| {
+                panel.child(
+                    div()
+                        .text_color(rgb(WARNING))
+                        .child(label("import-overwrite-warning")),
+                )
+            })
             .child(controls)
     }
 }
