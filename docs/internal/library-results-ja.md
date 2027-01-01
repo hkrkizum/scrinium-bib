@@ -103,7 +103,7 @@ Linux の仮想画面でネットワーク接続を切り，試験用の文献 3
 | ファイル選択の代替操作 | OS のファイル選択画面を開けない環境で，空白を含む絶対パスを引用符付きで貼り付けた。Enter で選んだ文献に本文が追加された |
 | 文字選択 | 文献詳細から直接 PDF を開いた。英文 1 行と逆向きに選んだ複数行を Ctrl+C でコピーし，クリップボードの内容が読み順と一致した。日本語，拡大後のスクロール，コピーボタンも確認した |
 
-[選択と下書き](../../crates/scrinium-bib/src/ui/inspector.rs)，[幅の保存](../../crates/scrinium-bib/src/ui/layout.rs)，[文字位置とコピー](../../crates/scrinium-bib/src/ui/viewer/selection.rs)，[回転・切り抜きのある PDF](../../crates/scrinium-bib/src/ui/viewer/renderer.rs)の自動試験は `mise run library:check` に含まれる。実画面の操作試験は別に実施した。
+[選択と下書き](../../crates/scrinium-bib/src/ui/inspector.rs)，[幅の保存](../../crates/scrinium-bib/src/ui/layout.rs)，[文字位置とコピー](../../crates/scrinium-bib/src/ui/viewer/selection.rs)，[回転・切り抜きのある PDF](../../crates/scrinium-bib/src/services/renderer.rs)の自動試験は `mise run library:check` に含まれる。実画面の操作試験は別に実施した。
 
 ## PDF の絞り込みと待機中のメモリ
 

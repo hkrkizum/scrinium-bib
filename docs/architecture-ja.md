@@ -85,7 +85,7 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [独自項目と表示条件](../crates/reference-domain/src/worksheet.rs)は型と値，変換，並べ替えを定義します。[WorksheetStore](../crates/reference-application/src/worksheet.rs) はプロジェクトの初期設定，項目定義，セル，名前付きビューの保存を担当します。[スキーマ 11](../crates/reference-storage/src/worksheet.sql) ではビューは列の ID と表示条件を持ち，値を複製しません。[SQLite 実装](../crates/reference-storage/src/worksheet.rs) が版と研究の所属を確認し，型変更では取り外した文献の値も同じトランザクションで検査します。[研究ウィンドウ](../crates/scrinium-bib/src/ui/research.rs)はライブラリの選択候補を取得し，[操作の契約](../crates/scrinium-bib/src/contracts/research.rs)に従って[研究サービス](../crates/scrinium-bib/src/services/research/commands.rs)に処理を依頼します。保存後の再読込だけが失敗した場合には，画面で再送を促さないようにします。
 
-[スキーマ 12](../crates/reference-storage/src/pdf_index.sql) は添付単位で再作成できるページ本文と FTS5 索引を持ちます。[PDF ワーカー](../crates/scrinium-bib/src/ui/viewer/renderer.rs)が描画と同じ文字列を抽出します。[検索](../crates/reference-storage/src/pdf_index.rs)は一致位置を正規化前の文字範囲に戻します。添付情報，抽出状態，検索結果の型は[アプリケーションの PDF 契約](../crates/reference-application/src/pdf.rs)に置きます。[PDF の読込処理](../crates/scrinium-bib/src/services/research/pages.rs)は確認済みのバイト列だけをビューアーに渡します。解析中に SQLite の書込ロックを保持しません。
+[スキーマ 12](../crates/reference-storage/src/pdf_index.sql) は添付単位で再作成できるページ本文と FTS5 索引を持ちます。[PDF ワーカー](../crates/scrinium-bib/src/services/renderer.rs)が描画と同じ文字列を抽出します。[検索](../crates/reference-storage/src/pdf_index.rs)は一致位置を正規化前の文字範囲に戻します。添付情報，抽出状態，検索結果の型は[アプリケーションの PDF 契約](../crates/reference-application/src/pdf.rs)に置きます。[PDF の読込処理](../crates/scrinium-bib/src/services/research/pages.rs)は確認済みのバイト列だけをビューアーに渡します。解析中に SQLite の書込ロックを保持しません。
 
 [スキーマ 13](../crates/reference-storage/src/evidence.sql) では，確認した根拠をセルの子として保持します。[保存処理](../crates/reference-storage/src/worksheet/evidence.rs) は所属，値，項目，添付の所有者と版を照合します。根拠は全文索引の再構築や添付の削除から独立しています。
 
@@ -123,7 +123,7 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 ### PDF 閲覧
 
-[デスクトップ版の PDF ビューア](../crates/scrinium-bib/src/ui/viewer/renderer.rs)は開いた PDF ごとに描画用プロセスを起動します。[描画ライブラリ](../crates/reference-pdf/src/lib.rs)は指定範囲の画素や文字とその位置を返します。プロセスの管理や選択範囲の表示はデスクトップ版の役割です。原稿のページプレビューには別の[原稿描画サービス](../crates/scrinium-bib/src/services/word_pages.rs)を使います。
+[PDF 描画サービス](../crates/scrinium-bib/src/services/renderer.rs)は開いた PDF ごとに描画用プロセスを起動します。[描画ライブラリ](../crates/reference-pdf/src/lib.rs)は指定範囲の画素や文字とその位置を返します。サービスがプロセスを管理し，画面は選択範囲を表示します。原稿のページプレビューには別の[原稿描画サービス](../crates/scrinium-bib/src/services/word_pages.rs)を使います。
 
 ## 変更時の検査と残る課題
 
