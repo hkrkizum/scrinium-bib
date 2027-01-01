@@ -279,7 +279,10 @@ impl Desk {
         let key = (edit.event.report, edit.field.id);
         let project = edit.event.project;
         let action = Operation::Cell(edit, value, source.map(Box::new));
-        let job = cx.background_spawn(async move { execute(&path, Some(project), action) });
+        let writer = self.data.writer.take();
+        let job = cx.background_spawn(async move {
+            data::execute_with_writer(&path, Some(project), action, writer)
+        });
         cx.spawn_in(w, async move |this, cx| {
             let result = job.await;
             // Closing the application does not undo a completed transaction.

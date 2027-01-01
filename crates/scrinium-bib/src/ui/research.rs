@@ -273,7 +273,9 @@ impl Desk {
         self.error.clear();
         self.data.message.clear();
         let path = self.path.clone();
-        let task = cx.background_spawn(async move { execute(&path, id, op) });
+        let writer = self.data.writer.take();
+        let task =
+            cx.background_spawn(async move { data::execute_with_writer(&path, id, op, writer) });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |desk, cx| {

@@ -25,7 +25,7 @@ pub use crate::review::ReviewStore;
 pub use crate::search::{
     BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults,
 };
-pub use crate::snapshot::ResearchSnapshotReader;
+pub use crate::snapshot::{ResearchSnapshotReader, WorksheetSession};
 pub use crate::sort::{SearchSort, SortColumn, SortDirection};
 pub use crate::trash::{TrashEntry, TrashError, TrashStore};
 pub use crate::viewport::{ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter};

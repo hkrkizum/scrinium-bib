@@ -128,7 +128,7 @@ name            = "appraisal"
 paths           = ["src/appraisal.rs"]
 
 [[layers]]
-allow           = ["library", "research"]
+allow           = ["library", "research", "worksheet"]
 dependency_mode = "opt-in"
 external_allow  = ["reference_domain"]
 external_mode   = "opt-in"

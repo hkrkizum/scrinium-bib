@@ -3,7 +3,7 @@ pub(crate) mod catalog;
 mod commands;
 #[cfg(test)]
 pub(crate) use self::commands::candidates;
-pub(crate) use self::commands::execute;
+pub(crate) use self::commands::{CellWriter, execute};
 pub(crate) mod notes;
 pub(crate) mod pages;
 #[cfg(any(debug_assertions, test))]

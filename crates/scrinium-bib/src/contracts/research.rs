@@ -132,7 +132,7 @@ pub(crate) enum Notice {
 #[derive(Default)]
 pub(crate) struct Loaded {
     pub projects: Vec<ResearchProject>,
-    pub book: Option<ResearchSnapshot>,
+    pub book: Option<std::sync::Arc<ResearchSnapshot>>,
     pub chosen: Option<Vec<(ReportId, String)>>,
     pub notice: Option<Notice>,
     pub saved_view: Option<ViewId>,

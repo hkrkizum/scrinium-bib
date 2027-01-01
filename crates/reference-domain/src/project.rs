@@ -117,6 +117,43 @@ impl ResearchSnapshot {
         Some(Self(data))
     }
 
+    /// Apply a single committed observation when the caller has established
+    /// that no other data changed. Reject stale membership and field versions.
+    pub fn refresh_observation(
+        &mut self,
+        event: &crate::research::ResearchEvent,
+        field: &Field,
+        next: crate::worksheet::Observation,
+    ) -> bool {
+        let key = (event.report, field.id);
+        if !self
+            .rows
+            .binary_search_by_key(&event.report, |r| r.latest.report)
+            .is_ok_and(|i| self.rows[i].latest == *event)
+            || !self.fields.contains(field)
+            || !field.spec.accepts(&next.value)
+            || next.revision < 0
+        {
+            return false;
+        }
+        let prior = crate::worksheet::Observation::read(
+            &self.cells,
+            &self.revisions,
+            event.report,
+            field.id,
+        );
+        if next.revision <= prior.revision {
+            return next == prior;
+        }
+        self.0.revisions.insert(key, next.revision);
+        if next.value == Cell::Empty {
+            self.0.cells.remove(&key);
+        } else {
+            self.0.cells.insert(key, next.value);
+        }
+        true
+    }
+
     /// Capture a revision before scheduling a potentially long computation.
     pub fn revision(&self) -> ProjectRevision {
         ProjectRevision {

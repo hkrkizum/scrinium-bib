@@ -232,23 +232,6 @@ pub(super) fn save(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn replacement_while_waiting_for_the_writer_invalidates_a_verified_selection() -> Result<()> {
-        let file = tempfile::NamedTempFile::new().map_err(storage)?;
-        std::fs::write(file.path(), b"%PDF-1.7\nold").map_err(storage)?;
-        let path = file.path().to_path_buf();
-        let stamp = attachments::source_stamp(&path).map_err(storage)?;
-        require_stamp(&path, &stamp)?;
-        std::fs::write(&path, b"%PDF-1.7\nreplacement").map_err(storage)?;
-        assert!(matches!(require_stamp(&path, &stamp), Err(Error::Conflict)));
-        Ok(())
-    }
-}
-
 impl SqliteStore {
     /// List the exact evidence rows a value change would remove. This preview
     /// never opens a PDF. The eventual update still requires the observed
@@ -274,5 +257,22 @@ impl SqliteStore {
         .map_err(storage)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(storage)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacement_while_waiting_for_the_writer_invalidates_a_verified_selection() -> Result<()> {
+        let file = tempfile::NamedTempFile::new().map_err(storage)?;
+        std::fs::write(file.path(), b"%PDF-1.7\nold").map_err(storage)?;
+        let path = file.path().to_path_buf();
+        let stamp = attachments::source_stamp(&path).map_err(storage)?;
+        require_stamp(&path, &stamp)?;
+        std::fs::write(&path, b"%PDF-1.7\nreplacement").map_err(storage)?;
+        assert!(matches!(require_stamp(&path, &stamp), Err(Error::Conflict)));
+        Ok(())
     }
 }

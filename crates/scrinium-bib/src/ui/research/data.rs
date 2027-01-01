@@ -11,6 +11,7 @@ use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Catalog {
+    pub writer: Option<Box<research::CellWriter>>,
     pub projects: Vec<ResearchProject>,
     pub book: Option<Book>,
     pub chosen: Option<Vec<(ReportId, String)>>,
@@ -22,7 +23,7 @@ pub(super) struct Catalog {
     pub evidence: Vec<SavedEvidence>,
 }
 
-pub(super) struct Book(ResearchSnapshot);
+pub(super) struct Book(std::sync::Arc<ResearchSnapshot>);
 
 impl std::ops::Deref for Book {
     type Target = ResearchSnapshot;
@@ -85,8 +86,20 @@ pub(super) fn execute(
     active: Option<ProjectId>,
     action: Operation,
 ) -> Result<Catalog, String> {
-    let mut catalog = Catalog::default();
-    match research::execute(path, active, action).map_err(explain)? {
+    execute_with_writer(path, active, action, None)
+}
+
+pub(super) fn execute_with_writer(
+    path: &Path,
+    active: Option<ProjectId>,
+    action: Operation,
+    writer: Option<Box<research::CellWriter>>,
+) -> Result<Catalog, String> {
+    let mut catalog = Catalog {
+        writer,
+        ..Catalog::default()
+    };
+    match research::execute(path, active, action, &mut catalog.writer).map_err(explain)? {
         Outcome::RefreshRequired => catalog.reload_failed = true,
         Outcome::Read(reply) | Outcome::Saved(reply) => match reply {
             Response::Past(ids) => catalog.past = Some(ids),

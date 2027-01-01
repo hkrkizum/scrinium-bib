@@ -2,13 +2,13 @@
 use crate::contracts::research::{
     CellEdit, Conflict, Failure, Loaded, Notice, Operation, Outcome, Response,
 };
-use reference_application::{Library, ResearchError};
+use reference_application::{Library, ResearchError, WorksheetSession};
 use reference_domain::{
     ReferenceId,
     research::{ProjectId, ReportId},
 };
-use reference_storage::{SqliteStore, StorageError};
-use std::path::Path;
+use reference_storage::{LibraryFile, SqliteStore, StorageError};
+use std::path::{Path, PathBuf};
 
 pub(crate) fn candidates(
     path: &Path,
@@ -24,12 +24,72 @@ pub(crate) fn candidates(
     Ok(result)
 }
 
+/// Kept only across consecutive cell edits in one window. The UI can return
+/// this opaque handle but cannot access the connection or alter its contents.
+pub(crate) struct CellWriter {
+    path: PathBuf,
+    file: LibraryFile,
+    session: WorksheetSession<SqliteStore>,
+}
+
+impl CellWriter {
+    fn checked(path: &Path, previous: Option<Box<Self>>) -> Result<Box<Self>, Failure> {
+        let file = LibraryFile::capture(path).map_err(|_| Failure::Stale)?;
+        if let Some(previous) = previous {
+            if previous.path != path || previous.file != file {
+                return Err(Failure::Stale);
+            }
+            return Ok(previous);
+        }
+        let store = SqliteStore::open_existing(path).map_err(|_| Failure::Storage)?;
+        if LibraryFile::capture(path).map_err(|_| Failure::Stale)? != file {
+            return Err(Failure::Stale);
+        }
+        Ok(Box::new(Self {
+            path: path.to_owned(),
+            file,
+            session: WorksheetSession::new(store),
+        }))
+    }
+}
+
 pub(crate) fn execute(
     path: &Path,
     mut active: Option<ProjectId>,
     action: Operation,
+    writer: &mut Option<Box<CellWriter>>,
 ) -> Result<Outcome<Response>, Failure> {
-    let connection = match &action {
+    let previous = writer.take();
+    let connection = match action {
+        Operation::Cell(edit, value, source) => {
+            if Some(edit.event.project) != active {
+                return Err(Failure::Stale);
+            }
+            let mut current = CellWriter::checked(path, previous)?;
+            current
+                .session
+                .save(
+                    &edit.event,
+                    &edit.field,
+                    &edit.previous,
+                    value,
+                    source.map(|s| *s),
+                )
+                .map_err(|err| cell_error(current.session.reader(), &edit, err))?;
+            return Outcome::refresh(true, || {
+                let book = current.session.refresh()?;
+                let lib = current.session.reader();
+                let loaded = Loaded {
+                    book: Some(book),
+                    projects: lib.research_projects().map_err(|_| Failure::Storage)?,
+                    evidence: lib.research_evidence(&edit.event)?,
+                    notice: Some(Notice::Saved),
+                    ..Loaded::default()
+                };
+                *writer = Some(current);
+                Ok(Response::Current(Box::new(loaded)))
+            });
+        }
         Operation::Select | Operation::Open(_) | Operation::History(_) | Operation::Past => {
             SqliteStore::reader(path)
         }
@@ -37,7 +97,6 @@ pub(crate) fn execute(
     };
     let mut lib = Library::new(connection.map_err(|_| Failure::Storage)?);
     let mut result = Loaded::default();
-    let mut reload_sources = None;
     let project = || active.ok_or(Failure::Stale);
     match &action {
         Operation::Screen(event, _) | Operation::Remove(event) if Some(event.project) != active => {
@@ -69,19 +128,7 @@ pub(crate) fn execute(
             lib.save_research_field(project()?, previous.as_ref(), spec)?;
             result.notice = Some(Notice::Saved);
         }
-        Operation::Cell(edit, value, source) => {
-            if edit.event.project != project()? {
-                return Err(Failure::Stale);
-            }
-            if let Some(source) = source {
-                lib.save_research_evidence(&edit.event, &edit.field, &edit.previous, value, *source)
-            } else {
-                lib.set_research_cell(&edit.event, &edit.field, &edit.previous, value)
-            }
-            .map_err(|err| cell_error(&lib, &edit, err))?;
-            reload_sources = Some(edit.event);
-            result.notice = Some(Notice::Saved);
-        }
+        Operation::Cell(..) => return Err(Failure::Invalid),
         Operation::SaveView(previous, spec) => {
             let view = lib.save_research_view(project()?, previous.as_ref(), spec)?;
             result.saved_view = Some(view.id);
@@ -141,10 +188,7 @@ pub(crate) fn execute(
             None => result.projects.first(),
         };
         if let Some(p) = selected {
-            result.book = Some(lib.research_snapshot(p.id)?);
-        }
-        if let Some(member) = reload_sources {
-            result.evidence = lib.research_evidence(&member)?;
+            result.book = Some(std::sync::Arc::new(lib.research_snapshot(p.id)?));
         }
         Ok(Response::Current(Box::new(result)))
     })
