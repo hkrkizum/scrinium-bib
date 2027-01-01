@@ -1,7 +1,5 @@
 //! The library window owns one idle monitor. Snapshot and status I/O run
 //! off the UI thread; the same on-disk receipt lock serializes event backups.
-mod history;
-mod rotation;
 #[cfg(test)]
 mod tests;
 
@@ -9,24 +7,26 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         LazyLock, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+use crate::services::backups::history::{self, Trigger};
+use crate::services::backups::{
+    self, StorageError, configured,
+    history::{Coverage, History, Integrity, Verification},
+    now,
+};
+pub(super) use crate::services::backups::{Operation, before_change, record_full, restore};
 use gpui::{Context, Window};
 use gpui_kit::component::WindowExt as _;
-use reference_storage::{
-    BackupReport, BackupReview, BackupStats, RestoreOptions, SqliteStore, StorageError,
-};
+#[cfg(test)]
+use reference_storage::SqliteStore;
 use time::OffsetDateTime;
 
-use self::history::{Coverage, History, Integrity, Trigger, Verification};
-use crate::i18n::file_text as text;
-use crate::ui::{
-    LibraryView,
-    config::{self, BackupConfig},
-};
+use crate::{config::BackupConfig, i18n::file_text as text, ui::LibraryView};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_INPUT: LazyLock<Mutex<Instant>> = LazyLock::new(|| Mutex::new(Instant::now()));
@@ -43,71 +43,6 @@ pub(super) fn activity() {
     if let Ok(mut last) = LAST_INPUT.lock() {
         *last = Instant::now();
     }
-}
-
-fn now() -> i64 {
-    OffsetDateTime::now_utc().unix_timestamp()
-}
-
-fn configured(prefs: &BackupConfig) -> bool {
-    prefs.enabled && !prefs.directory.as_os_str().is_empty()
-}
-
-fn history(db: &Path) -> Result<History, StorageError> {
-    History::open(db, &config::config_dir().join("backup-history"))
-}
-
-fn protect(db: &Path, prefs: &BackupConfig) -> Result<(), StorageError> {
-    if configured(prefs) {
-        let log = history(db)?;
-        let store = SqliteStore::open_existing(db)?;
-        log.automatic(&store, prefs, Trigger::Change, now())?;
-    }
-    Ok(())
-}
-
-pub(super) fn before_import(db: &Path, count: usize) -> Result<Operation, StorageError> {
-    let guard = Operation::begin(&IMPORTS);
-    let prefs = config::app()?.backup;
-    if prefs.before_bulk_import && count >= prefs.bulk_import_threshold {
-        protect(db, &prefs)?;
-    }
-    Ok(guard)
-}
-
-pub(super) fn before_change(db: &Path) -> Result<(), StorageError> {
-    protect(db, &config::app()?.backup)
-}
-
-pub(super) fn restore(
-    db: &Path,
-    source: &Path,
-    target: &Path,
-    options: &RestoreOptions,
-    review: &BackupReview,
-) -> Result<BackupReport, StorageError> {
-    let prefs = config::app()?.backup;
-    if !configured(&prefs) {
-        return SqliteStore::restore_reviewed(source, target, options, review);
-    }
-    let log = history(db)?;
-    log.automatic(
-        &SqliteStore::open_existing(db)?,
-        &prefs,
-        Trigger::Restore,
-        now(),
-    )?;
-    // Keep the cross-process lock until the selected snapshot is no longer
-    // needed. A concurrent event must not prune our source during recovery.
-    SqliteStore::restore_reviewed(source, target, options, review)
-}
-
-pub(super) fn record_full(
-    db: &Path,
-    target: &Path,
-    stats: &BackupStats,
-) -> Result<(), StorageError> {
-    history(db)?.record_full(target, stats)
 }
 
 fn date(created: Option<i64>) -> String {
@@ -146,32 +81,26 @@ impl Verification {
 }
 
 pub(super) fn verify(db: &Path) -> Result<(String, bool), StorageError> {
-    verify_current(&history(db)?, db)
+    verify_current(&backups::history(db)?, db)
 }
 
-// A valid archive may predate a local edit. Check present bytes only on
-// explicit request; background reminders continue using metadata estimates.
 fn verify_current(log: &History, db: &Path) -> Result<(String, bool), StorageError> {
-    match log.verify_latest(now())? {
+    match backups::verify_current(log, db)? {
         None => Ok((word("verify-none").into(), false)),
-        Some(v) if v.result == Integrity::Verified => {
-            let current = SqliteStore::open_existing(db)?.full_backup_preflight()?;
-            let coverage = log.status(&current, None)?;
-            if !coverage.available || coverage.count != 0 {
-                return Ok((
-                    format!(
-                        "{}  {} {}{}",
-                        v.message(),
-                        word("verify-live-warning"),
-                        coverage.count,
-                        text("unit")
-                    ),
-                    false,
-                ));
-            }
+        Some((v, Some(count))) => Ok((
+            format!(
+                "{}  {} {}{}",
+                v.message(),
+                word("verify-live-warning"),
+                count,
+                text("unit")
+            ),
+            false,
+        )),
+        Some((v, None)) if v.result == Integrity::Verified => {
             Ok((format!("{}  {}", v.message(), word("verify-next")), true))
         }
-        Some(v) => Ok((v.message().into(), false)),
+        Some((v, None)) => Ok((v.message().into(), false)),
     }
 }
 
@@ -185,11 +114,14 @@ pub(super) struct Status {
 
 /// Include the last recorded location even if its volume is disconnected.
 pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
-    let prefs = config::app()?.backup;
-    let log = history(db)?;
-    let store = SqliteStore::open_existing(db)?;
-    let current = store.backup_preflight()?;
-    let status = log.status(&current, Some(&prefs))?;
+    let backups::Overview {
+        prefs,
+        current,
+        coverage: status,
+        pending,
+        automatic_root,
+        generations,
+    } = backups::overview(db)?;
     let automatic = if !prefs.enabled {
         text("disabled").to_owned()
     } else if !configured(&prefs) {
@@ -239,17 +171,15 @@ pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
             size(status.checkpoint_bytes)
         ));
     }
-    let pending = store.pending_attachment_cleanup()?;
     if pending > 0 {
         message.push('\n');
         message.push_str(&crate::i18n::cleanup_warning(pending));
     }
     Ok(Status {
         message,
-        automatic_root: log.automatic_root(&prefs),
+        automatic_root,
         full_path: status.full_path,
-        generations: log
-            .forecast(&prefs, now())?
+        generations: generations
             .into_iter()
             .filter_map(|row| {
                 let path = row.path.to_str()?.to_owned();
@@ -272,29 +202,6 @@ pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
     })
 }
 
-fn idle(db: &Path, prefs: &BackupConfig, reminder: bool) -> Result<Option<String>, StorageError> {
-    if !configured(prefs) && !reminder {
-        return Ok(None);
-    }
-    let log = history(db)?;
-    if configured(prefs) {
-        let store = SqliteStore::open_existing(db)?;
-        log.automatic(&store, prefs, Trigger::Idle, now())?;
-    }
-    if reminder {
-        let current = SqliteStore::backup_reminder(db)?;
-        let status = log.status(&current, Some(prefs))?;
-        if current.works > 0 && status.remind(prefs, now()) {
-            return Ok(Some(format!(
-                "{}  {}",
-                text("full-reminder"),
-                coverage_text(&status)
-            )));
-        }
-    }
-    Ok(None)
-}
-
 // The timer also runs while the user is active. Avoid copying style
 // favorites and other application settings into each background task.
 fn idle_request(
@@ -308,32 +215,6 @@ fn idle_request(
         .then(|| (prefs.clone(), reminder))
 }
 
-// One library per process. Its read-only windows never own an operation.
-// Hold a guard for the entire import, including cancellation, or while a
-// restore source is selected. The on-disk receipt lock remains authoritative.
-static IMPORTS: AtomicUsize = AtomicUsize::new(0);
-static RESTORES: AtomicUsize = AtomicUsize::new(0);
-
-#[must_use]
-pub(super) struct Operation(&'static AtomicUsize);
-
-impl Operation {
-    fn begin(counter: &'static AtomicUsize) -> Self {
-        counter.fetch_add(1, Ordering::AcqRel);
-        Self(counter)
-    }
-
-    pub(super) fn restore() -> Self {
-        Self::begin(&RESTORES)
-    }
-}
-
-impl Drop for Operation {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Blocker {
     Writing,
@@ -342,9 +223,9 @@ pub(super) enum Blocker {
 }
 
 fn blocked(view: &LibraryView) -> Option<Blocker> {
-    if RESTORES.load(Ordering::Acquire) != 0 {
+    if backups::restoring() {
         Some(Blocker::Restore)
-    } else if IMPORTS.load(Ordering::Acquire) != 0 {
+    } else if backups::importing() {
         Some(Blocker::Import)
     } else if view.unavailable
         || view.editor.saving
@@ -486,7 +367,7 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
             let database = db.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { idle(&database, &prefs, reminder) })
+                .spawn(async move { backups::idle(&database, &prefs, reminder) })
                 .await;
             ACTIVE.store(false, Ordering::Release);
             let notice = match result {
@@ -494,12 +375,18 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
                     schedule.done(day, input);
                     message.map(|msg| {
                         reminded = Some(day);
-                        crate::ui::feedback::Toast::warning(msg)
+                        crate::ui::feedback::Toast::warning(format!(
+                            "{}  {}",
+                            text("full-reminder"),
+                            coverage_text(&msg)
+                        ))
                     })
                 }
                 Err(err) => schedule.failed(Instant::now()).then(|| {
                     crate::ui::feedback::Toast::error(
-                        if matches!(err, StorageError::NestedSnapshot) {
+                        if matches!(err, StorageError::PendingBackupCleanup) {
+                            word("cleanup-retry")
+                        } else if matches!(err, StorageError::NestedSnapshot) {
                             word("nested")
                         } else {
                             text("auto-failed")

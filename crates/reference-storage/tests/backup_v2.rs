@@ -933,3 +933,35 @@ fn nested_snapshot_is_refused_if_a_marker_appears_after_preflight() -> TestResul
     assert!(!target.exists());
     Ok(())
 }
+
+#[test]
+fn interrupted_rotation_rechecks_remaining_bytes_and_rejects_foreign_files() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let store = library(tmp.path())?;
+    let id = SqliteStore::retention_identity(&tmp.path().join("library.sqlite3"))?;
+    let root = tmp.path().join(format!("Scrinium-{id}"));
+    fs::create_dir(&root)?;
+    let path = root.join("auto-123");
+    store.automatic_backup(&path)?;
+    let stats = SqliteStore::verify_backup(&path)?;
+    let seal =
+        SqliteStore::prepare_automatic_cleanup(&path, &id, stats.created, &stats.fingerprint)?;
+    let resume = || SqliteStore::resume_automatic_cleanup(&root, &path, &id, &seal);
+    fs::remove_file(path.join("README.html"))?;
+    let foreign = path.join("unrelated.txt");
+    fs::write(&foreign, "user data")?;
+    assert!(resume().is_err());
+    assert_eq!(fs::read_to_string(&foreign)?, "user data");
+    fs::remove_file(foreign)?;
+    let prefs = path.join("library.toml");
+    fs::write(&prefs, "different data")?;
+    assert!(resume().is_err());
+    assert!(path.join("library.sqlite3").exists());
+    fs::write(prefs, "version = 1")?;
+    assert!(SqliteStore::resume_automatic_cleanup(&root, &path, &id, "wrong").is_err());
+    resume()?;
+    assert!(!path.exists());
+    resume()?;
+    assert_eq!(fs::read(tmp.path().join("external.pdf"))?, LINK);
+    Ok(())
+}

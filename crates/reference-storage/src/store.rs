@@ -37,6 +37,9 @@ pub enum StorageError {
     /// A snapshot is incomplete, inconsistent or has an unsafe target.
     #[error("invalid library snapshot or nonempty destination")]
     Snapshot,
+    /// Backup succeeded but one or more old copies need a cleanup retry.
+    #[error("automatic backup cleanup is pending")]
+    PendingBackupCleanup,
     /// Writing under an existing snapshot would invalidate its verified layout.
     #[error("choose a destination outside the existing backup")]
     NestedSnapshot,

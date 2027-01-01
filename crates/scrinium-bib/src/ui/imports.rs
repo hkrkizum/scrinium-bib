@@ -249,7 +249,7 @@ impl Request {
                     .count();
                 plan.check_destination(db)
                     .map_err(|error| import_error(error, "import-write-error"))?;
-                let _operation = crate::ui::backups::before_import(db, count)
+                let _operation = crate::services::backups::before_import(db, count)
                     .map_err(|_| "profile-backup-error")?;
                 let result =
                     transfer::apply_with_fields(db, &plan, &actions, &fields, cancel, |count| {

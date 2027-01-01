@@ -222,8 +222,27 @@ name = "desktop-publishing"
 paths = ["src/services/publishing.rs", "src/services/publishing/**"]
 
 [[layers]]
+allow = ["desktop-config"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_storage",
+  "fs4",
+  "serde",
+  "serde_json",
+  "time",
+  "tempfile",
+  "sha2",
+  "reference_domain",
+  "reference_application",
+]
+external_mode = "opt-in"
+name = "desktop-backup"
+paths = ["src/services/backups.rs", "src/services/backups/**"]
+
+[[layers]]
 allow = [
   "desktop-widgets",
+  "desktop-backup",
   "desktop-config",
   "desktop-policy",
   "desktop-contracts",
