@@ -6,3 +6,4 @@ pub mod lifetime;
 pub mod session;
 pub mod word_many;
 pub mod word_preview;
+pub mod word_screen;

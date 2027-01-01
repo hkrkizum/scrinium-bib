@@ -29,6 +29,7 @@ fn main() -> Result {
                     Ok(())
                 }
                 "word-preview" => scrinium_e2e::perf::word_preview::run(rest),
+                "word-screen" => scrinium_e2e::perf::word_screen::run(rest),
                 _ => Err("unknown measurement".into()),
             })
         }
