@@ -13,7 +13,7 @@ def scan [source: string]: nothing -> record {
         }
         let start = $line | parse --regex '^ {0,3}(?<fence>\x60{3,}|~{3,})'
         if ($start | is-not-empty) {
-            $fence = $start.0.fence
+            $fence = $start | first | get fence
             continue
         }
         if $line =~ '^#{1,6}\s+' {
@@ -25,13 +25,18 @@ def scan [source: string]: nothing -> record {
                 $suffix += 1
                 $slug = $"($base)-($suffix)"
             }
-            $headings = $headings | append $slug
+            $headings ++= [$slug]
         }
         if $line !~ '\]\(' { continue }
         let text = $line | str replace --all --regex '\x60[^\x60]*\x60' ''
         for link in ($text | parse --regex '\]\((?<ref>[^\s)]+)') {
             if $link.ref !~ '^(?:[a-zA-Z][\w+.-]*:|//)' {
-                $links = $links | append {line: ($row.index + 1), ref: $link.ref}
+                $links ++= [
+                    {
+                        line: ($row.index + 1)
+                        ref: $link.ref
+                    }
+                ]
             }
         }
     }
@@ -46,7 +51,7 @@ def check-link [
 ]: nothing -> nothing {
     let context = $"($file):($link.line): ($link.ref)"
     let parts = $link.ref | split row '#' --number 2
-    let relative = $parts.0 | split row '?' | first | url decode
+    let relative = $parts | first | split row '?' | first | url decode
     let target = if $relative == "" {
         $file
     } else {
@@ -55,18 +60,27 @@ def check-link [
     if not ($target | str starts-with ($root + (char path_sep))) or not ($target | path exists) {
         error make --unspanned $"Missing or out-of-tree link: ($context)"
     }
-    let fragment = $parts.1? | default '' | url decode
-    if $fragment != "" and ($target | str ends-with '.md') {
-        let page = $pages | get --optional $target | default { scan (open --raw $target) }
-        if $fragment not-in $page.headings { error make --unspanned $"Unknown heading: ($context)" }
-    } else if $fragment =~ '^L\d+$' {
-        let number = $fragment | str substring 1.. | into int
-        if $number < 1 or $number > (open --raw $target | lines | length) {
-            error make --unspanned $"Source line outside file: ($context)"
+    if ($parts | length) == 2 {
+        let fragment = $parts | last | url decode
+        if $fragment != "" and ($target | str ends-with '.md') {
+            let page = $pages | get --optional $target | default { scan (open --raw $target) }
+            if $fragment not-in $page.headings { error make --unspanned $"Unknown heading: ($context)" }
+        } else if $fragment =~ '^L\d+$' {
+            let number = $fragment | str substring 1.. | into int
+            if $number < 1 or $number > (open --raw $target | lines | length) {
+                error make --unspanned $"Source line outside file: ($context)"
+            }
         }
     }
     if ($target | str ends-with '.png') and (open --raw $target | first 8) != 0x[89 50 4e 47 0d 0a 1a 0a] {
         error make --unspanned $"Invalid PNG signature: ($context)"
+    }
+}
+
+def quarto [source: string]: nothing -> record {
+    match ($source | split row "---\n" --number 3) {
+        ["", $header, $body] => { {header: $header, body: $body} }
+        _ => { error make --unspanned 'Expected Quarto front matter' }
     }
 }
 
@@ -83,13 +97,12 @@ def check-example []: nothing -> nothing {
     for field in [author title journal year] {
         assert ($bib =~ ('(?m)^\s*' + $field + '\s*=\s*\{[^{}]+\}'))
     }
-    let parts = $draft | split row "---\n" --number 3
-    assert equal $parts.0 ""
-    assert ("format: html" in ($parts.1 | lines))
-    assert ("bibliography: references.json" in ($parts.1 | lines))
+    let parts = quarto $draft
+    assert ("format: html" in ($parts.header | lines))
+    assert ("bibliography: references.json" in ($parts.header | lines))
     let marker = "\u{3010}\u{5f15}\u{7528}\u{3011}"
-    assert equal ($parts.2 | split row $marker | length) 2
-    let sentence = $parts.2 | lines | where $marker in $it | first
+    assert equal ($parts.body | split row $marker | length) 2
+    let sentence = $parts.body | lines | where $marker in $it | first
     let id = 'r[a-z2-7]{25}[aeimquy4]'
     let sample = $guide | parse --regex ('\[\[cite:(?<id>' + $id + ')--\x{9752}\x{6728}2024\]\]') | first
     assert (($sentence | str replace $marker $"[@($sample.id)]") in $guide)
@@ -97,13 +110,13 @@ def check-example []: nothing -> nothing {
     let examples = open --raw docs/writing-ja.md | parse --regex '(?s)\x60{3}markdown\n(?<example>.*?)\n\x60{3}'
     let labeled = $examples | where example =~ 'scrinium\.lua'
     assert equal ($labeled | length) 1
-    let block = $labeled.0.example | split row "---\n" --number 3
-    assert ("bibliography: references.json" in ($block.1 | lines))
-    assert ("filters:\n  - scrinium.lua\n" in $block.1)
-    let sites = $block.2 | parse --regex ('@\{(?<id>' + $id + ')--(?<label>[^}\s]+)\}')
+    let block = quarto ($labeled | first | get example)
+    assert ("bibliography: references.json" in ($block.header | lines))
+    assert ("filters:\n  - scrinium.lua\n" in $block.header)
+    let sites = $block.body | parse --regex ('@\{(?<id>' + $id + ')--(?<label>[^}\s]+)\}')
     assert equal ($sites | length) 2
-    assert equal $sites.0.id $sites.1.id
-    assert ($sites.0.label != $sites.1.label)
+    assert equal ($sites.id | uniq | length) 1
+    assert equal ($sites.label | uniq | length) 2
 }
 
 def main []: nothing -> nothing {
@@ -124,6 +137,8 @@ def main []: nothing -> nothing {
     for item in [README.md docs/README.md docs/development-ja.md] {
         assert ('performance-ja.md' in (open --raw $item)) $"Missing performance link in ($item)"
     }
+    assert error { quarto "---\nformat: html\n" }
+    assert error { quarto "text\n---\nformat: html\n---\nbody" }
     check-example
     let files = [
         README.md
@@ -134,11 +149,9 @@ def main []: nothing -> nothing {
     let pages = $files | path expand | reduce --fold {} {|file, index|
         $index | insert $file (scan (open --raw $file))
     }
-    mut count = 0
-    for file in ($pages | columns) {
-        let page = $pages | get $file
+    let count = $pages | items {|file, page|
         for link in $page.links { check-link $file $link $root $pages }
-        $count += ($page.links | length)
-    }
+        $page.links | length
+    } | math sum
     print $"Documentation: ($files | length) files, ($count) links, tutorial and labeled citations passed."
 }

@@ -11,7 +11,7 @@ def run-suite [file: path]: nothing -> int {
     }
     let totals = $result.stderr | parse --regex '(?m)^Ran (?<count>\d+) tests? in '
     if ($totals | length) != 1 { error make --unspanned $"Missing test count: ($file)" }
-    let count = $totals.0.count | into int
+    let count = $totals | first | get count | into int
     let skipped = $result.stderr | parse --regex 'skipped=(?<count>\d+)' | get count | into int | append 0 | math sum
     if $count <= $skipped { error make --unspanned $"No tests executed: ($file)" }
     print $"($file): ($count - $skipped) passed, ($skipped) skipped"

@@ -14,7 +14,8 @@ def verify [work: path, root: path]: nothing -> nothing {
     assert equal (open --raw pdf/Cargo.lock) (open --raw ($root | path join crates/reference-pdf/Cargo.lock))
     assert ('include!("probe.rs");' in (open --raw pdf/src/tests.rs))
     for template in (glob ($root | path join 'experiments/*/probe.rs.in')) {
-        rustfmt --edition 2024 --emit stdout $template | ignore
+        let result = rustfmt --edition 2024 --emit stdout $template | complete
+        assert equal $result.exit_code 0 $"Cannot parse ($template): ($result.stderr)"
     }
     let domain = $root | path join crates/reference-domain/src/lib.rs
     let atlas = $root | path join experiments/atlas57/probe.rs.in
@@ -28,10 +29,8 @@ def main []: nothing -> nothing {
     let work = mktemp --directory
     try {
         verify $work ($env.FILE_PWD | path dirname --num-levels 2)
-    } catch {|err|
+    } finally {
         rm --recursive --force $work
-        error make --unspanned $err.msg
     }
-    rm --recursive --force $work
     print "Experiment templates: generated DB and PDF inputs, parsed Rust sources and checked Atlas rejection."
 }

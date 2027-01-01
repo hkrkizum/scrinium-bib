@@ -2,14 +2,15 @@ use std/assert
 
 def entries [content: string]: nothing -> list<any> {
     let rows = $content | lines | where {|row| $row != '' } | each {|row|
-        let cells = $row | split row --number 2 "\t"
-        if ($cells | length) != 2 or $cells.0 == '' or ($cells.1 | str trim | is-empty) {
-            error make --unspanned "Missing translation"
-        }
-        {
-            key: $cells.0
-            text: $cells.1
-            tokens: ($cells.1 | parse --regex '(?<token>\{[a-z]+\})' | get -o token | default [] | sort)
+        match ($row | split row --number 2 "\t") {
+            [$key $text] if $key != '' and ($text | str trim | is-not-empty) => {
+                {
+                    key: $key
+                    text: $text
+                    tokens: ($text | parse --regex '(?<token>\{[a-z]+\})' | get -o token | default [] | sort)
+                }
+            }
+            _ => { error make --unspanned "Missing translation" }
         }
     }
     assert ($rows | is-not-empty)
@@ -21,11 +22,13 @@ def check-pair [source: string, target: string]: nothing -> nothing {
     let original = entries $source
     let english = entries $target
     assert equal $original.key $english.key
-    for row in ($english | enumerate) {
-        if $row.item.key != 'prefs-lang-ja' {
-            assert ($row.item.text !~ '[\u3040-\u30ff\u4e00-\u9fff]') $row.item.key
+    for pair in ($original | zip $english) {
+        let source_row = $pair | first
+        let row = $pair | last
+        if $row.key != 'prefs-lang-ja' {
+            assert ($row.text !~ '[\u3040-\u30ff\u4e00-\u9fff]') $row.key
         }
-        assert equal ($original | get $row.index | get tokens) $row.item.tokens $row.item.key
+        assert equal $source_row.tokens $row.tokens $row.key
     }
 }
 
@@ -49,6 +52,8 @@ def main []: nothing -> nothing {
     assert error { entries "same\tone\nsame\ttwo" }
     assert error { entries "empty\t " }
     assert error { entries "malformed" }
+    assert error { entries "\ttext" }
+    assert equal (entries "key\ttext\tmore" | first).text "text\tmore"
     assert error { check-pair "a\ta\nb\tb" "b\tb\na\ta" }
     assert error { check-pair "key\t{name} {name}" "key\t{name}" }
     assert error { check-pair "key\ttext" "key\t\u{3042}" }
