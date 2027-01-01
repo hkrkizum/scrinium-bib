@@ -240,9 +240,26 @@ name = "desktop-backup"
 paths = ["src/services/backups.rs", "src/services/backups/**"]
 
 [[layers]]
+allow = ["desktop-config", "desktop-backup"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "reference_storage",
+  "reference_import",
+  "reference_domain",
+  "reference_application",
+  "reqwest",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-import"
+paths = ["src/services/imports.rs", "src/services/imports/**"]
+
+[[layers]]
 allow = [
   "desktop-widgets",
   "desktop-backup",
+  "desktop-import",
   "desktop-config",
   "desktop-policy",
   "desktop-contracts",

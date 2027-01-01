@@ -18,13 +18,13 @@ enum Provider {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Lookup {
+pub(crate) struct Lookup {
     provider: Provider,
     value: String,
 }
 
 impl Lookup {
-    pub(super) fn parse(input: &str) -> Option<Self> {
+    pub(crate) fn parse(input: &str) -> Option<Self> {
         let input = input.trim();
         if input.len() > 512
             || input.contains(char::is_control)
@@ -71,25 +71,25 @@ impl Lookup {
         })
     }
 
-    pub(super) fn value(&self) -> &str {
+    pub(crate) fn value(&self) -> &str {
         &self.value
     }
 
-    pub(super) fn host(&self) -> &'static str {
+    pub(crate) fn host(&self) -> &'static str {
         match self.provider {
             Provider::Crossref => "api.crossref.org",
             Provider::PubMed => "eutils.ncbi.nlm.nih.gov",
         }
     }
 
-    pub(super) fn source(&self) -> &'static str {
+    pub(crate) fn source(&self) -> &'static str {
         match self.provider {
             Provider::Crossref => "Crossref",
             Provider::PubMed => "PubMed",
         }
     }
 
-    pub(super) fn format(&self) -> Format {
+    pub(crate) fn format(&self) -> Format {
         match self.provider {
             Provider::Crossref => Format::Ris,
             Provider::PubMed => Format::Nbib,
@@ -167,7 +167,7 @@ impl Lookup {
         Ok(())
     }
 
-    pub(super) fn fetch(&self, db: &Path, template: &str) -> Result<transfer::Preview> {
+    pub(crate) fn fetch(&self, db: &Path, template: &str) -> Result<transfer::Preview> {
         self.preview(db, template, get)
     }
 

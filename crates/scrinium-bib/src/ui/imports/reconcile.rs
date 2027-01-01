@@ -1,7 +1,7 @@
 //! Field-level review for matched imports, including repeated values.
 use super::*;
+use crate::services::imports::{Choice, Effect, Field, Selection};
 use gpui_kit::component::checkbox::Checkbox;
-use reference_storage::transfer::{Choice, Effect, Field, Selection};
 
 /// Localized import field prompts.
 pub(super) fn text(key: &'static str) -> &'static str {
@@ -267,11 +267,10 @@ mod tests {
         let Reply::Preview(plan) = run(preview())? else {
             return Err("missing preview".into());
         };
-        run(Request::Apply(
-            plan,
-            vec![Action::Insert],
-            Selections::new(),
-        ))?;
+        run(
+            Request::approved(plan, vec![Action::Insert], Selections::new(), false)
+                .ok_or("insert")?,
+        )?;
         std::fs::write(
             &file,
             "TY  - JOUR\nID  - A\nTI  - New\nAB  - Added\nER  -\n",
@@ -289,11 +288,11 @@ mod tests {
             select(row, title, Edit::Clear),
             (Action::Skip, Selection::new())
         );
-        let Reply::Completed(summary) = run(Request::Apply(
-            changed,
-            vec![action],
-            Selections::from([(0, filled)]),
-        ))?
+        let Reply::Completed(summary) =
+            run(
+                Request::approved(changed, vec![action], Selections::from([(0, filled)]), true)
+                    .ok_or("reconcile")?,
+            )?
         else {
             return Err("missing summary".into());
         };
