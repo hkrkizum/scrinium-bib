@@ -4,6 +4,8 @@ use serde_json::Value;
 use std::{fs, path::Path};
 
 mod isolated;
+mod manuscripts;
+pub use manuscripts::{project_docx, project_odt};
 mod repair;
 pub use repair::repair;
 mod scan;
