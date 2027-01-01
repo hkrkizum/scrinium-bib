@@ -10,6 +10,7 @@ fn only_named_fixture_overrides_below_the_suite_home_are_allowed() -> Result {
         &mut app,
         &[
             ("SCRINIUM_CONFIG_DIR", config),
+            ("SCRINIUM_PERF_TRACE", config),
             ("SCRINIUM_TEST_NO_WATCH", "1"),
         ],
     )?;
@@ -18,6 +19,7 @@ fn only_named_fixture_overrides_below_the_suite_home_are_allowed() -> Result {
     assert!(printed.contains("SCRINIUM_TEST_NO_WATCH=1"));
     for setting in [
         ("DISPLAY", ":0"),
+        ("SCRINIUM_PERF_TRACE", "/outside"),
         ("SCRINIUM_CONFIG_DIR", "/outside"),
         ("SCRINIUM_TEST_NO_WATCH", "abc"),
     ] {

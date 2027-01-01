@@ -186,6 +186,14 @@ impl Desktop {
         }
         Ok(())
     }
+    /// Process whose memory is being measured in the current session.
+    pub fn app_pid(&self) -> Result<u32> {
+        self.app
+            .borrow()
+            .as_ref()
+            .map(Owned::pid)
+            .ok_or_else(|| "no active application".into())
+    }
     /// Explicit fault injection for the comparison only.
     pub fn interrupt(&self) -> Result {
         self.app

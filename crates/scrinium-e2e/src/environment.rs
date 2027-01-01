@@ -28,7 +28,7 @@ impl Profile {
     pub fn override_app(&self, cmd: &mut Command, overrides: &[(&str, &str)]) -> Result {
         for &(key, value) in overrides {
             match key {
-                "SCRINIUM_CONFIG_DIR" => {
+                "SCRINIUM_CONFIG_DIR" | "SCRINIUM_PERF_TRACE" => {
                     let suffix = Path::new(value).strip_prefix(self.root())?;
                     let mut path = self.root().to_path_buf();
                     for part in suffix.components() {

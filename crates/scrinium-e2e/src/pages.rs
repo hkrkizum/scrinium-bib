@@ -13,8 +13,8 @@ use std::time::Duration;
 pub struct Work(pub &'static str, pub &'static str);
 
 impl Work {
-    fn lookup(&self, d: &Desktop) -> Result<Option<String>> {
-        let db = read_db(&d.db)?;
+    fn lookup(&self, path: &std::path::Path) -> Result<Option<String>> {
+        let db = read_db(path)?;
         let mut stmt=db.prepare("SELECT w.citation_key, c.token FROM works w LEFT JOIN citation_ids c ON c.work_id=w.id WHERE w.title=?")?;
         let mut rows = stmt.query([self.0])?;
         let Some(row) = rows.next()? else {
@@ -33,6 +33,10 @@ impl Work {
     }
     /// Register through the form. SQLite only observes the committed result.
     pub fn register(&self, d: &Desktop) -> Result<String> {
+        self.register_at(d, &d.db)
+    }
+    /// Register on an isolated secondary library.
+    pub fn register_at(&self, d: &Desktop, path: &std::path::Path) -> Result<String> {
         d.wait("registration button", || d.dark(1208, 786, 40, 8, 100))?;
         d.click(1270, 261)?;
         d.type_text(self.0)?;
@@ -40,14 +44,14 @@ impl Work {
         d.type_text(self.1)?;
         d.click(1294, 793)?;
         d.wait(&format!("saved {}", self.0), || {
-            Ok(self.lookup(d)?.is_some())
+            Ok(self.lookup(path)?.is_some())
         })?;
         d.wait("detail preview", || d.dark(1228, 118, 60, 8, 100))?;
-        self.lookup(d)?.ok_or_else(|| "missing identity".into())
+        self.lookup(path)?.ok_or_else(|| "missing identity".into())
     }
     /// Verify the title-key-token association was not changed across launches.
     pub fn persisted(&self, d: &Desktop, expected: &str) -> Result {
-        let actual = self.lookup(d)?;
+        let actual = self.lookup(&d.db)?;
         if actual.as_deref() != Some(expected) {
             return Err(format!("expected {expected}, observed {actual:?}").into());
         }
