@@ -66,6 +66,50 @@ pub(super) fn read(
     Ok(())
 }
 
+// Publish the count and the proof in the same transaction as the managed
+// file. On restart an unfinished row may no longer have its source files.
+pub(super) fn published(
+    tx: &Transaction<'_>,
+    batch: i64,
+    position: i64,
+    slot: usize,
+    receipt: CopyReceipt,
+) -> Result<()> {
+    let remaining: i64 = tx.query_row(
+        "UPDATE import_lines SET attached=attached+1, missing=missing-1
+         WHERE batch=?1 AND position=?2 AND missing>0 RETURNING missing",
+        (batch, position),
+        |row| row.get(0),
+    )?;
+    if remaining > 0 {
+        insert(tx, batch, position, slot, &receipt, false)?;
+    }
+    Ok(())
+}
+
+fn insert(
+    tx: &Transaction<'_>,
+    batch: i64,
+    position: i64,
+    slot: usize,
+    receipt: &CopyReceipt,
+    reused: bool,
+) -> Result<()> {
+    if !installed(tx)? {
+        tx.execute_batch(SCHEMA)?;
+    }
+    tx.prepare_cached("INSERT INTO scrinium_import_copies VALUES(?1,?2,?3,?4,?5,?6)")?
+        .execute(params![
+            batch,
+            position,
+            slot as i64,
+            receipt.id,
+            receipt.sha,
+            reused
+        ])?;
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct Completed(Vec<(usize, CopyReceipt, bool)>);
 
@@ -95,26 +139,18 @@ impl Completed {
         position: i64,
         expected: usize,
     ) -> Result<()> {
-        // Normal complete imports need neither a new table nor duplicate hashes.
+        // Replace provisional receipts with the final set, including files
+        // verified without copying. Completed rows only retain reuse counts.
+        if expected > 1 && installed(tx)? {
+            tx.execute(
+                "DELETE FROM scrinium_import_copies WHERE batch=?1 AND position=?2",
+                (batch, position),
+            )?;
+        }
         let partial = self.count() < expected;
-        if self.0.is_empty() || (!partial && !self.0.iter().any(|entry| entry.2)) {
-            return Ok(());
-        }
-        if !installed(tx)? {
-            tx.execute_batch(SCHEMA)?;
-        }
-        let mut insert =
-            tx.prepare_cached("INSERT INTO scrinium_import_copies VALUES(?1,?2,?3,?4,?5,?6)")?;
         for (slot, receipt, reused) in &self.0 {
             if partial || *reused {
-                insert.execute(params![
-                    batch,
-                    position,
-                    *slot as i64,
-                    receipt.id,
-                    receipt.sha,
-                    reused
-                ])?;
+                insert(tx, batch, position, *slot, receipt, *reused)?;
             }
         }
         Ok(())

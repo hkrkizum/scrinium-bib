@@ -295,3 +295,133 @@ fn managed_retirement_measures_two_writer_leases_and_a_concurrent_tag()
     );
     Ok(())
 }
+
+#[path = "../../../../tests/fixtures/interruption.rs"]
+mod interruption;
+
+#[test]
+fn process_exit_during_second_copy_preserves_first_receipt_and_releases_staging()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::transfer::{PendingIndex, history};
+    use reference_application::ReferenceStore;
+
+    let plan = |root: &Path| {
+        preview(
+            &root.join("library"),
+            &root.join("input.xml"),
+            Parser::new(Format::EndNoteXml, fixture),
+            "source",
+            Some(root),
+        )
+    };
+    let cancel = AtomicBool::new(false);
+    if interruption::child() {
+        let root = std::env::current_dir()?;
+        SqliteStore::open(root.join("library"))?;
+        // Both files fit in a single chunk. The first commit precedes the
+        // second callback; its sibling's staging lease is still held on exit.
+        on_copy(|| {
+            on_copy(|| {
+                interruption::stop_at("second-copy");
+                Ok(())
+            });
+            Ok(())
+        });
+        apply(
+            &root.join("library"),
+            &plan(&root)?,
+            &[Action::Insert],
+            &cancel,
+            |_| {},
+        )?;
+        return Err("both copies finished".into());
+    }
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library");
+    fs::write(root.join("input.xml"), "two attachments")?;
+    fs::write(root.join("one.pdf"), b"%PDF-1.7 first")?;
+    fs::write(root.join("two.pdf"), b"%PDF-1.7 second")?;
+    interruption::interrupt(root, "second-copy")?;
+    assert_eq!(fs::read_dir(root.join("library.files.pending"))?.count(), 1);
+    let store = SqliteStore::open_existing(&db)?;
+    assert_eq!(fs::read_dir(staging_dir(&store.db)?)?.count(), 0);
+    let work = store.list()?.remove(0);
+    let saved = store.attachments(work.id)?;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(fs::read(&saved[0].path)?, b"%PDF-1.7 first");
+    let stopped = history(&db)?.remove(0);
+    assert!(stopped.stopped);
+    assert_eq!(
+        (stopped.added, stopped.attached, stopped.missing),
+        (1, 1, 1)
+    );
+    assert_eq!(
+        PendingIndex::read(&db)?.batches().next(),
+        Some(stopped.batch)
+    );
+
+    fs::remove_file(root.join("one.pdf"))?;
+    let retry = plan(root)?.resume(stopped.batch)?;
+    assert!(retry.recheck_copy(0, 0));
+    fs::write(root.join("two.pdf"), b"%PDF-1.7 changed")?;
+    let resume = |p| apply(&db, p, &[Action::Keep], &cancel, |_| {});
+    assert!(matches!(
+        resume(&retry),
+        Err(StorageError::ImportAttachmentChanged { row: 0, slot: 1 })
+    ));
+    assert_eq!(store.attachments(work.id)?, saved);
+    assert_eq!(history(&db)?, std::slice::from_ref(&stopped));
+    let done = resume(&plan(root)?.resume(stopped.batch)?)?;
+    assert_eq!((done.attached, done.missing, done.reused), (2, 0, 1));
+    let files = store.attachments(work.id)?;
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0], saved[0]);
+    assert_eq!(fs::read(&files[1].path)?, b"%PDF-1.7 changed");
+    assert_eq!(fs::read_dir(managed_dir(&store.db)?)?.count(), 2);
+    assert_eq!(store.list()?, [work]);
+    assert!(plan(root)?.resume(done.batch).is_err());
+    Ok(())
+}
+
+#[test]
+fn failed_copy_receipt_rolls_back_the_attachment_and_its_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library");
+    let store = SqliteStore::open(&db)?;
+    let input = root.join("input.ris");
+    fs::write(&input, "one attachment")?;
+    fs::write(root.join("paper.pdf"), b"%PDF-1.7 paper")?;
+    let plan = preview(
+        &db,
+        &input,
+        Parser::new(Format::Ris, fixture),
+        "source",
+        Some(root),
+    )?;
+    store.db.execute_batch(
+        "CREATE TRIGGER stop_copy BEFORE UPDATE OF attached ON import_lines
+         WHEN NEW.attached>0 BEGIN SELECT RAISE(ABORT,'receipt failure'); END;",
+    )?;
+    assert!(
+        apply(
+            &db,
+            &plan,
+            &[Action::Insert],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err()
+    );
+    let stopped = crate::transfer::history(&db)?.remove(0);
+    assert_eq!(
+        (stopped.added, stopped.attached, stopped.missing),
+        (1, 0, 1)
+    );
+    assert!(store.attachments(ReferenceId(1))?.is_empty());
+    assert_eq!(fs::read_dir(managed_dir(&store.db)?)?.count(), 0);
+    assert_eq!(fs::read_dir(staging_dir(&store.db)?)?.count(), 0);
+    Ok(())
+}

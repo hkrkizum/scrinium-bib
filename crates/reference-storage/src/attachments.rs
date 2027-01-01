@@ -87,6 +87,7 @@ pub(super) struct Approval<'a> {
     pub(super) prior: Option<&'a CopyReceipt>,
     pub(super) verify_only: bool,
     pub(super) check_target: &'a dyn Fn(&Transaction<'_>) -> Result<()>,
+    pub(super) record_copy: &'a dyn Fn(&Transaction<'_>, CopyReceipt) -> Result<()>,
     pub(super) row: usize,
     pub(super) slot: usize,
     pub(super) template: &'a str,
@@ -528,6 +529,15 @@ impl SqliteStore {
         }
         checkpoint(cancel)?;
         if let Some(copy) = staged {
+            if let Some(review) = import {
+                (review.record_copy)(
+                    &tx,
+                    CopyReceipt {
+                        id,
+                        sha: sha.ok_or(Invalid)?,
+                    },
+                )?;
+            }
             copy.publish(tx)?;
         } else {
             tx.commit()?;

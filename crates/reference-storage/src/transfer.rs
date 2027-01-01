@@ -589,6 +589,9 @@ pub fn apply_tracked(
                             prior: plan.prior_copy(n, i),
                             verify_only,
                             check_target: &confirm_work,
+                            record_copy: &|tx, receipt| {
+                                copies::published(tx, batch, position, i, receipt)
+                            },
                             row: n,
                             slot: i,
                             template: &plan.pdf_template,
