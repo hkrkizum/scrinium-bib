@@ -14,8 +14,9 @@ def classify [before: string, after: string]: nothing -> string {
 }
 
 def exercise [policy: record]: nothing -> nothing {
+    let repository = git init --quiet --object-format=sha256 --initial-branch=main | complete
+    assert equal $repository.exit_code 0 $repository.stderr
     try {
-        git init --quiet --object-format=sha256 --initial-branch=main
         git config user.name Tester
         git config user.email test@example.invalid
         mkdir qa docs/internal/images
@@ -49,10 +50,10 @@ def exercise [policy: record]: nothing -> nothing {
             {base: ''}
             {base: '--stat'}
             {
-                base: ('' | fill -c 0 -w 64)
+                base: ('' | fill --character 0 --width 64)
             }
             {
-                base: ('' | fill -c f -w 40)
+                base: ('' | fill --character f --width 40)
             }
         ] {
             assert equal (select-scope ($pr | merge $fields)).scope full
@@ -90,9 +91,15 @@ def exercise [policy: record]: nothing -> nothing {
             assert equal (classify $repaired $linked) full
             $linked
         } catch {|err| error make --unspanned $"Scope mode and symlink checks failed: ($err.rendered)" }
+        0x[61620063] | save --raw docs/invalid.md
+        let binary = commit
+        assert equal (classify $link $binary) full
+        'valid text' | save --raw --force docs/invalid.md
+        let text = commit
+        assert equal (classify $binary $text) full
         'bad image' | save docs/internal/images/invalid.png
         let bad = commit
-        assert equal (classify $link $bad) full
+        assert equal (classify $text $bad) full
         'docs code' | save docs/code.py
         let violation = commit
         assert equal (classify $bad $violation) full
@@ -155,14 +162,15 @@ def main []: nothing -> nothing {
         for ext in [jpg jpeg png webp] {
             assert equal (document-kind $"docs/images/test.($ext)" $policy.documentation) $ext
         }
+        let separator = char nul
         for raw in [
-            'unknown'
-            ":100644 100644 a b R100\u{0}docs/old.md\u{0}"
-            "x\u{0}docs/name.md"
+            unknown
+            $":100644 100644 a b R100($separator)docs/old.md($separator)"
+            $"x($separator)docs/name.md"
         ] {
             assert error { parse-diff $raw }
         }
-        for key in ($env | columns | where $it starts-with 'GIT_') { hide-env $key }
+        for key in ($env | columns | where $it starts-with GIT_) { hide-env $key }
         load-env {GIT_CONFIG_GLOBAL: /dev/null GIT_CONFIG_NOSYSTEM: '1' GIT_ALLOW_PROTOCOL: file}
         cd $tmp
         exercise $policy

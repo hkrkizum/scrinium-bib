@@ -1,10 +1,10 @@
 # Classify repository-relative paths using the shared placement policy.
 export def document-kind [path: string, policy: record]: nothing -> string {
     if $path =~ '(^|/)(?:\.{1,2}|)(?:/|$)' { return '' }
-    if $path in $policy.root_files { return 'text' }
+    if $path in $policy.root_files { return text }
     if not ($path | str starts-with $policy.root) { return '' }
     let ext = $path | path parse | get extension
-    if $ext in $policy.text_extensions { return 'text' }
+    if $ext in $policy.text_extensions { return text }
     if $ext in $policy.image_extensions and ($policy.image_roots | any {|prefix| $path | str starts-with $prefix }) {
         return $ext
     }
@@ -42,7 +42,7 @@ def valid-blob [id: string, kind: string]: nothing -> bool {
     let data = (git-output cat-file blob $id).stdout | into binary
     match $kind {
         text => {
-            ($data | decode utf-8 | encode utf-8) == $data and not ($data | decode utf-8 | str contains (char nul))
+            ($data | decode utf-8 | encode utf-8) == $data and ($data | bytes index-of 0x[00]) == -1
         }
         png => { ($data | bytes starts-with 0x[89504e470d0a1a0a0000000d49484452]) and ($data | bytes ends-with 0x[49454e44ae426082]) }
         jpg | jpeg => { ($data | bytes starts-with 0x[ffd8ff]) and ($data | bytes ends-with 0x[ffd9]) }
@@ -59,7 +59,7 @@ def document [change: record, policy: record]: nothing -> bool {
         {id: $change.new, mode: $change.new_mode, absent: D}
     ] {
         if $change.status == $side.absent {
-            if $side.mode != '000000' or $side.id !~ '^0+$' { return false }
+            if $side.mode != '000000' or $side.id =~ '[^0]' { return false }
         } else if $side.mode != $policy.git_mode or not (valid-blob $side.id $kind) {
             return false
         }
