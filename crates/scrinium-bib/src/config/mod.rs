@@ -96,6 +96,10 @@ fn load<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
 
 fn stage(path: &Path, value: &impl Serialize) -> io::Result<tempfile::NamedTempFile> {
     let text = toml::to_string_pretty(value).map_err(|_| invalid())?;
+    stage_text(path, &text)
+}
+
+fn stage_text(path: &Path, text: &str) -> io::Result<tempfile::NamedTempFile> {
     if text.len() as u64 > MAX_BYTES {
         return Err(invalid());
     }
@@ -114,6 +118,7 @@ pub(crate) fn app() -> io::Result<AppConfig> {
 }
 
 fn app_in(dir: &Path) -> io::Result<AppConfig> {
+    recover_settings(dir)?;
     let app: AppConfig = load(&dir.join("config.toml"))?;
     app.validate()?;
     Ok(app)
@@ -157,6 +162,10 @@ fn preserve_settings(path: &Path, suffix: &str) -> io::Result<()> {
 // through read, validation and both renames, including any rollback.
 // Leave the file in place so another process cannot lock a different inode.
 fn lock_settings(path: &Path) -> io::Result<fs::File> {
+    settings_lock(path, true)
+}
+
+fn settings_lock(path: &Path, create: bool) -> io::Result<fs::File> {
     let mut path = path.as_os_str().to_owned();
     path.push(".lock");
     match fs::symlink_metadata(&path) {
@@ -165,12 +174,108 @@ fn lock_settings(path: &Path) -> io::Result<fs::File> {
         _ => {}
     }
     let lock = fs::File::options()
-        .create(true)
+        .create(create)
         .truncate(false)
         .write(true)
         .open(path)?;
     lock.try_lock()?;
     Ok(lock)
+}
+
+const PENDING: &str = ".settings.pending.toml";
+
+// A journal lives in the app directory only. Recovery may restore config.toml
+// in this directory, never write settings to a path taken from the journal.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsJournal {
+    previous: Option<String>,
+    next: String,
+    library: PathBuf,
+    library_before: Option<String>,
+    library_after: String,
+}
+
+fn fingerprint(path: &Path) -> io::Result<Option<String>> {
+    use sha2::{Digest, Sha256};
+    Ok(legacy_text(path, MAX_BYTES)?.map(|text| {
+        Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }))
+}
+
+impl SettingsJournal {
+    fn prepare(
+        dir: &Path,
+        library: &Path,
+        app: &tempfile::NamedTempFile,
+        scoped: &tempfile::NamedTempFile,
+    ) -> io::Result<Self> {
+        let state = Self {
+            previous: legacy_text(&dir.join("config.toml"), MAX_BYTES)?,
+            next: fingerprint(app.path())?.ok_or_else(invalid)?,
+            library: std::path::absolute(library)?,
+            library_before: fingerprint(library)?,
+            library_after: fingerprint(scoped.path())?.ok_or_else(invalid)?,
+        };
+        let journal = dir.join(PENDING);
+        stage(&journal, &state)?.persist_noclobber(&journal)?;
+        Ok(state)
+    }
+
+    fn rollback(&self, app: &Path) -> io::Result<()> {
+        if let Some(text) = &self.previous {
+            let original: AppConfig = toml::from_str(text).map_err(|_| invalid())?;
+            original.validate()?;
+            stage_text(app, text)?.persist(app)?;
+        } else {
+            fs::remove_file(app)?;
+        }
+        Ok(())
+    }
+}
+
+fn recover_settings(dir: &Path) -> io::Result<()> {
+    let journal = dir.join(PENDING);
+    match journal.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+        Ok(info) if !info.is_file() => return Err(invalid()),
+        Ok(_) => {}
+    }
+    let app = dir.join("config.toml");
+    let _device = lock_settings(&app)?;
+    let state: SettingsJournal = match read(&journal) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    // The first rename never happened, or rollback completed before exit.
+    if legacy_text(&app, MAX_BYTES)? == state.previous {
+        return fs::remove_file(journal);
+    }
+    if fingerprint(&app)?.as_ref() != Some(&state.next)
+        || !state.library.is_absolute()
+        || !state
+            .library
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| name == "library.toml" || name.ends_with(".library.toml"))
+    {
+        return Err(invalid());
+    }
+    // Never recreate a missing library directory or its lock. Keep ambiguous
+    // pairs intact rather than undoing another editor's independent save.
+    let _library = settings_lock(&state.library, false)?;
+    let current = fingerprint(&state.library)?;
+    if current.as_ref() != Some(&state.library_after) {
+        if current != state.library_before {
+            return Err(invalid());
+        }
+        state.rollback(&app)?;
+    }
+    fs::remove_file(journal)
 }
 
 pub(crate) fn update_library(
@@ -232,6 +337,7 @@ fn favorite_in(dir: &Path, id: &str, favorite: bool) -> io::Result<()> {
         return Err(invalid());
     }
     let _guard = SAVING.lock().map_err(|_| invalid())?;
+    recover_settings(dir)?;
     fs::create_dir_all(dir)?;
     let path = dir.join("config.toml");
     let _file = lock_settings(&path)?;
@@ -307,6 +413,7 @@ fn save_in(
     mut next: Preferences,
 ) -> io::Result<Preferences> {
     let _guard = SAVING.lock().map_err(|_| invalid())?;
+    recover_settings(dir)?;
     let library_file = library_path(db);
     let _library = lock_settings(&library_file)?;
     fs::create_dir_all(dir)?;
@@ -326,10 +433,6 @@ fn save_in(
     next.validate()?;
     let app = stage(&app_file, &next.app)?;
     let scoped = stage(&library_file, &next.library)?;
-    let previous = app_file
-        .try_exists()?
-        .then(|| stage(&app_file, &old))
-        .transpose()?;
     if !order::multiple(old.sort()) && order::multiple(next.app.sort()) {
         preserve_settings(&app_file, ".before-multi-sort")?;
     } else if !order::column(old.sort()) && order::column(next.app.sort()) {
@@ -340,15 +443,15 @@ fn save_in(
     if old.language.is_japanese() && !next.app.language.is_japanese() {
         preserve_settings(&app_file, ".before-language")?;
     }
+    let journal = SettingsJournal::prepare(dir, &library_file, &app, &scoped)?;
     app.persist(&app_file)?;
     if let Err(error) = scoped.persist(&library_file) {
-        if let Some(backup) = previous {
-            backup.persist(app_file)?;
-        } else {
-            fs::remove_file(app_file)?;
-        }
+        journal.rollback(&app_file)?;
+        fs::remove_file(dir.join(PENDING))?;
         return Err(error.error);
     }
+    // Both files are committed. An interrupted cleanup is idempotent.
+    let _ = fs::remove_file(dir.join(PENDING));
     Ok(next)
 }
 
