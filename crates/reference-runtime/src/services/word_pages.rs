@@ -197,12 +197,30 @@ impl Book {
     }
 }
 
+// EOF only closes the pipe. Keep the same budget through process exit.
+// On any error the Managed owner kills and reaps the child before returning.
+fn wait_for_exit(child: &mut Managed, started: Instant, budget: Duration) -> io::Result<bool> {
+    loop {
+        let remaining = budget
+            .checked_sub(started.elapsed())
+            .ok_or(io::ErrorKind::TimedOut)?;
+        if let Some(status) = child.0.try_wait()? {
+            return Ok(status.success());
+        }
+        std::thread::sleep(remaining.min(POLL));
+    }
+}
+
 /// Render once using the host-selected worker without retaining any pages.
 pub fn pdf_with_program(bytes: Vec<u8>, program: &WorkerProgram) -> io::Result<Vec<u8>> {
     if bytes.len() > LIMIT {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let mut process = Process::spawn("pdf", program)?;
+    read_pdf(bytes, Process::spawn("pdf", program)?, TIMEOUT)
+}
+
+fn read_pdf(bytes: Vec<u8>, mut process: Process, budget: Duration) -> io::Result<Vec<u8>> {
+    let started = Instant::now();
     let mut data = Vec::new();
     let mut input = process.input.take().ok_or(io::ErrorKind::BrokenPipe)?;
     guarded(&mut process.child.0, &AtomicBool::new(false), || {
@@ -214,7 +232,7 @@ pub fn pdf_with_program(bytes: Vec<u8>, program: &WorkerProgram) -> io::Result<V
             .read_to_end(&mut data)
     })?;
     if data.len() > LIMIT
-        || !process.child.0.wait()?.success()
+        || !wait_for_exit(&mut process.child, started, budget)?
         || !data.starts_with(b"%PDF-")
         || !data.trim_ascii_end().ends_with(b"%%EOF")
     {
@@ -226,6 +244,42 @@ pub fn pdf_with_program(bytes: Vec<u8>, program: &WorkerProgram) -> io::Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_stdout_does_not_remove_the_worker_deadline() -> io::Result<()> {
+        use std::process::Command;
+        // Supply a complete PDF and EOF independently of the sleeping child.
+        // The input and process lifetime use the real renderer transport.
+        use std::os::fd::OwnedFd;
+        let mut command = Command::new("sleep");
+        command.arg("10");
+        let (child, input, _) = child::spawn(command)?;
+        #[cfg(target_os = "linux")]
+        let pid = child.0.id();
+        let (reader, mut writer) = io::pipe()?;
+        writer.write_all(b"%PDF-1.7\n%%EOF\n")?;
+        drop(writer);
+        let process = Process {
+            child,
+            input: Some(input),
+            output: ChildStdout::from(OwnedFd::from(reader)),
+            map: None,
+        };
+        let start = Instant::now();
+        let outcome = read_pdf(vec![1], process, Duration::from_millis(50));
+        assert!(outcome.is_err_and(|e| e.kind() == io::ErrorKind::TimedOut));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        #[cfg(target_os = "linux")]
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).try_exists()?);
+        let mut success = Managed(Command::new("true").spawn()?);
+        assert!(wait_for_exit(
+            &mut success,
+            Instant::now(),
+            Duration::from_secs(5)
+        )?);
+        Ok(())
+    }
 
     #[test]
     fn failed_program_does_not_leave_a_book_busy_or_publish_a_pdf() -> io::Result<()> {
