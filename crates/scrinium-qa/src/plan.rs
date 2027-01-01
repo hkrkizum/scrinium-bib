@@ -1,6 +1,6 @@
 //! Versioned input and execution contract shared by measurement and collection.
 use crate::error::Result;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 pub(crate) const MEMORY: &[&str] = &["L01", "L02", "L03", "M01-docx", "M01-odt", "M02"];
 const STRESS: &[&str] = &["S01", "S02", "S03"];
@@ -58,16 +58,31 @@ pub(crate) fn conditions(manifest: &Value, case: &str) -> Result<Map<String, Val
         _ => "debug",
     };
     let screen = MEMORY.contains(&case) || matches!(case, "Q02" | "control" | "T01");
-    let key = json!({
-        "measurement_version":manifest["measurement_version"], "case":case, "fixture":format!("{fixture}-v1"),
-        "seed":matches!(case,"Q01"|"S03"|"A01").then_some(17),
-        "platform":manifest["platform"], "cpu":manifest["cpu"], "runner":manifest["runner"],
-        "profile":profile,"workers":1,"cache":"fresh-fixture","display":screen.then_some("Xvfb-1602x911x24-software"),
-        "cycles":MEMORY.contains(&case).then_some(repetitions(suite).0),
-    });
-    key.as_object()
-        .cloned()
-        .ok_or_else(|| "invalid measurement key".into())
+    let mut key = Map::new();
+    for field in ["measurement_version", "platform", "cpu", "runner"] {
+        key.insert(field.into(), manifest[field].clone());
+    }
+    key.insert("case".into(), case.into());
+    key.insert("fixture".into(), format!("{fixture}-v1").into());
+    key.insert(
+        "seed".into(),
+        matches!(case, "Q01" | "S03" | "A01").then_some(17).into(),
+    );
+    key.insert("profile".into(), profile.into());
+    key.insert("workers".into(), 1.into());
+    key.insert("cache".into(), "fresh-fixture".into());
+    key.insert(
+        "display".into(),
+        screen.then_some("Xvfb-1602x911x24-software").into(),
+    );
+    key.insert(
+        "cycles".into(),
+        MEMORY
+            .contains(&case)
+            .then_some(repetitions(suite).0)
+            .into(),
+    );
+    Ok(key)
 }
 
 #[cfg(test)]

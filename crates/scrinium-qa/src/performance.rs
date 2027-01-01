@@ -491,14 +491,23 @@ pub fn measure(suite: &str, selection: &str, workspace: PathBuf, desktop: PathBu
     } else {
         "local"
     };
-    let manifest = json!({
-        "schema_version":1,"measurement_version":1,"commit":env::var("SCRINIUM_PERF_COMMIT").ok(),
-        "suite":suite,"run":run,"run_id":env::var("GITHUB_RUN_ID").unwrap_or_else(|_|run.into()),
-        "attempt":env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_|"1".into()),
-        "timestamp":env::var("SCRINIUM_PERF_TIMESTAMP")?,
-        "platform":env::var("SCRINIUM_PERF_PLATFORM")?,"cpu":cpu_model(),"image":env::var("ImageVersion").ok(),
-        "rustc":env::var("SCRINIUM_PERF_RUSTC").ok(),"runner":runner,"cases":cases,"selection":selection,
-    });
+    let mut manifest =
+        json!({"schema_version":1, "measurement_version":1, "suite":suite, "run":run});
+    manifest["run_id"] = env::var("GITHUB_RUN_ID")
+        .unwrap_or_else(|_| run.into())
+        .into();
+    manifest["attempt"] = env::var("GITHUB_RUN_ATTEMPT")
+        .unwrap_or_else(|_| "1".into())
+        .into();
+    manifest["commit"] = env::var("SCRINIUM_PERF_COMMIT").ok().into();
+    manifest["timestamp"] = env::var("SCRINIUM_PERF_TIMESTAMP")?.into();
+    manifest["platform"] = env::var("SCRINIUM_PERF_PLATFORM")?.into();
+    manifest["cpu"] = cpu_model().into();
+    manifest["image"] = env::var("ImageVersion").ok().into();
+    manifest["rustc"] = env::var("SCRINIUM_PERF_RUSTC").ok().into();
+    manifest["runner"] = runner.into();
+    manifest["cases"] = json!(cases);
+    manifest["selection"] = selection.into();
     write(&directory.join("manifest.json"), &manifest)?;
     write(&root.join("latest.json"), &json!({"run":run}))?;
     let (cycles, idle) = plan::repetitions(suite);

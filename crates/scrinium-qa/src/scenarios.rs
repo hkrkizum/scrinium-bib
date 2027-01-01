@@ -113,11 +113,14 @@ pub(crate) fn styles(text: &str) -> Result<Value> {
             }
             Ok(ms)
         };
-        styles[key] = json!({
-            "read_ms":timing(read)?,"render_ms":timing(render)?,"total_ms":timing(total)?,
-            "warnings":warnings.parse::<u64>()?, "peak_kib":peak.parse::<u64>()?,
-            "start_kib":start.parse::<u64>()?, "after_kib":after.parse::<u64>()?,
+        let mut entry = json!({
+            "read_ms":timing(read)?, "render_ms":timing(render)?, "total_ms":timing(total)?
         });
+        entry["warnings"] = warnings.parse::<u64>()?.into();
+        entry["peak_kib"] = peak.parse::<u64>()?.into();
+        entry["start_kib"] = start.parse::<u64>()?.into();
+        entry["after_kib"] = after.parse::<u64>()?.into();
+        styles[key] = entry;
     }
     if styles.as_object().is_none_or(|styles| styles.len() != 16) {
         return Err("missing citation result".into());
