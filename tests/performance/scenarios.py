@@ -78,19 +78,19 @@ class Failure(Exception):
     """Failure of the operation, as distinct from a harness/configuration error."""
 
 
-def execute(command, deadline, **env):
+def execute(command, deadline, *, include_stderr=False, **env):
     timeout = require_time(deadline, monotonic())
     with subprocess.Popen(
         command,
         start_new_session=True,
         text=True,
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stderr=subprocess.PIPE,
         errors="replace",
         env={**os.environ, **env},
     ) as child:
         try:
-            output = child.communicate(timeout=timeout)[0]
+            output, diagnostics = child.communicate(timeout=timeout)
         except BaseException:
             try:
                 os.killpg(child.pid, signal.SIGKILL)
@@ -101,7 +101,7 @@ def execute(command, deadline, **env):
     if child.returncode:
         # Never copy unrestricted stdout, tracebacks or paths into public logs.
         if child.returncode < 0 or any(
-            hint in output
+            hint in output or hint in diagnostics
             for hint in (
                 "AssertionError",
                 "unexpected ",
@@ -114,7 +114,7 @@ def execute(command, deadline, **env):
         ):
             raise Failure("operation_failed")
         raise ValueError("command_error")
-    return output
+    return output + "\n" + diagnostics if include_stderr else output
 
 
 def marker(output, case):
@@ -291,6 +291,7 @@ def measure(case, cycles, idle, deadline):
                     "fail",
                     *args,
                 ],
+                include_stderr=True,
                 CARGO_TERM_COLOR="never",
             )
         return output
@@ -433,7 +434,9 @@ def measure(case, cycles, idle, deadline):
                 ]
             )
             text = run(
-                [cli_exe(), "benchmark", "--rows", "1000"], LD_PRELOAD=str(probe)
+                [cli_exe(), "benchmark", "--rows", "1000"],
+                include_stderr=True,
+                LD_PRELOAD=str(probe),
             )
             return {"allocation": marker(text, case)}
     raise ValueError("unknown_case")

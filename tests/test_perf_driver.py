@@ -4,17 +4,30 @@ import contextlib
 import io
 import json
 import os
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from unittest.mock import patch
 
 from performance import run
 from performance.observation import phase
-from performance.scenarios import require_time, series, soak, styles
+from performance.scenarios import Failure, execute, require_time, series, soak, styles
 
 
 class Driver(unittest.TestCase):
+    def test_late_stderr_does_not_replace_measurements_or_hide_failures(self):
+        def child(code):
+            return execute([sys.executable, "-c", code], monotonic() + 10)
+
+        text = child(
+            "import sys\nprint(42, flush=True)\nprint('shutdown', file=sys.stderr)"
+        )
+        self.assertEqual(text.strip(), "42")
+        with self.assertRaises(Failure):
+            child("raise AssertionError('private trace')")
+
     def test_serial_plan(self):
         self.assertEqual(run.plan("quick"), ["L01", "L02", "L03"])
         self.assertEqual(run.plan("weekly"), ["S01", "S02", "S03", "A01", "T01"])
