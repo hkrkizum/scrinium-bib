@@ -194,8 +194,12 @@ impl Popup {
         if let Some(check) = panel.guard.clone() {
             w.on_window_should_close(cx, move |w, cx| check(w, cx));
         }
-        cx.global_mut::<Hosts>()
-            .0
+        let hosts = cx.global_mut::<Hosts>();
+        hosts
+            .visible
+            .insert(panel.view.entity_id(), Some(w.window_handle()));
+        hosts
+            .active
             .insert(panel.view.entity_id(), Some(w.window_handle().window_id()));
         cx.new(|_| Self { panel })
     }
@@ -298,10 +302,15 @@ impl Workspace {
             self.dragging = false;
             self.split.set(None);
         }
-        let id = cx.global::<Host>().main.window_id();
-        let hosts = &mut cx.global_mut::<Hosts>().0;
+        let main = cx.global::<Host>().main;
+        let id = main.window_id();
+        let hosts = cx.global_mut::<Hosts>();
         for (i, panel) in self.items.iter().enumerate().skip(1) {
-            hosts.insert(
+            hosts.visible.insert(
+                panel.view.entity_id(),
+                (self.tabs.left == i || self.tabs.right == Some(i)).then_some(main),
+            );
+            hosts.active.insert(
                 panel.view.entity_id(),
                 (self.tabs.active == i).then_some(id),
             );

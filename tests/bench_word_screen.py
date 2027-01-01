@@ -195,7 +195,7 @@ def measure(desktop, path, count, read, save_count):
         turns.append(until("next-page", lambda: key("Page_Down")))
         until(state, lambda: key("Page_Up"))
         zooms.append(until("actual-size", lambda: key("ctrl+0")))
-        until(state, lambda: desktop.click(465, 712))
+        until(state, lambda: desktop.click(465, 682))
 
     timings = {
         "capture": capture,

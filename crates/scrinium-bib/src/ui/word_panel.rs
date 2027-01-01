@@ -336,21 +336,40 @@ impl Panel {
             failed: false,
         };
         panel.load_catalog(window, cx);
-        cx.spawn_in(window, async move |view, cx| {
+        let origin = window.window_handle();
+        cx.spawn(async move |view, cx| {
+            let mut parked = false;
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
-                if view
-                    .update_in(cx, |this, window, cx| {
+                let Ok(host) = view.update(cx, |this, cx| {
+                    let host = crate::widgets::dismiss::visible(cx.entity_id(), origin, cx);
+                    if host.is_none() && !parked {
+                        this.session.stop_poll();
+                        this.watch = watch::Watch::default();
+                        this.pages.stop(cx);
+                        parked = true;
+                    }
+                    host
+                }) else {
+                    break;
+                };
+                let Some(host) = host else { continue };
+                let _ = host.update(cx, |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if parked
+                            && this.showing_pages()
+                            && let Some(c) = &this.comparison
+                        {
+                            this.pages.show(c.preview.clone(), cx);
+                        }
+                        parked = false;
                         if this.session.mode != Mode::Auto || this.source.is_none() {
                             this.watch = watch::Watch::default();
                         } else if !this.locked {
                             this.read(Trigger::Poll, window, cx);
                         }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
+                    });
+                });
             }
         })
         .detach();

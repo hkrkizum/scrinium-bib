@@ -5,7 +5,29 @@ use gpui_kit::component::{WindowExt as _, input::AnyInputState};
 /// Override the creation window only while a view is hosted elsewhere.
 /// A hidden tab must never handle another tab's Escape.
 #[derive(Default)]
-pub(crate) struct Hosts(pub std::collections::HashMap<EntityId, Option<WindowId>>);
+pub(crate) struct Hosts {
+    pub active: std::collections::HashMap<EntityId, Option<WindowId>>,
+    pub visible: std::collections::HashMap<EntityId, Option<gpui::AnyWindowHandle>>,
+}
+
+/// Only the active group receives unscoped shortcuts.
+pub(crate) fn active(key: EntityId, origin: WindowId, window: &Window, cx: &App) -> bool {
+    cx.try_global::<Hosts>()
+        .and_then(|h| h.active.get(&key).copied())
+        .unwrap_or(Some(origin))
+        == Some(window.window_handle().window_id())
+}
+
+/// Both groups remain visible while split. An inactive tab has no host.
+pub(crate) fn visible(
+    key: EntityId,
+    origin: gpui::AnyWindowHandle,
+    cx: &App,
+) -> Option<gpui::AnyWindowHandle> {
+    cx.try_global::<Hosts>()
+        .and_then(|h| h.visible.get(&key).copied())
+        .unwrap_or(Some(origin))
+}
 impl Global for Hosts {}
 
 fn plain_escape(event: &KeystrokeEvent) -> bool {
@@ -47,11 +69,7 @@ pub(crate) fn on_escape<T: 'static>(
     let key = cx.entity_id();
     let subscription = App::observe_keystrokes(cx, move |event, window, cx| {
         if plain_escape(event)
-            && cx
-                .try_global::<Hosts>()
-                .and_then(|h| h.0.get(&key).copied())
-                .unwrap_or(Some(id))
-                == Some(window.window_handle().window_id())
+            && active(key, id, window, cx)
             && !window.has_active_prompt()
             && !window.has_active_dialog(cx)
             && let Some(view) = view.upgrade()
@@ -62,7 +80,9 @@ pub(crate) fn on_escape<T: 'static>(
     cx.on_release(move |_, cx| {
         drop(subscription);
         if cx.has_global::<Hosts>() {
-            cx.global_mut::<Hosts>().0.remove(&key);
+            let hosts = cx.global_mut::<Hosts>();
+            hosts.active.remove(&key);
+            hosts.visible.remove(&key);
         }
     })
     .detach();
