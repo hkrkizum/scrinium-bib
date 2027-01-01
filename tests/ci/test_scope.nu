@@ -19,7 +19,7 @@ def exercise [policy: record]: nothing -> nothing {
         git config user.name Tester
         git config user.email test@example.invalid
         mkdir qa docs/internal/images
-        $policy | upsert ci.enable_fast true | to toml | save qa/policy.toml
+        $policy | to toml | save qa/policy.toml
         'guide' | save README.md
         'lock' | save Cargo.lock
         let base = commit

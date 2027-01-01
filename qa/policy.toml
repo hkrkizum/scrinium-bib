@@ -1,6 +1,6 @@
 [ci]
 default           = "full"
-enable_fast       = false
+enable_fast       = true
 evidence_version  = 1
 performance_cases = ["L01", "L02", "L03", "M01", "M02"]
 
