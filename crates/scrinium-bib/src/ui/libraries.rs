@@ -1,21 +1,20 @@
 //! Library startup, verified relocation and guarded switching.
 mod chooser;
-mod paths;
+use crate::services::operations::libraries as paths;
 #[cfg(test)]
 mod tests;
 
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 
+#[cfg(test)]
+use crate::services::operations::fixtures::SqliteStore;
 use gpui::{App, Context, WeakEntity, Window, prelude::*};
 use gpui_kit::component::WindowExt as _;
-use reference_storage::{SqliteStore, StorageError};
 
-use self::paths::{automatic, create, existing, explicit, relocate};
+use self::paths::{automatic, check_index, create, existing, explicit, relocate};
 use crate::ui::{LibraryView, config, label};
-
-fn check_index(db: &Path) -> Result<bool, StorageError> {
-    SqliteStore::open_existing(db)?.verify_search_index()
-}
 
 impl LibraryView {
     /// Run at most one repair at a time on the current live library.

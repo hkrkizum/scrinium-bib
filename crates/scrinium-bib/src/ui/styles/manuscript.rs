@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn corrections_require_the_same_active_record_even_outside_the_main_filter() -> Test {
         use reference_application::Library;
-        use reference_storage::SqliteStore;
+        use crate::services::operations::fixtures::SqliteStore;
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("test.sqlite3");
         let mut library = Library::new(SqliteStore::open(&path)?);

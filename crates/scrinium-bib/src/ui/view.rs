@@ -1042,7 +1042,7 @@ impl LibraryView {
         } else if self.search_error.is_some()
             && self.query.field == SearchField::Advanced
             && !self.query.term.is_empty()
-            && reference_storage::advanced::inspect(&self.query.term).is_err()
+            && !crate::services::operations::query::valid(&self.query.term)
         {
             ("query-invalid", Some("query-correct"))
         } else if let Some(error) = self.search_error {

@@ -8,13 +8,14 @@ use reference_storage::{
     BackupReview, MissingPdf, RestoreOptions, SqliteStore, StorageError, StorageError::Snapshot,
 };
 
-use crate::ui::{
-    backups,
-    files::{Outcome, snapshot, text},
-};
+use super::{Outcome, snapshot, text};
+use crate::services::backups;
+fn word(key: &'static str) -> &'static str {
+    crate::i18n::backups(key).unwrap_or(key)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Mode {
+pub(crate) enum Mode {
     Backup {
         zip: bool,
     },
@@ -25,21 +26,21 @@ pub(super) enum Mode {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Plan {
-    pub(super) target: PathBuf,
-    pub(super) mode: Mode,
+pub(crate) struct Plan {
+    pub(crate) target: PathBuf,
+    pub(crate) mode: Mode,
 }
 
-pub(super) struct Preview {
-    pub(super) plan: Plan,
-    pub(super) review: BackupReview,
-    pub(super) changes: String,
-    pub(super) needed: u64,
-    pub(super) free: u64,
+pub(crate) struct Preview {
+    pub(crate) plan: Plan,
+    pub(crate) review: BackupReview,
+    pub(crate) changes: String,
+    pub(crate) needed: u64,
+    pub(crate) free: u64,
 }
 
 impl Plan {
-    pub(super) fn check(&self, db: &Path) -> Result<Preview, StorageError> {
+    pub(crate) fn check(&self, db: &Path) -> Result<Preview, StorageError> {
         let target = &self.target;
         let parent = target.parent().ok_or(Snapshot)?;
         if !target.is_absolute() || target.file_name().is_none() || !db.is_file() {
@@ -92,11 +93,8 @@ impl Plan {
     }
 }
 
-pub(super) fn describe(pdf: &MissingPdf) -> String {
-    let hash = pdf
-        .sha256
-        .as_deref()
-        .unwrap_or_else(|| backups::word("unknown"));
+pub(crate) fn describe(pdf: &MissingPdf) -> String {
+    let hash = pdf.sha256.as_deref().unwrap_or_else(|| word("unknown"));
     let name: String = pdf
         .name
         .rsplit(['/', '\\'])
@@ -118,11 +116,11 @@ fn difference(items: &[MissingPdf], other: &[MissingPdf], key: &'static str) -> 
     });
     let first = describe(changed.next()?);
     let remaining = changed.count();
-    let mut message = format!("{}   {first}", backups::word(key));
+    let mut message = format!("{}   {first}", word(key));
     if remaining > 0 {
         message.push_str(&format!(
             "  {} {remaining}{}",
-            backups::word("missing-rest"),
+            word("missing-rest"),
             text("unit")
         ));
     }
@@ -131,7 +129,7 @@ fn difference(items: &[MissingPdf], other: &[MissingPdf], key: &'static str) -> 
 
 impl Preview {
     /// Never retry a write. Show an updated preflight for a separate confirmation.
-    pub(super) fn recheck(&self, db: &Path) -> Option<Self> {
+    pub(crate) fn recheck(&self, db: &Path) -> Option<Self> {
         let mut next = self.plan.check(db).ok()?;
         if self.review == next.review {
             return None;
@@ -147,12 +145,12 @@ impl Preview {
         .collect::<Vec<_>>()
         .join("\n");
         if next.changes.is_empty() {
-            next.changes = backups::word("missing-change").into();
+            next.changes = word("missing-change").into();
         }
         Some(next)
     }
 
-    pub(super) fn execute(
+    pub(crate) fn execute(
         &self,
         db: &Path,
         allow_partial: bool,

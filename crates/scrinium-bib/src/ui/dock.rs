@@ -49,7 +49,6 @@ pub(super) struct Workspace {
     bars: Bars,
     split: Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     dragging: bool,
-    library: WeakEntity<LibraryView>,
     tabs: Tabs,
     items: Vec<Panel>,
     pending: Option<EntityId>,
@@ -66,7 +65,6 @@ pub(super) fn main(
         bars,
         split,
         dragging: false,
-        library: library.downgrade(),
         tabs: Tabs::default(),
         items: vec![Panel {
             view: library.into(),
@@ -331,9 +329,6 @@ impl Workspace {
         {
             self.items.remove(index);
             self.changed(cx);
-            if self.pending != Some(id) {
-                let _ = self.library.update(cx, |view, cx| view.refresh_library(cx));
-            }
         }
     }
     fn detach(&mut self, window: &mut Window, cx: &mut Context<Self>) {

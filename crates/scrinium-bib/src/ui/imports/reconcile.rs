@@ -248,7 +248,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("library.sqlite3");
-        drop(reference_storage::SqliteStore::open(&db)?);
+        drop(crate::services::operations::fixtures::SqliteStore::open(&db)?);
         let file = dir.path().join("data.ris");
         let run = |request: Request| {
             request.run(&db, &AtomicBool::new(false), async_channel::bounded(1).0)

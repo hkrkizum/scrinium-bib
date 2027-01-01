@@ -5,11 +5,23 @@ use std::{
     sync::Mutex,
 };
 
-static LISTENERS: Mutex<Vec<(PathBuf, Sender<()>)>> = Mutex::new(Vec::new());
+type Listeners = Mutex<Vec<(PathBuf, Sender<()>)>>;
+static LISTENERS: Listeners = Mutex::new(Vec::new());
+static ATTACHMENTS: Listeners = Mutex::new(Vec::new());
+
+pub(crate) fn watch_attachments(db: &Path) -> Receiver<()> {
+    listen(&ATTACHMENTS, db)
+}
+pub(crate) fn attachments(db: &Path) {
+    notify(&ATTACHMENTS, db)
+}
 
 pub(crate) fn subscribe(db: &Path) -> Receiver<()> {
+    listen(&LISTENERS, db)
+}
+fn listen(list: &Listeners, db: &Path) -> Receiver<()> {
     let (sender, receiver) = async_channel::bounded(1);
-    if let Ok(mut listeners) = LISTENERS.lock() {
+    if let Ok(mut listeners) = list.lock() {
         listeners.retain(|(_, channel)| !channel.is_closed());
         listeners.push((db.to_owned(), sender));
     }
@@ -17,7 +29,10 @@ pub(crate) fn subscribe(db: &Path) -> Receiver<()> {
 }
 
 pub(crate) fn changed(db: &Path) {
-    if let Ok(mut listeners) = LISTENERS.lock() {
+    notify(&LISTENERS, db)
+}
+fn notify(list: &Listeners, db: &Path) {
+    if let Ok(mut listeners) = list.lock() {
         listeners.retain(|(path, sender)| {
             if path == db {
                 // A queued event already includes the latest committed state.

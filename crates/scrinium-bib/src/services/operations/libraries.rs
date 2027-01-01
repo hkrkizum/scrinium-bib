@@ -5,7 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use reference_storage::{BackupReport, SqliteStore};
+pub(crate) use reference_storage::BackupReport;
+use reference_storage::{SqliteStore, StorageError};
 
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "library-invalid";
@@ -14,7 +15,7 @@ const CONFLICT: &str = "library-conflict";
 const MOVE: &str = "library-relocate-error";
 
 /// The first launch after an upgrade keeps using the original database in place.
-pub(super) fn automatic(open_last: bool, recent: &[PathBuf], legacy: &Path) -> Option<PathBuf> {
+pub(crate) fn automatic(open_last: bool, recent: &[PathBuf], legacy: &Path) -> Option<PathBuf> {
     if !open_last {
         return None;
     }
@@ -53,7 +54,7 @@ fn destination(path: &Path) -> Result<PathBuf> {
 }
 
 /// Validate a recognized library using a read-write connection without CREATE.
-pub(super) fn existing(path: &Path) -> Result<PathBuf> {
+pub(crate) fn existing(path: &Path) -> Result<PathBuf> {
     let path = destination(path)?;
     match path.symlink_metadata() {
         Ok(meta) if meta.is_file() && meta.len() > 0 => (),
@@ -97,7 +98,7 @@ fn ensure_free(path: &Path) -> Result<()> {
 }
 
 /// Build and close the DB in the target directory before publishing exclusively.
-pub(super) fn create(path: &Path) -> Result<PathBuf> {
+pub(crate) fn create(path: &Path) -> Result<PathBuf> {
     let path = destination(path)?;
     let parent = path.parent().ok_or(CREATE)?;
     ensure_free(&path)?;
@@ -117,7 +118,7 @@ pub(super) fn create(path: &Path) -> Result<PathBuf> {
 }
 
 /// Only an explicit positional CLI argument retains the old open-or-create behavior.
-pub(super) fn explicit(path: &Path) -> Result<PathBuf> {
+pub(crate) fn explicit(path: &Path) -> Result<PathBuf> {
     if absent(path)? {
         create(path)
     } else {
@@ -127,7 +128,7 @@ pub(super) fn explicit(path: &Path) -> Result<PathBuf> {
 
 /// Preserve the original library. Restore verifies the manifest and publishes
 /// only the checked copy, including portable settings and managed PDFs.
-pub(super) fn relocate(db: &Path, folder: &Path) -> Result<BackupReport> {
+pub(crate) fn relocate(db: &Path, folder: &Path) -> Result<BackupReport> {
     let folder = std::path::absolute(folder).map_err(|_| MOVE)?;
     let parent = folder.parent().ok_or(MOVE)?;
     if !absent(&folder)? && fs::read_dir(&folder).map_err(|_| MOVE)?.next().is_some() {
@@ -138,4 +139,7 @@ pub(super) fn relocate(db: &Path, folder: &Path) -> Result<BackupReport> {
     let snapshot = stage.path().join("snapshot");
     source.backup_to(&snapshot).map_err(|_| MOVE)?;
     SqliteStore::restore_from(&snapshot, folder).map_err(|_| MOVE)
+}
+pub(crate) fn check_index(db: &Path) -> std::result::Result<bool, StorageError> {
+    SqliteStore::open_existing(db)?.verify_search_index()
 }

@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn sidebar_order_survives_both_snapshot_formats() -> Result<(), Box<dyn std::error::Error>> {
         use reference_application::LabelStore;
-        use reference_storage::SqliteStore;
+        use crate::services::operations::fixtures::SqliteStore;
 
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("library.sqlite3");

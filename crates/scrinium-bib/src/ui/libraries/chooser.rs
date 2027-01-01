@@ -14,7 +14,7 @@ use gpui_kit::component::{
     WindowExt as _,
     input::{InputEvent, InputState},
 };
-use reference_storage::BackupReport;
+use super::paths::BackupReport;
 
 use super::{create, existing, legacy, relocate, switch_allowed};
 use crate::ui::{LibraryView, config, label};

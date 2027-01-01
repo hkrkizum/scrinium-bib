@@ -1,6 +1,8 @@
 //! Show the immutable audit that the user is about to confirm.
 
 use super::{Action, Files, Picker, mode_name, open_files, text};
+pub(super) use crate::services::operations::files::Report;
+use crate::services::operations::files::{Match, STATES};
 use crate::ui::theme::rgb;
 use gpui::{
     Context, Div, ExternalPaths, FontWeight, PromptButton, PromptLevel, Window, div, prelude::*,
@@ -13,65 +15,7 @@ use gpui_kit::component::{
     spinner::Spinner,
     v_flex,
 };
-use reference_storage::{
-    AttachmentAudit, AttachmentHealth as Health, AttachmentMatch as Match, SqliteStore,
-    StorageError,
-};
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-
-const STATES: [(Health, &str); 4] = [
-    (Health::Unavailable, "audit-unavailable"),
-    (Health::Changed, "audit-changed"),
-    (Health::Unresolved, "audit-unresolved"),
-    (Health::Verified, "audit-verified"),
-];
-
-pub(super) struct Report {
-    audit: Arc<AttachmentAudit>,
-    root: Option<PathBuf>,
-    order: Vec<usize>,
-    count: usize,
-    summary: String,
-}
-
 impl Report {
-    pub(super) fn check(db: &Path, root: Option<PathBuf>) -> Result<Self, StorageError> {
-        let audit = SqliteStore::audit_attachments(db, root.as_deref())?;
-        let stamp = time::OffsetDateTime::from_unix_timestamp(audit.checked_at())
-            .map_err(|_| StorageError::Attachment)?;
-        let mut summary = format!(
-            "{} {} {:02}:{:02} UTC",
-            text("audit-time"),
-            stamp.date(),
-            stamp.hour(),
-            stamp.minute()
-        );
-        let mut order = Vec::with_capacity(audit.rows().len());
-        for (status, label) in STATES {
-            let before = order.len();
-            order.extend(
-                audit
-                    .rows()
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, (_, state, _))| (*state == status).then_some(i)),
-            );
-            summary.push_str(&format!("    {} {}", text(label), order.len() - before));
-        }
-        // Confirmable rows first, then other problems, then verified files.
-        order.sort_by_key(|i| !matches!(audit.rows()[*i].2, Match::Unique(_)));
-        Ok(Self {
-            count: audit.repairable(),
-            audit: Arc::new(audit),
-            root,
-            order,
-            summary,
-        })
-    }
-
     fn confirm(&self, answer: Option<usize>) -> Option<Action> {
         (self.count > 0 && answer == Some(1)).then(|| Action::Repair(self.audit.clone()))
     }
@@ -317,7 +261,7 @@ mod tests {
         tests::{TestResult, seed_work},
         text,
     };
-    use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
+    use crate::services::operations::fixtures::{AttachmentMode, AttachmentRole, SqliteStore};
     use std::fs;
 
     #[test]

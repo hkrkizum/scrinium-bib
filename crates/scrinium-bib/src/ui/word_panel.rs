@@ -8,16 +8,13 @@ mod find;
 mod live;
 mod pages;
 mod reading;
-mod sources;
+use crate::services::operations::sources::{Observation, Target, stamp};
 mod state;
 mod view;
 mod watch;
 mod zoom;
 
-use self::{
-    sources::Target,
-    state::{Mode, Session, Trigger},
-};
+use self::state::{Mode, Session, Trigger};
 use crate::services::word_documents::{Failure, Output, Preview, Rendering, inspect, styles};
 use gpui::{
     App, Bounds, Context, Entity, PathPromptOptions, SharedString, Window, WindowBounds,
@@ -31,7 +28,7 @@ use gpui_kit::component::{
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 pub(crate) use crate::services::word_documents::label;
@@ -109,67 +106,6 @@ impl SelectItem for Style {
 }
 
 type Catalog = SearchableVec<Style>;
-type Stamp = (SystemTime, u64);
-
-#[derive(Clone, PartialEq, Eq)]
-struct LibraryStamp {
-    database: Stamp,
-    wal: Option<Stamp>,
-    journals: Option<Stamp>,
-}
-
-impl LibraryStamp {
-    fn read(target: &Target) -> Result<Self, Failure> {
-        let db = target.database();
-        let mut wal = db.as_os_str().to_os_string();
-        wal.push("-wal");
-        let journals = match target.dictionary.symlink_metadata() {
-            Ok(meta) if meta.is_file() => Some((
-                meta.modified()
-                    .map_err(|_| Failure::Label("journal-error"))?,
-                meta.len(),
-            )),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-            _ => return Err(Failure::Label("journal-error")),
-        };
-        Ok(Self {
-            database: stamp(db)?,
-            wal: stamp(Path::new(&wal)).ok(),
-            journals,
-        })
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct Observation {
-    file: Stamp,
-    catalog: Option<Stamp>,
-    project: Option<crate::services::publishing::projects::Project>,
-    library: Option<LibraryStamp>,
-}
-
-impl Observation {
-    fn read(path: &Path, target: Option<&Target>) -> Result<Self, Failure> {
-        let file = stamp(path)?;
-        let project = target.map(Target::current).transpose()?;
-        let library = target.map(LibraryStamp::read).transpose()?;
-        Ok(Self {
-            file,
-            catalog: stamp(&crate::ui::styles::catalog_dir().join("catalog.json")).ok(),
-            project,
-            library,
-        })
-    }
-}
-
-fn stamp(path: &Path) -> Result<Stamp, Failure> {
-    let meta = path.symlink_metadata().map_err(|_| Failure::Missing)?;
-    if !meta.is_file() {
-        return Err(Failure::Label("invalid"));
-    }
-    Ok((meta.modified().map_err(|_| Failure::Missing)?, meta.len()))
-}
-
 struct Comparison {
     preview: Arc<Preview>,
     original: Entity<TextareaState>,
@@ -573,7 +509,7 @@ impl Panel {
                     return Ok(None);
                 }
                 let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.as_ref()) {
-                    t.inspect(p, &style, &locale)
+                    t.inspect(p, rendering(&style, &locale))
                 } else {
                     inspect(&path, rendering(&style, &locale))
                 };

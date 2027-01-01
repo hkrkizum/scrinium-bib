@@ -22,6 +22,8 @@ mod updates;
 mod view;
 mod writing;
 
+#[cfg(test)]
+use crate::services::operations::fixtures::SqliteStore;
 use gpui::{AnyWindowHandle, App, Context, WeakEntity, Window, prelude::*};
 use gpui_kit::component::{
     WindowExt as _,
@@ -32,7 +34,6 @@ use reference_citation::{
     output::Document,
 };
 use reference_domain::ReferenceId;
-use reference_storage::SqliteStore;
 use std::{path::PathBuf, time::Duration};
 
 use self::{
@@ -357,7 +358,7 @@ impl Manager {
             } else if sample {
                 samples(None).map_err(|_| label("styles-pick"))
             } else {
-                SqliteStore::read_selection(&db, &ids).map_err(|_| label("styles-pick"))
+                crate::services::research::records(&db, &ids).map_err(|_| label("styles-pick"))
             };
             let catalog = Catalog::open(catalog_dir());
             (

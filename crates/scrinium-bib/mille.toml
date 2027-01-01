@@ -257,6 +257,38 @@ paths = ["src/services/imports.rs", "src/services/imports/**"]
 
 [[layers]]
 allow = [
+  "desktop-backup",
+  "desktop-config",
+  "desktop-documents",
+  "desktop-i18n",
+  "desktop-publishing",
+  "desktop-research-service",
+  "desktop-worker",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "dirs",
+  "fs4",
+  "reference_application",
+  "reference_citation",
+  "reference_domain",
+  "reference_import",
+  "reference_storage",
+  "reference_word",
+  "reference_word_docx",
+  "serde",
+  "serde_json",
+  "tempfile",
+  "time",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-operations"
+paths = ["src/services/operations.rs", "src/services/operations/**"]
+
+[[layers]]
+allow = [
+  "desktop-operations",
   "desktop-widgets",
   "desktop-backup",
   "desktop-import",
@@ -278,6 +310,7 @@ allow = [
 ]
 dependency_mode = "opt-in"
 external_allow = [
+  "desktop-operations",
   "async_channel",
   "clipboard_win",
   "craft_odf",
@@ -293,7 +326,6 @@ external_allow = [
   "reference_domain",
   "reference_import",
   "reference_pdf",
-  "reference_storage",
   "reference_word",
   "reference_word_docx",
   "reqwest",
@@ -368,6 +400,7 @@ paths = [
 
 [[layers]]
 allow = [
+  "desktop-operations",
   "desktop-papers",
   "desktop-snapshot",
   "desktop-samples",

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::{Attachment, AttachmentRole};
 use crate::ui::theme::rgb;
 use gpui::{
     Context, Div, Entity, EventEmitter, ExternalPaths, FontWeight, PathPromptOptions, Window, div,
@@ -16,7 +17,6 @@ use gpui_kit::component::{
     v_flex,
 };
 use reference_domain::ReferenceId;
-use reference_storage::{Attachment, AttachmentRole};
 
 use crate::ui::files::{
     Action, can_open, default_role, mode_name, open_files, role_name, run_configured, text,

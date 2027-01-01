@@ -1,7 +1,7 @@
 //! The output tab follows one saved reference independently of the manuscript.
 use super::{
-    Catalog, Choice, LibraryView, Output, ReferenceId, SqliteStore, catalog_dir, copy, document,
-    format, journals, model::pinned,
+    Catalog, Choice, LibraryView, Output, ReferenceId, catalog_dir, copy, document, format,
+    journals, model::pinned,
 };
 use crate::ui::inspector::Panel;
 use gpui::Context;
@@ -22,7 +22,7 @@ pub(super) fn render_selection(
     choice: &Choice,
 ) -> Outcome<Rendered> {
     let style = pinned(catalog, &choice.id, &choice.revision).map_err(|_| "styles-missing")?;
-    let mut works = SqliteStore::read_selection(db, ids).map_err(|_| "styles-pick")?;
+    let mut works = crate::services::research::records(db, ids).map_err(|_| "styles-pick")?;
     let notes = journals::apply(&mut works).map_err(|_| "styles-failed")?;
     let mut rendered =
         format(&style.xml, &choice.locale, &works, &[]).map_err(|_| "styles-failed")?;

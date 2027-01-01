@@ -1,11 +1,12 @@
 //! A two-step wizard: verify the exact paths and options, then explicitly
 //! accept that preview. Closing or editing a field discards the preview.
 
-mod plan;
+use crate::services::operations::files::plan;
 #[cfg(test)]
 mod tests;
 
 use crate::services::backups::Failure;
+use crate::services::operations::files::RestoreOptions;
 use crate::ui::theme::rgb;
 use gpui::{
     App, Bounds, Context, Div, Entity, FontWeight, PathPromptOptions, Window, WindowBounds,
@@ -19,7 +20,6 @@ use gpui_kit::component::{
     spinner::Spinner,
     v_flex,
 };
-use reference_storage::RestoreOptions;
 use std::path::{Path, PathBuf};
 
 use self::plan::{Mode, Plan, Preview};

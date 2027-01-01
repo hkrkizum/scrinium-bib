@@ -21,7 +21,7 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     let target =
         Target::new(db.clone(), catalog.active().ok_or("project")?.clone()).ok_or("target")?;
     let style = "http://www.zotero.org/styles/nlm-citation-sequence";
-    let read = || target.inspect(&target.current()?, style, "en-US");
+    let read = || target.inspect(&target.current()?, rendering(style, "en-US"));
     let initial = read()?;
     if !initial.allowed.is_empty()
         || !initial.after.contains("[[cite:Alpha]]")
@@ -71,7 +71,7 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
         ]
         .into(),
     )?;
-    let failed = target.inspect(&target.current()?, "missing-test-style", "en-US")?;
+    let failed = target.inspect(&target.current()?, rendering("missing-test-style", "en-US"))?;
     if !failed.unformatted()
         || !failed.allowed.is_empty()
         || failed.report.contains(label("odt-info"))

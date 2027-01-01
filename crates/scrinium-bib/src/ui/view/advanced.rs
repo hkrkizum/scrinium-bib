@@ -1,7 +1,7 @@
 //! The modal owns an isolated draft. Only applying it updates the library query.
 
 mod export;
-mod model;
+use crate::services::operations::query as model;
 mod row;
 mod saved;
 

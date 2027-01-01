@@ -328,6 +328,22 @@ impl LibraryView {
     ) -> Self {
         let (prefs, editor_settings, layout) =
             config::Preferences::read_or_warn(&database, window, cx);
+        let attachments = config::changes::watch_attachments(&database);
+        let listener = cx.spawn(async move |view, cx| {
+            while attachments.recv().await.is_ok() {
+                if view
+                    .update(cx, |this, cx| {
+                        this.attachments = None;
+                        this.reload_in_place(cx);
+                        this.sync_attachments(cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        cx.on_release(move |_, _| drop(listener)).detach();
         let field = prefs.app.search();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label(field.labels().1)));
         // Enter is only a search shortcut. Registration requires the save button.
@@ -394,8 +410,6 @@ impl LibraryView {
                         cx.notify();
                         return;
                     }
-                    // Imports and file changes use separate database connections.
-                    this.refresh_library(cx);
                 });
                 return;
             }
@@ -483,6 +497,7 @@ impl LibraryView {
     }
 
     fn request_index(&mut self, offset: u32, reordered: bool, cx: &mut Context<Self>) {
+        crate::widgets::dismiss::trace("request");
         self.classification.selection.cancel_delete();
         self.results.restart(&mut self.query.generation, reordered);
         self.query.offset = offset;

@@ -146,7 +146,7 @@ fn audit_blocks_partly_repaired_quarto_sources_and_keeps_confirmed_choices() {
 fn candidate_lookup_finds_title_and_doi_without_a_writable_connection()
 -> Result<(), Box<dyn std::error::Error>> {
     use reference_application::Library;
-    use reference_storage::SqliteStore;
+    use crate::services::operations::fixtures::SqliteStore;
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("review.sqlite3");
     crate::ui::document_samples::seed(&db)?;
@@ -167,7 +167,7 @@ fn candidate_lookup_finds_title_and_doi_without_a_writable_connection()
 fn candidate_lookup_keeps_all_matches_when_one_condition_exceeds_fifty()
 -> Result<(), Box<dyn std::error::Error>> {
     use reference_application::Library;
-    use reference_storage::SqliteStore;
+    use crate::services::operations::fixtures::SqliteStore;
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("review.sqlite3");
     crate::ui::document_samples::seed(&db)?;

@@ -5,9 +5,9 @@ use reference_storage::advanced::{Condition, FlatQuery, inspect};
 
 const DEFAULTS: [&str; 4] = ["title", "author", "journal", "year"];
 // The search grammar permits 80 tokens, including the operators.
-pub(super) const MAX_ROWS: usize = 40;
+pub(crate) const MAX_ROWS: usize = 40;
 
-pub(super) fn catalog() -> impl Iterator<Item = &'static str> {
+pub(crate) fn catalog() -> impl Iterator<Item = &'static str> {
     DEFAULTS
         .into_iter()
         .chain([
@@ -25,7 +25,7 @@ pub(super) fn catalog() -> impl Iterator<Item = &'static str> {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Operator {
+pub(crate) enum Operator {
     #[default]
     Literal,
     Exclude,
@@ -36,7 +36,7 @@ pub(super) enum Operator {
 }
 
 impl Operator {
-    pub(super) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Literal,
         Self::Exclude,
         Self::Regex,
@@ -45,15 +45,15 @@ impl Operator {
         Self::Present,
     ];
 
-    pub(super) fn takes_value(self) -> bool {
+    pub(crate) fn takes_value(self) -> bool {
         !matches!(self, Self::Empty | Self::Present)
     }
 
-    pub(super) fn regex(self) -> bool {
+    pub(crate) fn regex(self) -> bool {
         matches!(self, Self::Regex | Self::ExcludeRegex)
     }
 
-    pub(super) fn supports(self, field: &str) -> bool {
+    pub(crate) fn supports(self, field: &str) -> bool {
         match field {
             "any" => self.takes_value(),
             "pdf" => !self.regex(),
@@ -63,14 +63,14 @@ impl Operator {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Term {
-    pub(super) field: &'static str,
-    pub(super) operator: Operator,
-    pub(super) value: String,
+pub(crate) struct Term {
+    pub(crate) field: &'static str,
+    pub(crate) operator: Operator,
+    pub(crate) value: String,
 }
 
 impl Term {
-    pub(super) fn literal(field: &'static str, value: &str) -> Self {
+    pub(crate) fn literal(field: &'static str, value: &str) -> Self {
         Self {
             field,
             operator: Operator::Literal,
@@ -127,21 +127,21 @@ impl Term {
 }
 
 #[derive(Default)]
-pub(super) struct Form {
-    pub(super) any: bool,
-    pub(super) terms: Vec<Term>,
+pub(crate) struct Form {
+    pub(crate) any: bool,
+    pub(crate) terms: Vec<Term>,
 }
 
-pub(super) fn expression(any: bool, rows: impl IntoIterator<Item = Term>) -> String {
+pub(crate) fn expression(any: bool, rows: impl IntoIterator<Item = Term>) -> String {
     let terms = rows.into_iter().filter_map(Term::condition).collect();
     FlatQuery { any, terms }.to_string()
 }
 
-pub(super) fn valid(text: &str) -> bool {
+pub(crate) fn valid(text: &str) -> bool {
     inspect(text).is_ok()
 }
 
-pub(super) fn from_bar(field: SearchField, original: &str, display: &str) -> String {
+pub(crate) fn from_bar(field: SearchField, original: &str, display: &str) -> String {
     if field == SearchField::Advanced {
         scrinium_model::form::field_value(original, display)
     } else {
@@ -151,7 +151,7 @@ pub(super) fn from_bar(field: SearchField, original: &str, display: &str) -> Str
 
 // Inspect once for both validity and editability. A group or a value unsuited
 // to a single-line input remains valid in the raw editor.
-pub(super) fn parse(text: &str) -> Result<Option<Form>, reference_storage::StorageError> {
+pub(crate) fn parse(text: &str) -> Result<Option<Form>, reference_storage::StorageError> {
     Ok(inspect(text)?.and_then(|query| {
         let terms = query
             .terms
@@ -165,7 +165,7 @@ pub(super) fn parse(text: &str) -> Result<Option<Form>, reference_storage::Stora
     }))
 }
 
-pub(super) fn initial(field: SearchField, text: &str) -> Option<Form> {
+pub(crate) fn initial(field: SearchField, text: &str) -> Option<Form> {
     let mut rows = if text.trim().is_empty() {
         Form::default()
     } else if field == SearchField::Advanced {

@@ -5,7 +5,7 @@ use crate::{
     policy::{Origin, SavedView},
 };
 use reference_application::{Library, PdfFilter, SearchSort};
-use reference_storage::SqliteStore;
+use crate::services::operations::fixtures::SqliteStore;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

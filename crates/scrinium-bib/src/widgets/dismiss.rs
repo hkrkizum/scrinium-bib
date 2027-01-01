@@ -30,6 +30,20 @@ pub(crate) fn visible(
 }
 impl Global for Hosts {}
 
+/// Debug builds record only fixed event names in a performance test's private directory.
+pub(crate) fn trace(_event: &'static str) {
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("SCRINIUM_PERF_TRACE")
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+    {
+        use std::io::Write as _;
+        let _ = file.write_all(format!("{_event}\n").as_bytes());
+    }
+}
+
 fn plain_escape(event: &KeystrokeEvent) -> bool {
     event.keystroke.key == "escape"
         && !event.keystroke.modifiers.modified()
@@ -67,6 +81,7 @@ pub(crate) fn on_escape<T: 'static>(
     let id = window.window_handle().window_id();
     let view = cx.weak_entity();
     let key = cx.entity_id();
+    trace("+subscription");
     let subscription = App::observe_keystrokes(cx, move |event, window, cx| {
         if plain_escape(event)
             && active(key, id, window, cx)
@@ -79,6 +94,7 @@ pub(crate) fn on_escape<T: 'static>(
     });
     cx.on_release(move |_, cx| {
         drop(subscription);
+        trace("-subscription");
         if cx.has_global::<Hosts>() {
             let hosts = cx.global_mut::<Hosts>();
             hosts.active.remove(&key);

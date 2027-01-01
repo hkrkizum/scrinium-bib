@@ -515,3 +515,19 @@ fn research_checks_include_views_and_reject_direct_persistence() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn every_screen_delegates_database_work_to_a_headless_service() -> Result<()> {
+    let rules = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")))?;
+    for module in &rules.files {
+        if module.starts_with("ui/") {
+            assert!(
+                !rules
+                    .check(module, "use reference_storage::SqliteStore;")?
+                    .is_empty(),
+                "UI module still allows storage: {module}"
+            );
+        }
+    }
+    Ok(())
+}
