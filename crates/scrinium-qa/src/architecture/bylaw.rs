@@ -2,7 +2,7 @@
 use super::policy::Names;
 use crate::error::Result;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Graph = BTreeMap<String, Names>;
 
@@ -115,14 +115,18 @@ pub(super) fn check_modules(name: &str, edges: &[Value], allowed: &Graph) -> Res
 
 pub(super) fn rules<'a>(
     report: &'a Value,
-    packages: &[String],
+    ids: &[String],
 ) -> Result<BTreeMap<&'a str, &'a [Value]>> {
     let report = &report["report"];
     let diagnostics = &report["analysis_diagnostics"];
     if !diagnostics.as_array().is_some_and(Vec::is_empty) {
         return Err(format!("incomplete bylaw analysis: {diagnostics}").into());
     }
-    let mut results = BTreeMap::new();
+    let mut pending: BTreeSet<_> = ids.iter().map(String::as_str).collect();
+    if pending.len() != ids.len() || !pending.contains("workspace-cycles") {
+        return Err("duplicate bylaw rule or missing workspace-cycles".into());
+    }
+    let mut edges = BTreeMap::new();
     for result in report["rule_results"]
         .as_array()
         .ok_or("missing bylaw rules")?
@@ -131,24 +135,19 @@ pub(super) fn rules<'a>(
         let violations = result["violations"]
             .as_array()
             .ok_or("missing violations")?;
-        if results.insert(name, violations.as_slice()).is_some() {
-            return Err(format!("duplicate rule: {name}").into());
+        if !pending.remove(name) {
+            return Err(format!("unknown or duplicate rule: {name}").into());
+        }
+        // Only generated edge probes use informational violations as data.
+        // Every other rule, including desktop and runtime slices, must pass.
+        if let Some(package) = name.strip_suffix("-edges") {
+            edges.insert(package, violations.as_slice());
+        } else if !violations.is_empty() {
+            return Err(format!("failed bylaw rule {name}: {violations:?}").into());
         }
     }
-    if results.get("workspace-cycles") != Some(&&[][..]) {
-        return Err(format!(
-            "missing or failed workspace-cycles: {:?}",
-            results.get("workspace-cycles")
-        )
-        .into());
+    if !pending.is_empty() || edges.is_empty() {
+        return Err(format!("missing bylaw reports or edge probes: {pending:?}").into());
     }
-    if packages.is_empty()
-        || results.len() != packages.len() + 1
-        || packages
-            .iter()
-            .any(|package| !results.contains_key(format!("{package}-edges").as_str()))
-    {
-        return Err("inconsistent bylaw selectors".into());
-    }
-    Ok(results)
+    Ok(edges)
 }

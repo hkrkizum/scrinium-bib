@@ -10,7 +10,7 @@ export def cargo-env [profile: string]: nothing -> record {
 
 # Inspect compiler outputs only, without following symlinks into other caches.
 export def compiled []: nothing -> bool {
-    glob '{target,crates/*/target}/**/*.{rlib,rmeta}' --no-dir --no-symlink | is-not-empty
+    glob '{target,crates/*-compare/target}/**/*.{rlib,rmeta}' --no-dir --no-symlink | is-not-empty
 }
 
 # All setup runners are Linux. Boot time cannot jump when UTC synchronizes.

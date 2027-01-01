@@ -29,8 +29,8 @@ def "main stage" []: nothing -> nothing {
     nu --no-config-file scripts/build/build.nu $platform --library ...$flags
 
     try {
-        let gui_dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
-        let output = $gui_dir | path join $target release
+        let target_dir = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
+        let output = $target_dir | path join $target release
         mkdir target/dist-stage
         cp ($output | path join $"scrinium-bib($ext)") target/dist-stage
     } catch {|err|

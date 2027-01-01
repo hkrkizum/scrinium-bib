@@ -26,7 +26,7 @@ modules = ["reference_runtime::policy::**"]
 external_crates = ["reqwest"]
 
 [selectors.storage]
-external_crates = ["reference_storage"]
+packages = ["reference-storage"]
 
 [selectors.rendering]
 external_crates = ["gpui", "gpui_platform", "gpui_kit"]

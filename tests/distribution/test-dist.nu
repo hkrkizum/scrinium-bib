@@ -1,8 +1,40 @@
+use std/assert
+use ../../scripts/build/build.nu [build-args metadata-args]
 use ../../scripts/build/windows-imports.nu unexpected-dlls
 use ../../scripts/build/linux-runtime.nu check-abi
 
 # Exercise the real cargo-dist planner without compiling either target.
 def main []: nothing -> nothing {
+    # A cross-build must never compile the GUI or verification helpers for the CLI.
+    let musl = "x86_64-unknown-linux-musl"
+    let gnu = "x86_64-pc-windows-gnu"
+    assert equal (metadata-args $musl) ['--no-deps']
+    for target in [$gnu x86_64-unknown-linux-gnu] {
+        assert equal (metadata-args $target --library) ['--features' scrinium-bib/library '--filter-platform' $target]
+    }
+    assert equal (build-args $musl reference-cli) [
+        '--locked'
+        '--release'
+        '--target'
+        $musl
+        '--package'
+        reference-cli
+        '--bin'
+        reference-cli
+    ]
+    assert equal (build-args $gnu scrinium-bib) [
+        '--locked'
+        '--release'
+        '--target'
+        $gnu
+        '--package'
+        scrinium-bib
+        '--bin'
+        scrinium-bib
+        '--features'
+        library
+    ]
+
     # Enforce the runtime contract even on builders with all X11 libraries.
     let libc = " 0x01 (NEEDED) Shared library: [libc.so.6]"
     let core = $libc + (char nl) + " 0x01 (NEEDED) Shared library: [libxcb.so.1]"

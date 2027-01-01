@@ -194,14 +194,10 @@ pub fn check(listing: &str) -> Result<()> {
     Ok(())
 }
 
-/// Verify exactly one report for each requested package.
-pub fn verify(report: &Value, packages: &[String]) -> Result<()> {
-    let groups = rules(report, packages)?;
-    for package in packages {
+/// Verify every configured rule, then audit package edges against local Mille layers.
+pub fn verify(report: &Value, ids: &[String]) -> Result<()> {
+    for (package, edges) in rules(report, ids)? {
         let layers = load(&format!("crates/{package}/mille.toml"))?;
-        let edges = groups
-            .get(format!("{package}-edges").as_str())
-            .ok_or("missing package")?;
         let count = check_modules(package, edges, &graph(&layers))?;
         println!("{package}: {count} module edges checked");
     }

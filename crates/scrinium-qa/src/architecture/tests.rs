@@ -106,19 +106,33 @@ fn module_cycles_inside_one_layer_and_unapproved_edges_are_rejected() -> Result<
 
 #[test]
 fn unknown_missing_duplicate_or_incomplete_reports_are_rejected() {
+    let expected = [
+        "workspace-cycles".to_owned(),
+        "sample-edges".to_owned(),
+        "service-cycles".to_owned(),
+    ];
     let mut report = json!({"report":{"analysis_diagnostics":[],"rule_results":[
         {"rule_id":"workspace-cycles","violations":[]},
-        {"rule_id":"sample-edges","violations":[]}
+        {"rule_id":"sample-edges","violations":[{"origin":"parser"}]},
+        {"rule_id":"service-cycles","violations":[]}
     ]}});
-    assert!(rules(&report, &["another".into()]).is_err());
-    assert!(rules(&report, &["sample".into()]).is_ok());
+    assert!(rules(&report, &expected[..2]).is_err());
+    assert!(rules(&report, &expected).is_ok());
+    let mut unknown = expected.clone();
+    unknown[2] = "desktop-acyclic".into();
+    assert!(rules(&report, &unknown).is_err());
+    unknown[2] = "sample-edges".into();
+    assert!(rules(&report, &unknown).is_err());
     report["report"]["analysis_diagnostics"] = json!(["unresolved"]);
-    assert!(rules(&report, &["sample".into()]).is_err());
+    assert!(rules(&report, &expected).is_err());
     report["report"]["analysis_diagnostics"] = json!([]);
+    report["report"]["rule_results"][2]["violations"] = json!(["cycle"]);
+    assert!(rules(&report, &expected).is_err());
+    report["report"]["rule_results"][2]["violations"] = json!([]);
     report["report"]["rule_results"][0]["violations"] = json!(["cycle"]);
-    assert!(rules(&report, &["sample".into()]).is_err());
+    assert!(rules(&report, &expected).is_err());
     report["report"]["rule_results"][0] = report["report"]["rule_results"][1].clone();
-    assert!(rules(&report, &["sample".into()]).is_err());
+    assert!(rules(&report, &expected).is_err());
 }
 
 #[test]

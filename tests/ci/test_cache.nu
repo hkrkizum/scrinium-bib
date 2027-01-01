@@ -63,10 +63,14 @@ def restore []: nothing -> nothing {
     }
     try {
         touch other.rlib
+        mkdir crates/scrinium-bib/target/debug
+        touch crates/scrinium-bib/target/debug/stale.rlib
         assert not (compiled)
         for path in [
             target/debug/deps/liba.rmeta
-            crates/gui/target/debug/build/a/hash/out/liba.rlib
+            crates/docx-compare/target/debug/deps/docx.rlib
+            crates/pdf-compare/target/debug/build/a/hash/out/liba.rlib
+            crates/inference-compare/target/debug/deps/model.rmeta
         ] {
             mkdir ($path | path dirname)
             touch $path
@@ -100,14 +104,14 @@ def main []: nothing -> nothing {
             scripts/dev/welcome.nu
             scripts/dev/check-setup.nu
             rust-toolchain.toml
-            crates/reference-runtime
-            crates/reference-inference
-            crates/reference-pdf
-            crates/docx-compare
-            crates/pdf-compare
-            crates/inference-compare
-            crates/scrinium-bib
         ] { assert ($item in $setup) $item }
+        let rust = $setup | from yaml | get runs.steps | where id? == rust | first
+        let roots = $rust.with.workspaces | lines | each { str trim } | compact --empty
+        assert equal ($roots | first) .
+        let comparisons = $roots | skip 1 | str join ' '
+        let matches = $comparisons | parse --regex "inputs.profile == 'desktop' && '(?<path>crates/[a-z-]+)'"
+        assert equal ($matches.path | sort) [crates/docx-compare crates/inference-compare crates/pdf-compare]
+        assert equal ($comparisons | parse --regex crates/ | length) 3
         cd $tmp
         restore
         let script = $original | path join scripts/ci/cache.nu

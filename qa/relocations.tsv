@@ -95,5 +95,5 @@ tests/test_workspace_e2e.py	crates/scrinium-e2e/src/pages/workspace.rs	e2e:deskt
 tests/test_writing_e2e.py	crates/scrinium-e2e/src/pages/writing.rs	e2e:desktop
 tests/windows_startup.py	crates/scrinium-e2e/src/distribution/windows.rs	windows
 tests/windows_wizard.py	crates/scrinium-e2e/src/distribution/windows_ui.rs	windows
-tests/workers/index_worker.py	crates/scrinium-e2e/src/bin/fixture-worker.rs	runtime:check
-tests/workers/manuscript_worker.py	crates/scrinium-e2e/src/bin/fixture-worker.rs	runtime:check
+tests/workers/index_worker.py	crates/scrinium-e2e/src/bin/fixture-worker.rs	product:check
+tests/workers/manuscript_worker.py	crates/scrinium-e2e/src/bin/fixture-worker.rs	product:check

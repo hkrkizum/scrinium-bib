@@ -1,19 +1,12 @@
-[workspace]
-
 [package]
-edition = "2024"
-name    = "reference-runtime"
-publish = false
-version = "0.13.1"
+edition.workspace = true
+license.workspace = true
+name              = "reference-runtime"
+publish.workspace = true
+version.workspace = true
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-expect_used = "forbid"
-panic       = "forbid"
-unreachable = "forbid"
-unwrap_used = "forbid"
+[lints]
+workspace = true
 
 [features]
 test-support = []
@@ -56,13 +49,3 @@ toml = { version = "1" }
 
 reference-inference = { path = "../reference-inference" }
 reference-services  = { path = "../reference-services" }
-
-[profile.dev]
-debug       = 0
-incremental = false
-
-# Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
-[patch.crates-io]
-# WordCraft PDF export relies on the upstream font subsetter fixes.
-citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
-krilla       = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }

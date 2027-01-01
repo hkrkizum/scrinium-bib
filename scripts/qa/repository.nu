@@ -244,12 +244,10 @@ export def isolate [snapshot: record, verify: closure]: nothing -> nothing {
 
 def build-products [repository: path]: nothing -> nothing {
 
-    # Match each workspace's dependency cache while building from new source paths.
+    # Use the shared dependency cache while building from new source paths.
     let core = $env.CARGO_TARGET_DIR? | default ($repository | path join target) | path expand
-    let desktop = $env.CARGO_TARGET_DIR? | default ($repository | path join crates/scrinium-bib/target) | path expand
     try {
-        cargo build --target-dir $core --locked --package reference-cli
-        cargo build --target-dir $desktop --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib
+        cargo build --target-dir $core --locked -p reference-cli -p scrinium-bib --bin reference-cli --bin scrinium-bib
         let config = open dist-workspace.toml
         let release = $"v($config.package.version)"
         let plan = dist plan --tag $release --output-format=json | from json

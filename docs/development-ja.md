@@ -6,7 +6,7 @@
 
 [開発環境](#linuxwsl2-で開発を始める) · [プルリクエスト](#変更を提出する) · [画面試験](#実際のウィンドウで一連の操作を検査する) · [原稿の検証](#原稿ファイルを検証する) · [ビルド](#linux-と-windows-の-x64-版をビルドする)
 
-Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で保存した原稿を読み取ります。原稿の整形とプレビューに Word，LibreOffice，専用のアドインは不要です。Rust のコードは [crates/](../crates/) に集め，[用途ごとに 8 つの Cargo ワークスペース](#本体の構成とテスト)に分けています。
+Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で保存した原稿を読み取ります。原稿の整形とプレビューに Word，LibreOffice，専用のアドインは不要です。Rust のコードは [crates/](../crates/) に集めています。[本体・CLI・QA の 15 パッケージ](#本体の構成とテスト)はルートの Cargo ワークスペースを共有し，比較実験用の 3 パッケージはそれぞれ独立しています。
 
 | 目的 | Nix のシェル | 主なコマンド |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で�
 | 本体のテスト，画面試験，短時間の性能試験と監査 | `desktop` | `mise run qa:full` |
 | 画面を使わずに文献や研究の操作を試す | `default` または `desktop` | `cargo nextest run --locked -p reference-services --test public` |
 | ローカルのサービスと推論の検査 | `default` または `desktop` | `mise run runtime:check` |
+| GUI，端末のサービス，推論，PDF をまとめて検査 | `desktop` | `mise run product:check` |
 | 全ワークスペースの Clippy 検査 | `desktop` | `mise run lint:rust` |
 | DOCX・PDF・推論の比較ツールを検査する | `desktop` | `mise run compare:check` |
 | アプリを起動する | `desktop` | `mise run library` |
@@ -68,7 +69,7 @@ direnv reload
 
 direnv でプロジェクトに入ったときや `./scripts/dev.nu` で対話シェルを開いたときに，[起動バナー](../scripts/dev/welcome.nu) が表示されます。もう一度見るには `mise run welcome` を実行してください。
 
-Rust，Python，Nushell，SQLite のバージョンは起動した環境から取得します。GPUI と wgpu は[デスクトップ版の Cargo.lock](../crates/scrinium-bib/Cargo.lock) に記録されたバージョンです。デスクトップ用シェルでは Vulkan ローダーと Wayland クライアントのバージョンも表示します。
+Rust，Python，Nushell，SQLite のバージョンは起動した環境から取得します。GPUI と wgpu は[ルートの Cargo.lock](../Cargo.lock) に記録されたバージョンです。デスクトップ用シェルでは Vulkan ローダーと Wayland クライアントのバージョンも表示します。
 
 ### SHA-256 形式の Git リポジトリでの起動
 
@@ -114,7 +115,9 @@ mise run qa:full
 
 ### キャッシュの再利用
 
-[環境の準備](../.github/actions/setup/action.yml)では，Nix より先に[固定版の Nushell](../.github/actions/nu/action.yml) を取得し，SHA-256 を照合してから展開します。Nix の開発環境をデスクトップ用と配布用に分けます。配布用は Linux 版と Windows 版で共有し，Linux のジョブが保存します。Rust の依存関係はデスクトップ，Linux 配布，Windows 配布に分けます。環境確認と起動表示のスクリプトを `scripts/dev/` に移したため，初回は Nix と Cargo のキーが変わります。
+[環境の準備](../.github/actions/setup/action.yml)では，Nix より先に[固定版の Nushell](../.github/actions/nu/action.yml) を取得し，SHA-256 を照合してから展開します。Nix の開発環境はデスクトップ用と配布用の 2 種類です。配布用は Linux 版と Windows 版で共有し，Linux のジョブが保存します。
+
+Rust の依存関係のキャッシュはデスクトップ，Linux 配布，Windows 配布の 3 種類です。いずれのジョブもルートの `target/` にある依存ライブラリを再利用します。デスクトップ用のキャッシュには，比較実験用の 3 ワークスペースも含めます。
 
 [Build](../.github/workflows/build.yml) の共通検査と [Performance](../.github/workflows/performance.yml) は `desktop` の依存を共有します。[共通設定](../scripts/ci/cache.nu)がキャッシュを検索する前に `CARGO_BUILD_JOBS=2`，`CARGO_INCREMENTAL=0`，`CARGO_TERM_COLOR=always` を設定します。配布用の `cross` は 4 並列のままです。Cargo の色設定だけでも復元キーが変わります。片方のワークフローだけにビルド用の環境変数を追加するときは，キーに含まれるかを確認してください。
 
@@ -146,40 +149,47 @@ mise run PR
 
 ## 本体の構成とテスト
 
-ルートで `cargo nextest run --locked --workspace` を実行すると，全18パッケージのうち11パッケージを検査します。内訳は本体と CLI の9件，QA 用の2件です。画面を開かずに `mise run qa:test:core` と `mise run qa:automation:rust` でそれぞれを検査できます。実画面の試験には `mise run qa:e2e` を使います。
+[ルートの Cargo.toml](../Cargo.toml) では，`members` に 15 パッケージを登録し，そのうち画面を使わない 11 パッケージを `default-members` に指定しています。リポジトリのルートで実行する場合，次のように対象を選べます。
 
-Cargo のワークスペースは依存バージョンの解決やビルド設定を共有する単位です。GUI を必要とするかは各パッケージの依存先と有効な機能で決まります。`cargo tree --locked -p reference-services -e normal,build` で共通サービスの依存先を確認できます。
-
-| ワークスペース | 役割 | 主な検査 |
+| 検査する範囲 | コマンド | シェル |
 | --- | --- | --- |
-| [ルート](../Cargo.toml) | 文献管理，共通サービス，開発用 CLI，QA と E2E | `mise run test`。`qa:full` にも含みます |
-| [reference-runtime](../crates/reference-runtime/Cargo.toml) | 端末の設定，SQLite，HTTP，描画や推論を使うサービス | `mise run runtime:check`。`qa:full` にも含みます |
-| [reference-inference](../crates/reference-inference/Cargo.toml) | 推論の応答検証と RTen・Candle の実装 | `mise run runtime:check`。`qa:full` にも含みます |
-| [scrinium-bib](../crates/scrinium-bib/Cargo.toml) | デスクトップアプリと描画診断 | `mise run library:check`，`mise run library:e2e` |
-| [reference-pdf](../crates/reference-pdf/Cargo.toml) | Hayro による PDF 閲覧と検索 | `mise run pdf:check`。デスクトップの検査にも含みます |
-| [docx-compare](../crates/docx-compare/Cargo.toml) | DOCX 出力の比較 | `mise run compare:check` |
-| [pdf-compare](../crates/pdf-compare/Cargo.toml) | Hayro と PDFium の描画・テキスト比較 | `mise run compare:check` |
-| [inference-compare](../crates/inference-compare/Cargo.toml) | E5 の推論エンジンとトークナイザーの比較 | `mise run compare:check` |
+| 既定の 11 パッケージ | `cargo nextest run --locked` | `default` または `desktop` |
+| 既定のうち共通ライブラリと CLI の 9 パッケージ | `mise run qa:test:core` | `default` または `desktop` |
+| 既定のうち QA と E2E の 2 パッケージの単体・結合試験 | `mise run qa:automation:rust` | `default` または `desktop` |
+| 残る 4 パッケージの Clippy とテスト | `mise run product:check` | `desktop` |
+| ルートの全 15 パッケージの Rust テスト | `cargo nextest run --locked --workspace` | `desktop` |
+| 実際の画面操作と Pandoc の出力 | `mise run qa:e2e` | `desktop` |
+
+ルートの [Cargo.lock](../Cargo.lock) とビルド先の `target/` は 15 パッケージで共通です。使用するライブラリは選んだパッケージと機能で決まります。たとえば，`cargo tree --locked -p reference-services -e normal,build` で，共通サービスが GPUI に依存していないことを確認できます。
+
+`qa:full` は既定の 11 パッケージに加え，`product:check` で次の 4 パッケージをまとめて検査します。作業中は個別に検査できます。
+
+| パッケージ | 役割 | 個別の検査 |
+| --- | --- | --- |
+| [reference-runtime](../crates/reference-runtime/Cargo.toml) | 端末の設定，SQLite，HTTP，描画や推論を使うサービス | `mise run runtime:check` |
+| [reference-inference](../crates/reference-inference/Cargo.toml) | 推論の応答検証と RTen・Candle の実装 | `mise run runtime:check` |
+| [reference-pdf](../crates/reference-pdf/Cargo.toml) | Hayro による PDF の描画，文字抽出と検索 | `mise run pdf:check` |
+| [scrinium-bib](../crates/scrinium-bib/Cargo.toml) | デスクトップアプリと描画診断 | `mise run library:check` |
+
+比較実験用の [docx-compare](../crates/docx-compare/Cargo.toml)，[pdf-compare](../crates/pdf-compare/Cargo.toml)，[inference-compare](../crates/inference-compare/Cargo.toml) は，それぞれ独自の `Cargo.lock` を持ちます。ルートで `--workspace` を指定しても対象には含まれません。まとめて検査するには `mise run compare:check` を実行します。
 
 `compare:check` は三つの比較ツールの全ターゲットに Clippy をかけます。三つのツールとも Rust のテストを nextest で実行します。PDF の見本生成，計測，画像と文字の比較は Rust で実装し，Nushell で試行を制御します。通常の検査に Word，PDFium，学習済みモデルや実論文は不要です。
 
 実際の比較実験は [DOCX](internal/reviews/docx-25-results-ja.md)，[PDF](internal/research/pdf-17-ja.md)，[推論エンジン](../experiments/inference64/README.md)の手順を参照してください。推論の比較用クレートは既定で RTen を使います。実験用の GPU 構成はデスクトップ版には含めていません。
 
-本体，ローカルのサービス，推論，GUI，PDF レンダラーは[配布版の番号を共有](distribution-ja.md#検証済みのコミットにタグを付ける)します。比較ツールを含めて各ワークスペースの `Cargo.lock` をコミットします。共通ライブラリの依存を変更したら，そのライブラリを使うワークスペースでもロックファイルを更新してください。
+ルートの 15 パッケージは[配布版の番号を共有](distribution-ja.md#検証済みのコミットにタグを付ける)します。共通ライブラリの依存を変更したら，そのライブラリを使う比較ツールでも `Cargo.lock` を更新し，変更したロックファイルをまとめてコミットしてください。
 
 本体では，外部依存のない `reference-domain` が文献や研究の規則を，`reference-application` が操作の手順と保存側に求める契約を定めます。`reference-services` は，この二つを使って文献の登録，研究の評価，添付，書誌の出力などを組み合わせます。
 
 文献ファイルの解析には `reference-import`，保存には SQLite を同梱する `reference-storage`，引用と文献表の整形には `reference-citation` を使います。`reference-word` は引用フィールドと文書内の書誌を，`reference-word-docx` は保存済み DOCX と ODT を扱います。`reference-cli` は合成データで性能を測る開発用コマンドです。
 
-テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](../rust-toolchain.toml) を共有します。
+Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](../rust-toolchain.toml) を共有します。Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。
 
-Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` は，PR 作成タスクと DOCX の構造検査を行い，本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
-
-PDF ビューアの描画と文字抽出は独立したワークスペース [`reference-pdf`](../crates/reference-pdf/Cargo.toml) で扱います。デスクトップ版と `reference-runtime` はこのクレートを通して Hayro を使います。本体のテストや `reference-cli` のビルドには PDF 関連の依存を含めません。本体の Rust テストだけを実行するときは次のコマンドを使います。
+`mise run test` は既定のパッケージのほか，PR 作成タスクと実験用の試験も実行します。既定の Rust テストとドキュメントテストに絞るときは次のコマンドを使います。画面，GPU，Office は不要です。
 
 ```sh
-cargo nextest run --locked --workspace
-cargo test --locked --workspace --doc
+cargo nextest run --locked
+cargo test --locked --doc
 ```
 
 すべてのワークスペースで，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
@@ -194,8 +204,8 @@ cargo test --locked --workspace --doc
 
 ```sh
 cargo nextest run --locked -p reference-services --test public
-cargo nextest run --locked --manifest-path crates/reference-runtime/Cargo.toml --test local_client
-cargo nextest run --locked --manifest-path crates/reference-inference/Cargo.toml
+cargo nextest run --locked -p reference-runtime --test local_client
+cargo nextest run --locked -p reference-inference
 ```
 
 PDF や原稿の描画，ネイティブ推論を実際に動かすときは，対応するワーカーを起動できる実行ファイルが必要です。デスクトップ版以外のプログラムから指定する方法は[子プロセスの選択](internal/plans/injection-75-ja.md#子プロセスを選ぶ)を参照してください。
@@ -220,13 +230,13 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 
 例として，選択した文献を並べる規則は [picks.rs](../crates/scrinium-bib/src/domain/picks.rs) にあります。一覧は選択操作を伝え，読み取り専用の ID 列を取り出します。Quarto の引用文字列は [reference-citation](../crates/reference-citation/src/quarto.rs) で組み立てます。
 
-**依存方向だけを検査する**には `mise run architecture:check` を実行します。`mise run qa:full` にも同じ検査が含まれます。標準シェルから実行すると，[検査スクリプト](../scripts/qa/architecture.nu) がモデルのテストと cargo-bylaw の実行時だけデスクトップ用シェルに切り替えます。コミット時の `mise run qa:fast` では Mille と設定の検査までを実行します。
+**依存方向だけを検査する**には `mise run architecture:check` を実行してください。`mise run qa:full` にも同じ検査が含まれます。標準シェルから実行すると，[検査スクリプト](../scripts/qa/architecture.nu) がモデルのコンパイル検査と cargo-bylaw の実行時にデスクトップ用シェルに切り替えます。コミット時の `mise run qa:fast` に含めるのは Mille と設定の検査までです。
 
 1. [ルートの Mille 設定](../mille.toml)でクレート間の依存先を，[クレート別の設定](../crates/scrinium-bib/mille.toml)で内部の依存先を制限します。[構文検査](../crates/scrinium-bib/tests/architecture.rs)も同じ設定を使い，グループ化したインポート，`crate::` や `super::` から始まる参照，実行環境では無効な条件付きコードを確認します。`ui` 直下の機能同士については，明示したモジュール参照の循環も検出します。
-2. 既定の機能を無効にしてモデルのテストを実行します。画面への依存を追加すると，この構成ではコンパイルできません。
-3. [検査プログラム](../scripts/qa/architecture.nu)で本体，PDF 描画，推論と三つの比較ツールの各ワークスペースに対し cargo-bylaw を実行します。公開範囲の指定や再公開しか根拠がない参照を除き，モジュール間の循環と各クレート内の依存方向を検査します。同じ層の中の循環も対象です。
-4. [ローカルのサービス](../bylaw-runtime.toml)では，設定，契約，サービス，文言，規則から GPUI を参照していないことを検査します。設定から保存クレートへの依存と，これらの層の循環も検査します。
-5. デスクトップ版では cargo-bylaw で [モデル単独](../bylaw.toml)と [GUI を有効にした構成](../bylaw-desktop.toml)の名前を解決し，モデル内の循環，画面への逆依存，層をまたぐ循環を検査します。解析が不完全な場合も失敗します。別のファイルで実装した同じ型のメソッド間の呼び出しまで，すべての循環を検出できるわけではありません。
+2. `cargo check --locked -p scrinium-bib --no-default-features --lib` で，GUI を無効にした状態でモデルがコンパイルできることを確認します。
+3. [検査スクリプト](../scripts/qa/architecture.nu)は [GUI](../bylaw-desktop.toml) と[ローカルのサービス](../bylaw-runtime.toml)の規則を組み込み，ルートの 15 パッケージを cargo-bylaw で一括解析します。比較ツールはワークスペースごとに解析します。モジュール間の循環と依存方向を検査し，同じ層の中の循環も検出します。
+4. ローカルのサービスでは，設定，契約，サービス，文言，規則から GPUI への依存を禁止します。設定から保存クレートへの依存も検査します。GUI ではモデルから画面への逆依存や層をまたぐ循環を検査します。
+5. 最後に[モデル単独の設定](../bylaw.toml)で，GUI を無効にした場合の依存先も検査します。解析が不完全な場合も失敗します。別のファイルで実装した同じ型のメソッド間の呼び出しまで，すべての循環を検出できるわけではありません。
 
 [デスクトップ用シェル](../flake.nix)に [cargo-bylaw v0.1.1](https://github.com/danielgerlag/cargo-bylaw/tree/v0.1.1) が含まれます。[Nix のパッケージ定義](../nix/cargo-bylaw.nix)でソースと依存関係のハッシュを固定し，アプリと同じ Rust ツールチェーンでビルドします。初回は時間がかかります。次回からは Nix ストアの成果物を再利用します。GitHub Actions も既存のデスクトップ用 Nix キャッシュを使います。配布物には含めません。
 
@@ -240,7 +250,7 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 
 ### クレートや依存を追加するとき
 
-1. 新しいクレートは `crates/<名前>/` に置きます。本体に加える場合はルートの `members` に登録し，版番号を `version.workspace = true` で継承します。内部の非公開クレートへの依存には `path` を使います。
+1. 新しいクレートは `crates/<名前>/` に置きます。本体に加える場合はルートの `members` に登録し，版番号を `version.workspace = true` で継承します。標準シェルでの検査に含める場合は `default-members` にも登録します。対象に応じて `qa:test:core`，`qa:automation:rust`，`product:check` の選択条件を確認してください。内部の非公開クレートへの依存には `path` を使います。
 2. [Mille の設定](../mille.toml)で依存先のレイヤーと外部クレートを確認します。ルートでは全 Rust ファイルを，クレート直下の `mille.toml` では `src/` の各ファイルを 1 つのレイヤーに割り当てます。パスにはファイル名か，末尾が `/**` のディレクトリを指定します。テストやビルド専用の依存は本体と分けてください。
 3. `mise run lint:architecture` で [対象範囲の検査](../tests/quality/test_architecture.nu)と Mille を実行します。空のレイヤー，割り当て漏れ，重複を検出します。Mille が `use` 文から取得できない依存にも対応するため，Windows 限定の依存を含めて Cargo の宣言と許可リストを照合します。
 4. 独立したワークスペースを追加するときは，[mise のタスク](../mise.toml) に整形と Clippy の対象を登録します。[版番号の検査](../scripts/release/release_version.nu)，[CI の分類](../scripts/ci/scope.nu)，[キャッシュの対象](../.github/actions/setup/action.yml)も確認します。
@@ -254,7 +264,7 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
 | `mise run qa:fast` | 全ワークスペースの書式，Mille，本体の Clippy，スクリプト，配布計画を検査。自動修正は行わない |
 | `mise run lint:coverage` | Rust ファイルのレイヤー割り当てと Cargo の依存宣言を検査 |
-| `mise run lint:rust` | デスクトップ用シェルで全 8 ワークスペースの Clippy を実行。描画診断単独のビルド構成も検査 |
+| `mise run lint:rust` | デスクトップ用シェルで本体と比較ツールの Clippy を実行。描画診断単独のビルド構成も検査 |
 | `mise run version:check` | 本体，配布設定，各ワークスペースの版番号を読み取り専用で検査 |
 | `mise run check` | 環境確認，整形検査，Clippy，Mille，設定の検査，本体のテストと依存ポリシーの確認 |
 | `cargo nextest run --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
@@ -268,7 +278,7 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 | `mise run qa:full` | `qa:fast`，`qa:test`，`qa:e2e`，`qa:audit` と短時間の性能試験 |
 | `mise run qa:external` | Quarto と標準 RTen モデルを使う検証 |
 | `mise run fmt` | Rust，Python，Nushell，TOML，YAML，Nix を整形して書き戻す |
-| `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
+| `mise run build` | 既定の 11 パッケージをホスト向けにリリースビルド |
 | `./scripts/dev.nu check` | ディスプレイを使わず，Nix 内でツール，SQLite，描画ライブラリ，日本語フォント，WSL 用ドライバー定義を検査 |
 
 ### 操作マニュアルと画面例を更新する
@@ -311,17 +321,17 @@ Linux または WSLg で `./scripts/dev.nu desktop` を開き，`mise run librar
 mise run library:build
 let sample = mktemp --directory | str trim | path expand
 with-env { SCRINIUM_CONFIG_DIR: ($sample | path join config) } {
-    crates/scrinium-bib/target/debug/scrinium-bib ($sample | path join library.sqlite3)
-    crates/scrinium-bib/target/debug/scrinium-bib --open-existing ($sample | path join library.sqlite3)
+    target/debug/scrinium-bib ($sample | path join library.sqlite3)
+    target/debug/scrinium-bib --open-existing ($sample | path join library.sqlite3)
 }
 ```
 
 1 回目の起動で[操作ガイド](library-guide-ja.md)に従って文献を登録し，アプリを閉じます。2 回目は `--open-existing` で同じライブラリを開き，検索結果を確認します。試験中のファイルは `$sample` の一時ディレクトリに残ります。
 
-デスクトップ用シェルの `mise run library:check` は PDF と GUI の Rust テスト，Clippy，依存監査を実行します。`reference-pdf` の描画，文字選択，検索のテストと Clippy だけを実行するには `mise run pdf:check` を使います。GUI のメインバイナリの Rust テストだけを実行する場合は次のコマンドを使います。
+デスクトップ用シェルの `mise run library:check` は GUI の Rust テストと Clippy を実行します。`reference-pdf` の描画，文字選択，検索のテストと Clippy だけを実行するには `mise run pdf:check` を使います。GUI のメインバイナリの Rust テストだけを試す場合は次のコマンドを実行してください。
 
 ```sh
-cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib
+cargo nextest run --locked -p scrinium-bib --features library --bin scrinium-bib
 ```
 
 ### 実際のウィンドウで一連の操作を検査する
@@ -388,7 +398,7 @@ Pandoc の citeproc を直接試す場合は，`cargo build --locked -p referenc
 
 ```nu
 with-env {SCRINIUM_TEST_LOOKUP: "1"} {
-    cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib opt_in_live_lookup
+    cargo nextest run --locked -p reference-runtime --lib --no-tests fail opt_in_live_lookup
 }
 ```
 
@@ -430,8 +440,8 @@ Linux または WSL2 の標準シェルで次のタスクを実行すると，Ni
 | --- | --- |
 | `mise run build:linux` | `target/x86_64-unknown-linux-musl/release/reference-cli` |
 | `mise run build:windows` | `target/x86_64-pc-windows-gnu/release/reference-cli.exe` |
-| `mise run library:build:linux` | `crates/scrinium-bib/target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
-| `mise run library:build:windows` | `crates/scrinium-bib/target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
+| `mise run library:build:linux` | `target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
+| `mise run library:build:windows` | `target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
 
 **配布には [cargo-dist による検証済みアーカイブ](distribution-ja.md#開発環境で検証する) を使ってください。** 配布対象は GUI の実行ファイル 1 個です。PDF の閲覧や原稿のページ表示，PDF 出力には，同じ実行ファイルを別プロセスで起動します。フォントが埋め込まれていない日本語の PDF には，OS にインストールされた日本語フォントを使います。`reference-cli` は開発用に残してあり，`mise run perf:library` で性能を計測できます。
 
@@ -453,7 +463,7 @@ mise run setup:desktop
 mise run gpu:gpui
 ```
 
-[描画診断とデスクトップ版](../crates/scrinium-bib/Cargo.toml)は同じ Cargo ワークスペースの別々のバイナリです。既定ではアプリ本体を起動します。`mise run gpu:gpui` は既定の機能を外し，診断用の `scrinium-gpui-probe` を起動します。初回は依存の取得にネットワークが必要です。メモリが足りない場合は `CARGO_BUILD_JOBS=4 mise run gpu:gpui` で並列数を抑えてください。起動後は日本語を含む小さなウィンドウを約 1 秒表示し，端末に GPUI が選んだデバイスを出力します。`software = true` は CPU 描画です。デバイス情報を取得できない場合は GPU 利用を未確認とします。
+[描画診断とデスクトップ版](../crates/scrinium-bib/Cargo.toml)は同じパッケージの別々のバイナリです。`mise run library` はアプリ本体を起動します。`mise run gpu:gpui` は既定の機能を外し，診断用の `scrinium-gpui-probe` を起動します。初回は依存の取得にネットワークが必要です。メモリが足りない場合は `CARGO_BUILD_JOBS=4 mise run gpu:gpui` で並列数を抑えてください。起動後は日本語を含む小さなウィンドウを約 1 秒表示し，端末に GPUI が選んだデバイスを出力します。`software = true` は CPU 描画です。デバイス情報を取得できない場合は GPU 利用を未確認とします。
 
 | 切り分けたいこと | コマンド |
 | --- | --- |
@@ -469,15 +479,15 @@ mise run gpu:gpui
 
 [GPUI の Windows 向け手順](https://gpui.rs/docs/platforms/windows/) に沿って MSVC の C++ デスクトップ開発ツール，Windows SDK，rustup を用意します。Developer PowerShell で `rustc -vV` の host が `x86_64-pc-windows-msvc` であることを確認します。
 
-`cargo-nextest` が未導入の場合は `cargo install --locked cargo-nextest` でインストールします。次の 1 行目でバージョンを確認してから，本体の検査と描画診断を実行します。
+`cargo-nextest` が未導入の場合は `cargo install --locked cargo-nextest` でインストールします。次の 1 行目でバージョンを確認してから，既定の 11 パッケージの検査と描画診断を実行します。
 
 ```powershell
 cargo nextest --version
 cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo nextest run --locked --workspace
-cargo test --locked --workspace --doc
-cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe --bin scrinium-gpui-probe
+cargo clippy --locked --all-targets -- -D warnings
+cargo nextest run --locked
+cargo test --locked --doc
+cargo run --locked -p scrinium-bib --no-default-features --features probe --bin scrinium-gpui-probe
 ```
 
 Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/reviews/environment.md)にまとめています。
@@ -492,15 +502,15 @@ Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 �
 
 ```sh
 mise run library:build
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- publish-odt crates/scrinium-bib/target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- publish-odt target/debug/scrinium-bib
 ```
 
 LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX と ODT を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて最後の引数に `soffice` のパスを指定してください。
 
 ```sh
 mise run library:build
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- writer-docx crates/scrinium-bib/target/debug/scrinium-bib
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- writer-odt crates/scrinium-bib/target/debug/scrinium-bib soffice
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- writer-docx target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- writer-odt target/debug/scrinium-bib soffice
 ```
 
 ### 原稿のページ更新を計測する
@@ -511,25 +521,25 @@ Linux のデスクトップ開発シェルで次のコマンドを実行しま�
 
 ```sh
 mise run library:build
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview crates/scrinium-bib/target/debug/scrinium-bib
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview crates/scrinium-bib/target/debug/scrinium-bib --odt
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/scrinium-bib/target/debug/scrinium-bib
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/scrinium-bib/target/debug/scrinium-bib --odt
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview target/debug/scrinium-bib --odt
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen target/debug/scrinium-bib --odt
 ```
 
 - [描画プロセス](../crates/scrinium-e2e/src/perf/word_preview.rs) は，既定で DOCX，`--odt` を付けると ODT を読み込みます。起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
 - [画面の計測](../crates/scrinium-e2e/src/perf.rs) は同じ内容の DOCX と ODT（`--odt`）を使います。仮想画面に幅 540 ピクセルのウィンドウを開き，10 ページと 100 ページの原稿をそれぞれ計測します。原稿を置き換えてから最初のページの文字が変わるまで，読み込み済みのページへの移動，100% 表示への変更を既定で各 3 回測ります。`--saves 30` は置き換えだけを各 30 回に増やします。表示までの時間は入力と画面の検出を含む上限値です。JSON には各回の値，中央値，p95（30 回なら小さい順に 29 番目）をミリ秒で記録します。
 - メモリの単位は MiB です。ライブラリだけの状態（`library_anon_mib`），表示後の待機中（`idle_anon_mib`），最後の保存が反映された直後（`updated_anon_mib`），隣のページを読み込んだ後（`preview_anon_mib`），プレビューを閉じて 1 秒後（`closed_anon_mib`）に，アプリと直接の子プロセスの `RssAnon` を合計します。更新中の `saving_app_anon_mib` は計測負荷を抑えるため本体だけを約 50 ミリ秒ごとに読み取った最大値です。これらの値は GPU メモリを含まず，瞬間的なピークを捉えられないことがあります。
-- 配布候補の実行ファイルを測るときは，`word-preview` または `word-screen` の直後にそのパスを指定します。画面の計測にはさらに `--fixture-binary crates/scrinium-bib/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
+- 配布候補の実行ファイルを測るときは，`word-preview` または `word-screen` の直後にそのパスを指定します。画面の計測にはさらに `--fixture-binary target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
 
 上の手順でデバッグ版を用意すると，次のコマンドでリリース版を計測できます。
 
 ```sh
-cargo build --locked --release --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview crates/scrinium-bib/target/release/scrinium-bib
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview crates/scrinium-bib/target/release/scrinium-bib --odt
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/scrinium-bib/target/release/scrinium-bib --fixture-binary crates/scrinium-bib/target/debug/scrinium-bib --saves 30
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/scrinium-bib/target/release/scrinium-bib --fixture-binary crates/scrinium-bib/target/debug/scrinium-bib --saves 30 --odt
+cargo build --locked --release -p scrinium-bib --features library --bin scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview target/release/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview target/release/scrinium-bib --odt
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen target/release/scrinium-bib --fixture-binary target/debug/scrinium-bib --saves 30
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen target/release/scrinium-bib --fixture-binary target/debug/scrinium-bib --saves 30 --odt
 ```
 
 ### Windows 配布版の起動とメモリを確認する
@@ -545,8 +555,8 @@ Windows の通常時は，一覧・詳細を表示して 60 秒間の Private Wo
 Linux ではデスクトップ用の Nix シェルで実行します。前節の手順でデバッグ版と計測する配布版を用意します。次の 2 条件を，DOCX と，末尾に `--odt` を付けた ODT で繰り返します。
 
 ```nu
-let binary = 'crates/scrinium-bib/target/release/scrinium-bib'
-let fixture = 'crates/scrinium-bib/target/debug/scrinium-bib'
+let binary = 'target/release/scrinium-bib'
+let fixture = 'target/debug/scrinium-bib'
 cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60
 cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60 --allocator-control
 ```
@@ -561,7 +571,7 @@ cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen $binary 
 
 ```sh
 mise run library:build
-cargo run --locked -p scrinium-e2e --bin desktop-qa -- native-docx crates/scrinium-bib/target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- native-docx target/debug/scrinium-bib
 ```
 
 Windows の COM 試作は v0.9.0 で終了しました。[登録解除の手順](distribution-ja.md#旧試験版の-word-アドインを解除する)と[旧試験の記録](internal/reviews/word-21-results-ja.md)を参照してください。DOCX の処理は Windows と Linux で共通です。

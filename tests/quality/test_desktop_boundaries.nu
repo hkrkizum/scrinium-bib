@@ -84,6 +84,7 @@ def bylaw-model [file: path]: nothing -> nothing {
     assert equal $cfg.analysis.manifest_path ($GUI | path join Cargo.toml)
     assert equal $cfg.analysis.incomplete deny
     assert ('no-cycles' in $cfg.rule.kind)
+    assert equal $cfg.selectors.domain.packages [reference-domain]
     assert equal $cfg.selectors.model.modules ['scrinium_model::**']
     let rule = $cfg.rule | where kind == only-dependencies | first
     assert equal $rule.from model
@@ -110,6 +111,7 @@ def bylaw-runtime []: nothing -> nothing {
     assert equal $cfg.analysis.target_kinds [library]
     assert equal $cfg.analysis.incomplete deny
     assert equal $cfg.analysis.packages [reference-runtime]
+    assert equal $cfg.selectors.storage.packages [reference-storage]
     for layer in [services config contracts policy] {
         assert (
             $"reference_runtime::($layer)::**" in (modules $cfg.selectors $layer)
@@ -143,12 +145,12 @@ def bylaw-desktop []: nothing -> nothing {
     let targets = ($rules.all-screens-use-services | only).to
     assert ('network' in $targets and 'storage' in $targets)
     assert ('reqwest' in $cfg.selectors.network.external_crates)
-    assert ('reference_storage' in $cfg.selectors.storage.external_crates)
+    assert equal $cfg.selectors.storage.packages [reference-storage]
     let research = 'scrinium_bib::ui::research'
-    assert equal $cfg.selectors.research.modules [$"($research)::**"]
+    assert equal $cfg.selectors.research-ui.modules [$"($research)::**"]
     let storage = $rules.research-delegates-persistence | only
     assert equal $storage.kind forbid-dependencies
-    assert equal $storage.from research
+    assert equal $storage.from research-ui
     assert ('storage' in $storage.to)
     let views = $rules.research-presentations-acyclic | only
     assert equal $views.kind no-cycles
@@ -281,7 +283,7 @@ def commands []: nothing -> nothing {
         SCRINIUM_RTEN_CANDIDATE
         '--no-tests fail'
         rten_candidate_round_trip
-        $"--manifest-path ($RUNTIME)/Cargo.toml --lib"
+        '-p reference-runtime --lib'
     ] { assert ($item in $verify) }
     assert ($verify =~ '(?s)error make.*cargo nextest')
     assert ('--test architecture' in ($tasks.library:check.run | str join ' '))
@@ -292,8 +294,12 @@ def commands []: nothing -> nothing {
     )
     let script = source-text scripts/qa/architecture.nu
     assert ('exec ./scripts/dev.nu desktop -c' in $script)
-    for path in [bylaw.toml bylaw-desktop.toml bylaw-runtime.toml] {
-        assert equal ($script | split row $"cargo bylaw check --config ($path)" | length) 2
+    assert (
+        'cargo check --locked -p scrinium-bib --no-default-features --lib' in $script
+    )
+    assert equal ($script | split row 'cargo bylaw check --config bylaw.toml' | length) 2
+    for path in [bylaw-desktop.toml bylaw-runtime.toml] {
+        assert ($"cargo bylaw check --config ($path)" not-in $script)
     }
     let flake = source-text flake.nix
     assert ('nix/cargo-bylaw.nix' in $flake)

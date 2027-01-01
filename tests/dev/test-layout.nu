@@ -4,6 +4,9 @@ use std/assert
 
 def main []: nothing -> nothing {
     let bootstrap = read-text scripts/dev.nu
+    let welcome = read-text scripts/dev/welcome.nu
+    assert ('open --raw Cargo.lock' in $welcome)
+    assert ('crates/scrinium-bib/Cargo.lock' not-in $welcome)
     let watch = read-text .envrc
     let flake = read-text flake.nix
     for path in [scripts/dev/check-setup.nu scripts/dev/welcome.nu] {

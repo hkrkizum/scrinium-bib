@@ -152,7 +152,7 @@ mise run dist:linux
 ```
 
 - `dist:plan` は [cargo-dist の設定](../dist-workspace.toml)と[配布計画](../tests/distribution/test-dist.nu)を照合します。タグ，両アーカイブの名前と内容，チェックサムの名前，権利表示，Windows の DLL の許可リストを確認します。両 OS の実行ファイルはビルドしません。
-- `dist:windows` と `dist:linux` は Nix の `cross` シェルで [dist.nu](../scripts/release/dist.nu) から [build.nu](../scripts/build/build.nu) を呼び，デスクトップ版をビルドします。作業用の `target/dist-stage/` を共有するため，同じ作業ツリーでは順番に実行してください。
+- `dist:windows` と `dist:linux` は Nix の `cross` シェルで [dist.nu](../scripts/release/dist.nu) から [build.nu](../scripts/build/build.nu) を呼び，ルートのワークスペースで `--package scrinium-bib --bin scrinium-bib` を指定してデスクトップ版をビルドします。CLI や検査ツールは配布物に含めません。作業用の `target/dist-stage/` を共有するため，同じ作業ツリーでは順番に実行してください。
 - 出力先は `target/distrib/` です。アーカイブの SHA-256 と，展開したファイルがステージングした実行ファイル 1 個と一致することを確認します。Windows 版のインストーラは，照合済みの EXE を [NSIS の定義](../scripts/release/windows-installer.nsi)で包みます。Linux 版はシステムのローダーと共有ライブラリで動作することも検査します。
 
 ### 実行ファイル単体で検査する
@@ -187,7 +187,9 @@ CSL の権利表示だけを確認する場合は，末尾の `bundle package` �
 
 ### 検証済みのコミットにタグを付ける
 
-版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。本体の各クレートはこの値を継承します。デスクトップ版，ローカルのサービス，推論，PDF レンダラー，[cargo-dist](../dist-workspace.toml) の版番号と各 `Cargo.lock` のローカルパッケージは [更新タスク](../scripts/release/release_version.nu) で同期します。比較ツール自身は `0.0.0` のままです。外部依存は更新しません。
+版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。[本体・CLI・QA の 15 パッケージ](development-ja.md#本体の構成とテスト)は `version.workspace = true` でこの値を継承し，ルートの [Cargo.lock](../Cargo.lock) を共有します。
+
+[更新タスク](../scripts/release/release_version.nu)はルートの版番号，[cargo-dist の配布設定](../dist-workspace.toml)，各ロックファイルにある本体の版番号を同期します。比較ツールが本体のクレートを参照する場合は，そのツールの `Cargo.lock` も更新します。比較ツール自身の版番号は `0.0.0` のままです。外部依存は更新しません。
 
 版番号には `0.12.0` や `0.12.0-rc.1` のような形式を使います。Windows のバージョン情報に合わせて各数値は 0 から 65535，投稿記録に合わせて全体で 128 文字以内とします。ビルドメタデータ（`+build` など）は使えません。
 

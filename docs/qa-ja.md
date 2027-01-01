@@ -39,7 +39,7 @@ mise run qa:full
 | --- | --- | --- | --- |
 | full | `qa:setup` | linux | Rust，SQLite FTS5，日本語フォントと表示環境 |
 | fast | `format` | linux | 全対象の書式 |
-| fast | `clippy:core` | linux | ワークスペースの全ターゲット |
+| fast | `clippy:core` | linux | 既定の 11 パッケージの全ターゲット |
 | fast | `lint:actions` | linux | GitHub Actions の構文 |
 | fast | `lint:dist` | linux | 版同期，ライセンス，配布計画 |
 | fast | `lint:nix` | linux | Nix 式 |
@@ -54,14 +54,13 @@ mise run qa:full
 | fast | `qa:automation:rust` | linux | 画面を開かない QA とドライバーの試験 |
 | full | `qa:test:core` | linux | 共通サービス，CLI，永続化，移行，復元，doctest |
 | full | `test:PR` | linux | 一時リポジトリと模擬 GitHub |
-| full | `runtime:check` | linux | ローカル実行と推論 |
-| full | `pdf:check` | linux | PDF レンダラー |
-| full | `library:check` | linux | GUI，probe の Clippy，画面状態と DBus |
+| full | `product:check` | linux | GUI，推論，実行環境と PDF の全ターゲット，probe の Clippy |
 | full | `compare:check` | linux | DOCX，PDF，推論の比較ツール |
 | full | `test:experiments` | linux | 実験ごとのオフライン試験とテンプレート |
 | full | `qa:without-docs` | linux | 文書を除外した一時ディレクトリで CLI と GUI をビルドし，配布計画を照合 |
-| full | `lint:bylaw` | linux | 独立 manifest と GUI 内部の依存 |
-| full | `deny:local` | linux | ライセンス，禁止依存と取得元 |
+| full | `lint:bylaw` | linux | 共通ワークスペース，GUI 内部と比較実験の依存 |
+| full | `deny:local` | linux | 既定の 11 件のライセンス，禁止依存と取得元 |
+| full | `deny:product` | linux | 配布版の禁止依存，ライセンス，取得元，依存の重複 |
 | full | `audit` | linux | RustSec，撤回された版 |
 | full | `qa:audit:adapters` | linux | GUI 各構成と比較ツールなどの追加監査 |
 | full | `e2e:build` | linux | アプリ，試験ドライバーと出力見本 |

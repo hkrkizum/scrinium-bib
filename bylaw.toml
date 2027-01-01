@@ -12,7 +12,7 @@ target_kinds        = ["library"]
 modules = ["scrinium_model::**"]
 
 [selectors.domain]
-external_crates = ["reference_domain"]
+packages = ["reference-domain"]
 
 [[rule]]
 allow_self      = false

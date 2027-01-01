@@ -11,9 +11,13 @@ def verify [work: path, root: path]: nothing -> nothing {
     prepare-pdf $pdf
     assert equal (read-config db/Cargo.toml).package.name research-db
     assert equal (read-text db/src/main.rs) (read-text ($root | path join experiments/db51/probe.rs.in))
-    assert equal (read-text pdf/src/probe.rs) (read-text ($root | path join experiments/pdf51/probe.rs.in))
-    assert equal (read-text pdf/Cargo.lock) (read-text ($root | path join crates/reference-pdf/Cargo.lock))
-    assert ('include!("probe.rs");' in (read-text pdf/src/tests.rs))
+    assert equal (read-text pdf/crates/reference-pdf/src/probe.rs) (read-text ($root | path join experiments/pdf51/probe.rs.in))
+    assert equal (read-text pdf/Cargo.lock) (read-text ($root | path join Cargo.lock))
+    assert ('include!("probe.rs");' in (read-text pdf/crates/reference-pdf/src/tests.rs))
+    let metadata = try {
+        cargo metadata --manifest-path pdf/crates/reference-pdf/Cargo.toml --locked --no-deps --format-version 1 | from json
+    } catch {|err| error make $err.raw }
+    assert equal $metadata.workspace_root $pdf
     check-templates $root
     compile-atlas $root
 }

@@ -3,6 +3,7 @@ use ../../scripts/release/release_version.nu apply-updates
 
 const OLD = '0.11.3'
 const NEXT = '0.11.4-rc.1'
+const APPS = [scrinium-bib reference-pdf reference-runtime reference-inference]
 
 def snapshot []: nothing -> list<any> {
     try {
@@ -26,8 +27,9 @@ def fixture []: nothing -> nothing {
     let core_dir = 'crates/core'
     try {
         mkdir $core_dir
+        let members = $APPS | each {|name| $"crates/($name)" } | prepend $core_dir | to json --raw
         $'[workspace]
-members = ["crates/core"]
+members = ($members)
 [workspace.package]
 version = "($OLD)"
 [workspace.dependencies.other]
@@ -47,38 +49,43 @@ source = "registry+https://example.invalid"
 name = "core"
 version = "($OLD)"
 '
-        $"version = 4\n($core)($external)" | save Cargo.lock
-        for name in [
-            scrinium-bib
-            reference-pdf
-            reference-runtime
-            reference-inference
-            docx-compare
-            pdf-compare
-            inference-compare
-        ] {
-            let version = if ($name | str ends-with '-compare') { '0.0.0' } else { $OLD }
+        let apps = $APPS | each {|name|
             let dir = 'crates' | path join $name
             mkdir $dir
-            let depends = $name in [scrinium-bib docx-compare]
-            let deps = if $depends {
+            $'[package]
+name = "($name)"
+version.workspace = true
+[dependencies]
+core = { path = "../core" }
+' | save ($dir | path join Cargo.toml)
+            $'[[package]]
+name = "($name)"
+version = "($OLD)"
+dependencies = ["core"]
+'
+        } | str join
+        $"version = 4\n($core)($apps)($external)" | save Cargo.lock
+        for name in [docx-compare pdf-compare inference-compare] {
+            let dir = 'crates' | path join $name
+            mkdir $dir
+            let deps = if $name == docx-compare {
                 '[dependencies]
 core = { path = "../core" }
 '
             } else { '' }
-            let locked = if $depends {
+            let locked = if $name == docx-compare {
                 $'dependencies = ["core"]
 ($core)'
             } else { '' }
             $'[workspace]
 [package]
 name = "($name)"
-version = "($version)"
+version = "0.0.0"
 ($deps)' | save ($dir | path join Cargo.toml)
             $'version = 4
 [[package]]
 name = "($name)"
-version = "($version)"
+version = "0.0.0"
 ($locked)($external)' | save ($dir | path join Cargo.lock)
         }
     } catch {|err| error make --unspanned $"Version fixture creation failed: ($err.rendered)" }
@@ -117,11 +124,25 @@ def exercise []: nothing -> nothing {
         for path in [dist-workspace.toml Cargo.lock crates/docx-compare/Cargo.lock] {
             reject-edit $path $OLD --to $NEXT
         }
-        for dir in [scrinium-bib reference-pdf reference-inference reference-runtime] {
-            for file in [Cargo.toml Cargo.lock] {
-                reject-edit ('crates' | path join $dir $file) $OLD --to $NEXT
-            }
+        for name in $APPS {
+            let dir = 'crates' | path join $name
+            let manifest = $dir | path join Cargo.toml
+            let lock = $dir | path join Cargo.lock
+            reject-edit $manifest 'version.workspace = true' --to $'version = "($OLD)"'
+            reject-edit $manifest '[package]' --to "[workspace]\n[package]"
+            reject-edit Cargo.lock $'name = "($name)"' --to 'name = "gone"'
+            touch $lock
+            assert ($lock in (task --fails check))
+            rm $lock
         }
+        reject-edit Cargo.toml 'members = [' --to 'members = ["crates/docx-compare",'
+        reject-edit Cargo.lock 'version = 4' --to 'version = 4
+[[package]]
+name = "docx-compare"
+version = "0.0.0"
+'
+        reject-edit crates/docx-compare/Cargo.toml '[workspace]'
+        reject-edit crates/pdf-compare/Cargo.toml 0.0.0 --to $OLD
         for bad in [
             v1.2.3
             1x2x3

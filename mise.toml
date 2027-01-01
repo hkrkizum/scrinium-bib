@@ -137,12 +137,20 @@ for file in [$binary ($weights | path join model.onnx) ($weights | path join tok
         error make --unspanned $"Missing local input: ($file)"
     }
 }
-cargo nextest run --locked --manifest-path crates/reference-runtime/Cargo.toml --lib --no-tests fail --success-output immediate -E 'test(=services::semantic::tests::rten_candidate_round_trip)'
+cargo nextest run --locked -p reference-runtime --lib --no-tests fail --success-output immediate -E 'test(=services::semantic::tests::rten_candidate_round_trip)'
 '''
 
 [tasks."clippy:pdf"]
 hide = true
 run  = "cargo clippy --locked --manifest-path crates/reference-pdf/Cargo.toml --all-targets -- -D warnings"
+
+[tasks."product:check"]
+description = "Lint and test desktop, runtime, PDF and inference together"
+run = [
+  "cargo clippy --locked -p reference-runtime -p reference-inference -p reference-pdf -p scrinium-bib --all-targets -- -D warnings",
+  "cargo clippy --locked -p scrinium-bib --no-default-features --features probe --bin scrinium-gpui-probe -- -D warnings",
+  "cargo nextest run --locked -p reference-runtime -p reference-inference -p reference-pdf -p scrinium-bib --all-targets --run-ignored all --no-tests fail",
+]
 
 [tasks."pdf:check"]
 depends     = ["clippy:pdf"]
@@ -206,7 +214,7 @@ hide = true
 run = [
   "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe --bin scrinium-gpui-probe -- -D warnings",
   # Report unmaintained transitive crates in this diagnostic tool as warnings.
-  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --config qa/deny-product.toml --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
 
 [tasks."gpu:wayland"]
@@ -231,6 +239,7 @@ depends = [
   "test:PR",
   "test:experiments",
   "deny:local",
+  "deny:product",
 ]
 description = "Check the environment, code, tests and dependency policy"
 
@@ -252,21 +261,6 @@ hide        = true
 [tasks."fmt:rust"]
 hide = true
 run  = "cargo fmt --all -- --check"
-
-[tasks."fmt:runtime"]
-hide = true
-run = [
-  "cargo fmt --manifest-path crates/reference-inference/Cargo.toml -- --check",
-  "cargo fmt --manifest-path crates/reference-runtime/Cargo.toml -- --check",
-]
-
-[tasks."fmt:gpui"]
-hide = true
-run  = "cargo fmt --manifest-path crates/scrinium-bib/Cargo.toml -- --check"
-
-[tasks."fmt:pdf"]
-hide = true
-run  = "cargo fmt --manifest-path crates/reference-pdf/Cargo.toml -- --check"
 
 [tasks."fmt:compare"]
 hide = true
@@ -307,21 +301,6 @@ hide        = true
 hide = true
 run  = "cargo fmt --all"
 
-[tasks."fmt-write:runtime"]
-hide = true
-run = [
-  "cargo fmt --manifest-path crates/reference-inference/Cargo.toml",
-  "cargo fmt --manifest-path crates/reference-runtime/Cargo.toml",
-]
-
-[tasks."fmt-write:gpui"]
-hide = true
-run  = "cargo fmt --manifest-path crates/scrinium-bib/Cargo.toml"
-
-[tasks."fmt-write:pdf"]
-hide = true
-run  = "cargo fmt --manifest-path crates/reference-pdf/Cargo.toml"
-
 [tasks."fmt-write:compare"]
 hide = true
 run = [
@@ -345,9 +324,6 @@ hide = true
 run = "taplo fmt"
 wait_for = [
   "fmt-write:rust",
-  "fmt-write:runtime",
-  "fmt-write:gpui",
-  "fmt-write:pdf",
   "fmt-write:compare",
 ]
 
@@ -394,7 +370,7 @@ description = "Run Clippy on all workspaces in the desktop shell"
 
 [tasks."clippy:core"]
 hide = true
-run  = "cargo clippy --locked --workspace --all-targets -- -D warnings"
+run  = "cargo clippy --locked --all-targets -- -D warnings"
 
 [tasks."lint:nu"]
 hide = true
@@ -428,7 +404,7 @@ let flags = if $repo.exit_code == 0 and ($repo.stdout | lines) == ["true" "sha25
 } else {
     []
 }
-cargo clippy --fix ...$flags --allow-dirty --locked --workspace --all-targets
+cargo clippy --fix ...$flags --allow-dirty --locked --all-targets
 '''
 
 [tasks."fix:nu"]
@@ -460,7 +436,7 @@ run = [
 
 [tasks.build]
 description = "Build the workspace in release mode on the current host"
-run         = "cargo build --locked --release --workspace"
+run         = "cargo build --locked --release"
 
 [tasks."build:linux"]
 description = "Build a fully static Linux x64 CLI with musl and mold"
@@ -475,12 +451,18 @@ description = "Check dependency bans, licenses and sources"
 hide        = true
 run         = "cargo deny --locked check bans licenses sources"
 
+[tasks."deny:product"]
+description = "Check bans, licenses and sources for the release graph"
+run = [
+  "cargo deny --locked --config qa/deny-product.toml --manifest-path crates/scrinium-bib/Cargo.toml --features library --exclude-dev check --hide-inclusion-graph bans licenses sources",
+]
+
 [tasks.audit]
 description = "Check RustSec advisories and yanked crates (requires network)"
 run         = "cargo deny --locked check advisories"
 
 [tasks.deny]
-depends     = ["deny:local", "audit"]
+depends     = ["deny:local", "deny:product", "audit", "qa:audit:adapters"]
 description = "Run all cargo-deny checks including advisories"
 hide        = true
 
@@ -588,21 +570,18 @@ run         = "nu --no-config-file scripts/dev/check-setup.nu --desktop"
 [tasks."qa:test:core"]
 description = "Test core crates, services, CLI and integration tests"
 run = [
-  "cargo nextest run --locked --workspace --exclude scrinium-qa --exclude scrinium-e2e --no-tests fail",
-  "cargo test --locked --workspace --doc",
+  "cargo nextest run --locked --workspace --exclude scrinium-qa --exclude scrinium-e2e --exclude reference-runtime --exclude reference-inference --exclude reference-pdf --exclude scrinium-bib --no-tests fail",
+  "cargo test --locked --doc",
 ]
 
 [tasks."qa:audit:adapters"]
 description = "Audit the desktop features and independent manifests"
 run = [
-  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
-  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe check --warn unmaintained --hide-inclusion-graph advisories sources",
-  "cargo deny --locked --manifest-path crates/reference-runtime/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
-  "cargo deny --locked --manifest-path crates/reference-inference/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
-  "cargo deny --locked --manifest-path crates/reference-pdf/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
-  "cargo deny --locked --manifest-path crates/docx-compare/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
-  "cargo deny --locked --manifest-path crates/pdf-compare/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
-  "cargo deny --locked --manifest-path crates/inference-compare/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --config qa/deny-product.toml --manifest-path crates/scrinium-bib/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --config qa/deny-product.toml --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --config qa/deny-experiments.toml --manifest-path crates/docx-compare/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories bans sources",
+  "cargo deny --locked --config qa/deny-experiments.toml --manifest-path crates/pdf-compare/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories bans sources",
+  "cargo deny --locked --config qa/deny-experiments.toml --manifest-path crates/inference-compare/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories bans sources",
 ]
 
 [tasks."e2e:build"]
@@ -673,7 +652,7 @@ depends = ["test:experiments"]
 depends = ["lint:bylaw"]
 
 [tasks."qa:audit:local"]
-depends = ["deny:local"]
+depends = ["deny:local", "deny:product"]
 
 [tasks."qa:format"]
 depends = ["format"]

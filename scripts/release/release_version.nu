@@ -1,5 +1,4 @@
 # Validate every manifest and local package before replacing any file.
-const APPS = [scrinium-bib reference-pdf reference-runtime reference-inference]
 const COMPARISONS = [docx-compare pdf-compare inference-compare]
 
 def validate [version: string]: nothing -> nothing {
@@ -101,14 +100,16 @@ def lockfile [lock: record, versions: record]: nothing -> record {
 def plan [version: string, workspace: record]: nothing -> list<any> {
     validate $version
     check-paths Cargo.toml $workspace
-    let tools = $APPS | append $COMPARISONS | each {|name| 'crates' | path join $name }
+    let tools = $COMPARISONS | each {|name| 'crates' | path join $name }
     let known = $workspace.members | append $tools
+    if ($known | uniq | length) != ($known | length) {
+        error make --unspanned "Cargo.toml: repeated member or comparison in workspace"
+    }
     for path in (glob crates/*/Cargo.toml) {
         if ($path | path dirname | path relative-to $env.PWD) not-in $known {
             error make --unspanned $"Unregistered package ($path)"
         }
     }
-    mut mirrors = [Cargo.toml dist-workspace.toml]
     mut versions = {}
     mut locks = []
     mut members = []
@@ -117,15 +118,17 @@ def plan [version: string, workspace: record]: nothing -> list<any> {
         let manifest = read-file $path | parse-file $path
         let pkg = $manifest.package
         check-paths $path $manifest
-        let compare = ($dir | path basename) in $COMPARISONS
-        if $dir in $workspace.members {
-            if $pkg.version != {workspace: true} { error make --unspanned $"($path): expected version.workspace" }
+        let compare = $dir in $tools
+        if not $compare {
+            if 'workspace' in $manifest or $pkg.version != {workspace: true} {
+                error make --unspanned $"($path): expected a member inheriting version.workspace"
+            }
+            let lock = $dir | path join Cargo.lock
+            if ($lock | path type) != null { error make --unspanned $"Unexpected member lockfile: ($lock)" }
             $members ++= [$pkg.name]
         } else {
-            if $compare {
-                if $pkg.version != 0.0.0 { error make --unspanned $"($path): expected 0.0.0" }
-            } else {
-                $mirrors ++= [$path]
+            if 'workspace' not-in $manifest or $pkg.version != 0.0.0 {
+                error make --unspanned $"($path): expected a standalone comparison at 0.0.0"
             }
             $locks ++= [
                 {
@@ -136,13 +139,12 @@ def plan [version: string, workspace: record]: nothing -> list<any> {
         }
         $versions = $versions | insert $pkg.name (if $compare { '0.0.0' } else { $version })
     }
-    $locks ++= [
-        {path: Cargo.lock, required: $members}
-    ]
-    let manifests = $mirrors | each {|path| mirror $path $version }
+    let manifests = [Cargo.toml dist-workspace.toml] | each {|path| mirror $path $version }
     let versions = $versions
+    # Comparisons may lock path dependencies from the product, never the reverse.
+    let root = lockfile {path: Cargo.lock, required: $members} ($versions | select ...$members)
     let resolved = $locks | each {|lock| lockfile $lock $versions }
-    $manifests | append $resolved | where before != $it.after
+    [...$manifests $root ...$resolved] | where before != $it.after
 }
 
 def replace [path: path, text: string]: nothing -> nothing {

@@ -1,11 +1,10 @@
-# Query both workspaces, including any explicit target directories.
+# Locate workspace binaries, including any explicit target directories.
 def main [
     action: string # Build or run the selected desktop or manuscript checks
 ]: nothing -> nothing {
     try {
         let root = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
-        let gui = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
-        let app = $gui | path join debug scrinium-bib
+        let app = $root | path join debug scrinium-bib
         let driver = $root | path join debug desktop-qa
         let fixture = $root | path join debug examples quarto_fixture
         match $action {

@@ -28,14 +28,13 @@ def main []: nothing -> nothing {
         qa:setup
         qa:test:core
         test:PR
-        runtime:check
-        library:check
-        pdf:check
+        product:check
         compare:check
         test:experiments
         qa:without-docs
         lint:bylaw
         deny:local
+        deny:product
         audit
         qa:audit:adapters
         e2e:build
@@ -46,6 +45,10 @@ def main []: nothing -> nothing {
     ] {
         assert ($id in $full and $id not-in $fast) $id
     }
+    for task in [runtime:check library:check pdf:check] {
+        assert ($task not-in $full)
+    }
+    assert ('--workspace' not-in $tasks.clippy:core.run)
     assert equal ($full | uniq) $full
     assert equal ($full | where $it in $fast) $fast
     assert equal ($full | last 5) [e2e:build e2e:desktop e2e:pandoc perf:quick perf:manuscripts]

@@ -158,27 +158,11 @@ task   = "test:PR"
 
 [[check]]
 group  = "test"
-id     = "runtime:check"
+id     = "product:check"
 os     = "linux"
 scope  = "full"
 status = "active"
-task   = "runtime:check"
-
-[[check]]
-group  = "test"
-id     = "pdf:check"
-os     = "linux"
-scope  = "full"
-status = "active"
-task   = "pdf:check"
-
-[[check]]
-group  = "test"
-id     = "library:check"
-os     = "linux"
-scope  = "full"
-status = "active"
-task   = "library:check"
+task   = "product:check"
 
 [[check]]
 group  = "test"
@@ -219,6 +203,14 @@ os     = "linux"
 scope  = "full"
 status = "active"
 task   = "deny:local"
+
+[[check]]
+group  = "audit"
+id     = "deny:product"
+os     = "linux"
+scope  = "full"
+status = "active"
+task   = "deny:product"
 
 [[check]]
 group  = "audit"

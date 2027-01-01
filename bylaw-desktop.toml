@@ -12,7 +12,7 @@ target_kinds  = ["library", "binary"]
 modules = ["scrinium_model::**"]
 
 [selectors.domain]
-external_crates = ["reference_domain"]
+packages = ["reference-domain"]
 
 [selectors.ui]
 modules = ["scrinium_bib::ui::**"]
@@ -24,7 +24,7 @@ modules = ["scrinium_bib::widgets::**"]
 external_crates = ["reqwest"]
 
 [selectors.storage]
-external_crates = ["reference_storage"]
+packages = ["reference-storage"]
 
 [selectors.rendering]
 external_crates = ["gpui", "gpui_platform", "gpui_kit"]
@@ -67,7 +67,7 @@ selector = "ui"
 name     = "widgets"
 selector = "widgets"
 
-[selectors.research]
+[selectors.research-ui]
 modules = ["scrinium_bib::ui::research::**"]
 
 [selectors.grid]
@@ -80,7 +80,7 @@ modules = ["scrinium_bib::ui::research::gallery::**"]
 modules = ["scrinium_bib::ui::research::explore::**"]
 
 [[rule]]
-from  = "research"
+from  = "research-ui"
 id    = "research-delegates-persistence"
 kind  = "forbid-dependencies"
 scope = "actual"

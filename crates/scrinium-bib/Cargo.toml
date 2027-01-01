@@ -1,23 +1,14 @@
-# Keep GPUI dependencies separate from the domain tests.
-[workspace]
-
 [package]
-autobins    = false
-default-run = "scrinium-bib"
-edition     = "2024"
-name        = "scrinium-bib"
-publish     = false
-version     = "0.13.1"
+autobins          = false
+default-run       = "scrinium-bib"
+edition.workspace = true
+license.workspace = true
+name              = "scrinium-bib"
+publish.workspace = true
+version.workspace = true
 
-# This standalone workspace cannot inherit the root workspace lints.
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-expect_used = "forbid"
-panic       = "forbid"
-unreachable = "forbid"
-unwrap_used = "forbid"
+[lints]
+workspace = true
 
 [lib]
 name = "scrinium_model"
@@ -97,18 +88,8 @@ unicode-segmentation  = { optional = true, version = "1" }
 
 reference-runtime = { optional = true, path = "../reference-runtime" }
 
-[profile.dev]
-debug       = 0
-incremental = false
-
 [target.'cfg(windows)'.dependencies]
 clipboard-win = { optional = true, version = "=5.5.0" }
-
-# Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
-[patch.crates-io]
-# WordCraft PDF export relies on the upstream font subsetter fixes.
-citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
-krilla       = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 
 [dev-dependencies]
 reference-runtime = { features = [

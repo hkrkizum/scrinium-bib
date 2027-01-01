@@ -128,6 +128,29 @@ def check-windows [binary: path, --library]: nothing -> nothing {
     print $"Windows DLLs: ($imports | str join ', ')"
 }
 
+# The offline notice builder reads metadata for the entire target graph.
+# Resolve that graph on both hosts before Cargo starts the desktop build.
+export def metadata-args [target: string, --library]: nothing -> list<string> {
+    if $library {
+        ["--features" scrinium-bib/library "--filter-platform" $target]
+    } else {
+        ["--no-deps"]
+    }
+}
+
+# Select one executable even when the release target cannot build other members.
+export def build-args [target: string, name: string]: nothing -> list<string> {
+    let features = if $name == scrinium-bib { ["--features" library] } else { [] }
+    [
+        "--locked"
+        "--release"
+        "--target" $target
+        "--package" $name
+        "--bin" $name
+        ...$features
+    ]
+}
+
 def main [
     platform: string # Target operating system (linux or windows).
     --library # Build the desktop app instead of the CLI.
@@ -147,15 +170,10 @@ def main [
         exec ./scripts/dev.nu cross -c nu --no-config-file scripts/build/build.nu $platform ...$flags
     }
 
-    let manifest = if $library {
-        ["--manifest-path" crates/scrinium-bib/Cargo.toml "--features" library]
-    } else {
-        []
-    }
     let shaders = $library and $platform == windows
-    let filter = if $shaders { ["--filter-platform" $target] } else { ["--no-deps"] }
+    let filter = metadata-args $target --library=$library
     let metadata = try {
-        cargo metadata --locked --format-version 1 ...$manifest ...$filter | from json
+        cargo metadata --locked --format-version 1 ...$filter | from json
     } catch {|err|
         error make --unspanned $"Cannot read Cargo metadata: ($err.msg)"
     }
@@ -164,14 +182,7 @@ def main [
     }
 
     let name = if $library { "scrinium-bib" } else { "reference-cli" }
-    let scope = if $library { ["--bin" $name] } else { ["--workspace"] }
-    let args = [
-        "--locked"
-        "--release"
-        "--target" $target
-        ...$manifest
-        ...$scope
-    ]
+    let args = build-args $target $name
     try {
         if $system_linux {
             let root = mktemp --directory

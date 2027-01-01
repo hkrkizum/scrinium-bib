@@ -39,7 +39,7 @@ crates/scrinium-bib/target/debug/scrinium-bib ./p1-test.sqlite3
 
 ## 試験環境
 
-Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0。バージョンは[専用のロックファイル](../../../crates/scrinium-bib/Cargo.lock)に固定した。
+Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0。バージョンは専用のロックファイル（現在は[共通の Cargo.lock](../../../Cargo.lock)に統合）に固定した。
 
 ## 自動テスト
 

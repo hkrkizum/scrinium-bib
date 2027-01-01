@@ -13,6 +13,20 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
     }
     let direct = $commands | lines | where $it starts-with 'cargo nextest run'
     if not ($direct | any {|line| '--workspace' in $line }) { error make --unspanned 'Workspace tests missing' }
+    for member in $manifest.workspace.members {
+        let name = $member | path basename
+        let runs = $direct | each {|line|
+            let args = $line | split row ' '
+            let selected = if '--workspace' in $args { $name not-in $args } else { $name in $args }
+            if $selected and $member not-in $manifest.workspace.default-members {
+                for flag in ['--all-targets' '--run-ignored all' '--no-tests fail'] {
+                    if $flag not-in $line { error make --unspanned $"Missing ($flag) for ($name)" }
+                }
+            }
+            if $selected { $line }
+        }
+        if ($runs | length) != 1 { error make --unspanned $"Missing or repeated tests for ($name)" }
+    }
     for path in ($manifests | where $it not-in $root) {
         if not ($direct | any {|line| $path in $line }) { error make --unspanned $"Unregistered manifest ($path)" }
     }
@@ -26,10 +40,6 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
         if $path =~ '(?i)^crates/pdf-compare/.*\.py$' { error make --unspanned $"PDF comparison must use Rust: ($path)" }
         if $path =~ '^tests/(.*/)?test[^/]*\.nu$|^(tests/|crates/[^/]+/tests/|crates/reference-runtime/test_).*\.py$' and $path not-in $commands and $path not-in $called {
             error make --unspanned $"Unregistered suite ($path)"
-        }
-        if $path =~ '^crates/scrinium-bib/tests/[^/]+\.rs$' {
-            let name = $path | path parse | get stem
-            if $"--test ($name)" not-in $commands { error make --unspanned $"Missing desktop target ($name)" }
         }
     }
 }

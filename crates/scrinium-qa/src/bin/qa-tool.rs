@@ -8,8 +8,8 @@ fn main() -> Result<()> {
         [action] if action == "architecture" => {
             architecture::check(&std::io::read_to_string(std::io::stdin())?)
         }
-        [action, packages @ ..] if action == "bylaw" => {
-            architecture::verify(&serde_json::from_reader(std::io::stdin())?, packages)
+        [action, ids @ ..] if action == "bylaw" => {
+            architecture::verify(&serde_json::from_reader(std::io::stdin())?, ids)
         }
         [action, suite, selection] if action == "plan" => {
             println!(

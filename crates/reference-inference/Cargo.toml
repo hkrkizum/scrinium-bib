@@ -1,19 +1,12 @@
-[workspace]
-
 [package]
-edition = "2024"
-name    = "reference-inference"
-publish = false
-version = "0.13.1"
+edition.workspace = true
+license.workspace = true
+name              = "reference-inference"
+publish.workspace = true
+version.workspace = true
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-expect_used = "forbid"
-panic       = "forbid"
-unreachable = "forbid"
-unwrap_used = "forbid"
+[lints]
+workspace = true
 
 [dependencies]
 candle-core = "=0.11.1"
@@ -28,7 +21,3 @@ tokenizers = { default-features = false, features = [
   "fancy-regex",
 ], version = "=0.23.2" }
 toml = "1"
-
-[profile.dev]
-debug       = 0
-incremental = false

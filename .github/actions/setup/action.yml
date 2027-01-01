@@ -67,18 +67,13 @@ runs:
           nix develop --no-update-lock-file
           path:${{ runner.temp }}/flake#${{ inputs.profile }} -c {0}
         workspaces: |
-          ${{ inputs.profile == 'desktop' && '.' || '' }}
-          ${{ inputs.profile == 'desktop' &&
-          'crates/reference-inference' || '' }}
-          ${{ inputs.profile == 'desktop' && 'crates/reference-runtime' || '' }}
-          ${{ inputs.lane == 'desktop' && 'crates/reference-pdf' || '' }}
+          .
           ${{ inputs.profile == 'desktop' &&
           'crates/docx-compare' || '' }}
           ${{ inputs.profile == 'desktop' &&
           'crates/pdf-compare' || '' }}
           ${{ inputs.profile == 'desktop' &&
           'crates/inference-compare' || '' }}
-          crates/scrinium-bib
         cache-directories: >-
           ${{ inputs.lane == 'linux' && 'target/linux-downloads' || '' }}
         cache-bin: "false"

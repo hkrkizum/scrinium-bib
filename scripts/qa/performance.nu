@@ -116,13 +116,12 @@ def main [
         if $env.SCRINIUM_PERF_PREPARED? != '1' and not ($profile == quick and $env.SCRINIUM_QA_BUILT? == '1') {
             prepare $cases {|args| cargo ...$args }
         }
-        let app = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
         load-env {
             SCRINIUM_PERF_TIMESTAMP: (date now | date to-timezone UTC | format date %+)
             SCRINIUM_PERF_COMMIT: (git rev-parse HEAD | str trim)
             SCRINIUM_PERF_PLATFORM: (^uname -sm | str trim | str replace " " "-")
             SCRINIUM_PERF_RUSTC: (rustc --version | str trim)
         }
-        ^$tool measure $profile $selection $root $app
+        ^$tool measure $profile $selection $root $root
     } catch {|err| error make --unspanned $"Performance ($action) failed: ($err.msg)" }
 }

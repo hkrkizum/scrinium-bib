@@ -12,6 +12,12 @@ def main []: nothing -> nothing {
     let paths = git ls-files --cached --others --exclude-standard -z -- tests crates | split row (char nul) | compact --empty
     let config = {tasks: $tasks, policy: $policy}
     check-suites $paths $config
+    for flag in ['--all-targets' '-p reference-runtime' '--run-ignored all'] {
+        let broken = $config | update tasks.product:check.run {|entry|
+            $entry.tasks.product:check.run | each {|line| $line | str replace $flag '' }
+        }
+        assert error { check-suites $paths $broken }
+    }
     for extra in [
         tests/qa/test-missing.nu
         tests/deeper/new/test.nu
