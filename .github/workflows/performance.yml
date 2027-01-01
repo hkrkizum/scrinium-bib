@@ -35,7 +35,6 @@ jobs:
       inputs.suite == 'weekly') && 240 ||
       inputs.suite == 'quick' && 30 || 90 }}
     env:
-      CARGO_BUILD_JOBS: 2
       SCRINIUM_PERF_OUT: ${{ github.workspace }}/target/performance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

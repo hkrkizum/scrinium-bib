@@ -28,6 +28,7 @@ runs:
     - id: cache
       shell: bash
       env:
+        PROFILE: ${{ inputs.profile }}
         KEY: >-
           ${{ hashFiles('flake.lock', 'flake.nix', 'nix/**',
           'rust-toolchain.toml', 'scripts/welcome.nu') }}
@@ -40,17 +41,23 @@ runs:
         test -n "$KEY"
         echo "key=ubuntu24-${{ runner.arch }}-$KEY" >> "$GITHUB_OUTPUT"
         echo "save=$SAVE" >> "$GITHUB_OUTPUT"
+        python3 -B tests/ci_cache.py start
     # nix-community/cache-nix-action v7.0.2. Both cross jobs use the same
     # environment. Only Linux saves it. PRs and tags only restore caches.
-    - uses: >-
+    - id: nix
+      uses: >-
         nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569
       with:
         primary-key: nix-v1-${{ inputs.profile }}-${{ steps.cache.outputs.key }}
         save: >-
           ${{ steps.cache.outputs.save == 'true' && inputs.lane != 'windows' }}
+    - id: cargo
+      shell: bash
+      run: python3 -B tests/ci_cache.py cargo
     # Swatinem/rust-cache v2.9.3. Keep only dependencies, not the local
     # crates, staged executables, packages or Nix's Cargo tools.
-    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+    - id: rust
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       with:
         shared-key: ${{ inputs.lane }}-${{ steps.cache.outputs.key }}
         cmd-format: >-
@@ -72,3 +79,16 @@ runs:
           ${{ inputs.lane == 'linux' && 'target/linux-downloads' || '' }}
         cache-bin: "false"
         save-if: ${{ steps.cache.outputs.save }}
+    - name: Summarize dependency cache restores
+      if: always()
+      shell: bash
+      env:
+        START: ${{ steps.cache.outputs.start }}
+        RESTORE_START: ${{ steps.cargo.outputs.start }}
+        CLEAN: ${{ steps.cargo.outputs.clean }}
+        NIX_RESULT: ${{ steps.nix.outcome }}
+        NIX_LOOKUP: ${{ steps.nix.outputs.hit-primary-key }}
+        NIX_RESTORED: ${{ steps.nix.outputs.restored-key }}
+        RESTORE_RESULT: ${{ steps.rust.outcome }}
+        RESTORE_EXACT: ${{ steps.rust.outputs.cache-hit }}
+      run: python3 -B tests/ci_cache.py report

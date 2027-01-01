@@ -26,9 +26,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
-env:
-  CARGO_BUILD_JOBS: 2
-  CARGO_TERM_COLOR: always
 jobs:
   changes:
     if: github.event.deleted != true
@@ -182,8 +179,6 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux, windows]
-    env:
-      CARGO_BUILD_JOBS: 4
     steps:
       # actions/checkout v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
