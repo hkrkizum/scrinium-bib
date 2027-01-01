@@ -3,13 +3,40 @@ pub(crate) mod history;
 mod rotation;
 use self::history::{Coverage, Generation, History, Integrity, Trigger, Verification};
 use crate::config::{self, BackupConfig};
-pub(crate) use reference_storage::StorageError;
+use reference_storage::StorageError;
 use reference_storage::{BackupReport, BackupReview, BackupStats, RestoreOptions, SqliteStore};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 use time::OffsetDateTime;
+
+/// Distinguish a completed backup awaiting rotation from a failed attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    Busy,
+    PendingCleanup,
+    Nested,
+    Unavailable,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for Failure {}
+
+impl From<StorageError> for Failure {
+    fn from(error: StorageError) -> Self {
+        match error {
+            StorageError::PendingBackupCleanup => Self::PendingCleanup,
+            StorageError::NestedSnapshot => Self::Nested,
+            e if e.is_busy() => Self::Busy,
+            _ => Self::Unavailable,
+        }
+    }
+}
 
 pub(crate) fn now() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp()
@@ -116,7 +143,8 @@ pub(crate) fn importing() -> bool {
 
 pub(crate) struct Overview {
     pub(crate) prefs: BackupConfig,
-    pub(crate) current: BackupStats,
+    pub(crate) external: u64,
+    pub(crate) missing: u64,
     pub(crate) coverage: Coverage,
     pub(crate) pending: usize,
     pub(crate) automatic_root: Option<PathBuf>,
@@ -133,7 +161,8 @@ pub(crate) fn overview(db: &Path) -> Result<Overview, StorageError> {
         pending: store.pending_attachment_cleanup()?,
         automatic_root: log.automatic_root(&prefs),
         generations: log.forecast(&prefs, now())?,
-        current,
+        external: current.external,
+        missing: current.missing,
         prefs,
     })
 }
@@ -161,7 +190,7 @@ pub(crate) fn idle(
     db: &Path,
     prefs: &BackupConfig,
     reminder: bool,
-) -> Result<Option<Coverage>, StorageError> {
+) -> Result<Option<Coverage>, Failure> {
     if !configured(prefs) && !reminder {
         return Ok(None);
     }

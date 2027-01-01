@@ -5,6 +5,7 @@ mod plan;
 #[cfg(test)]
 mod tests;
 
+use crate::services::backups::Failure;
 use crate::ui::theme::rgb;
 use gpui::{
     App, Bounds, Context, Div, Entity, FontWeight, PathPromptOptions, Window, WindowBounds,
@@ -287,7 +288,10 @@ impl Wizard {
                 Job::Verify => {
                     backups::verify(&db).map(|(message, valid)| Reply::Verified(message, valid))
                 }
-                Job::Check(plan) => plan.check(&db).map(|p| Reply::Ready(Box::new(p))),
+                Job::Check(plan) => plan
+                    .check(&db)
+                    .map(|p| Reply::Ready(Box::new(p)))
+                    .map_err(Failure::from),
                 Job::Save(preview) => {
                     let partial = preview.review.stats().missing > 0;
                     let result = preview
@@ -302,7 +306,7 @@ impl Wizard {
                     {
                         return Ok(Reply::Ready(Box::new(updated)));
                     }
-                    result
+                    result.map_err(Failure::from)
                 }
             }
         });
@@ -342,9 +346,9 @@ impl Wizard {
                     }
                     Err(err) => {
                         this.error = true;
-                        this.message = if err.is_busy() {
+                        this.message = if err == Failure::Busy {
                             crate::ui::label("database-busy")
-                        } else if matches!(err, reference_storage::StorageError::NestedSnapshot) {
+                        } else if err == Failure::Nested {
                             backups::word("nested")
                         } else if verifying {
                             text("status-unavailable")

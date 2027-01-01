@@ -15,7 +15,7 @@ use std::{
 #[cfg(test)]
 use crate::services::backups::history::{self, Trigger};
 use crate::services::backups::{
-    self, StorageError, configured,
+    self, Failure, configured,
     history::{Coverage, History, Integrity, Verification},
     now,
 };
@@ -80,11 +80,11 @@ impl Verification {
     }
 }
 
-pub(super) fn verify(db: &Path) -> Result<(String, bool), StorageError> {
+pub(super) fn verify(db: &Path) -> Result<(String, bool), Failure> {
     verify_current(&backups::history(db)?, db)
 }
 
-fn verify_current(log: &History, db: &Path) -> Result<(String, bool), StorageError> {
+fn verify_current(log: &History, db: &Path) -> Result<(String, bool), Failure> {
     match backups::verify_current(log, db)? {
         None => Ok((word("verify-none").into(), false)),
         Some((v, Some(count))) => Ok((
@@ -113,10 +113,11 @@ pub(super) struct Status {
 }
 
 /// Include the last recorded location even if its volume is disconnected.
-pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
+pub(super) fn status(db: &Path) -> Result<Status, Failure> {
     let backups::Overview {
         prefs,
-        current,
+        external,
+        missing,
         coverage: status,
         pending,
         automatic_root,
@@ -148,10 +149,10 @@ pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
         offline,
         coverage_text(&status),
         text("external"),
-        current.external,
+        external,
         text("unit"),
         text("missing"),
-        current.missing,
+        missing,
         text("unit")
     );
     if let Some(check) = status.last_check {
@@ -383,15 +384,13 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
                     })
                 }
                 Err(err) => schedule.failed(Instant::now()).then(|| {
-                    crate::ui::feedback::Toast::error(
-                        if matches!(err, StorageError::PendingBackupCleanup) {
-                            word("cleanup-retry")
-                        } else if matches!(err, StorageError::NestedSnapshot) {
-                            word("nested")
-                        } else {
-                            text("auto-failed")
-                        },
-                    )
+                    crate::ui::feedback::Toast::error(if matches!(err, Failure::PendingCleanup) {
+                        word("cleanup-retry")
+                    } else if matches!(err, Failure::Nested) {
+                        word("nested")
+                    } else {
+                        text("auto-failed")
+                    })
                 }),
             };
             let status = schedule
