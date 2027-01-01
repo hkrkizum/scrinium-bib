@@ -135,6 +135,26 @@ def test-files []: nothing -> nothing {
         }
         let paths = verify-files $tmp
         assert equal ($paths | length) 6
+        # cargo-dist appends an empty line to the binary-mode checksum of
+        # each archive. The installer uses the single-line text form above.
+        for file in ($expected | first 2) {
+            let hash = open --raw $file | hash sha256
+            let sidecar = $"($file).sha256"
+            let line = $"($hash) *($file)"
+            for invalid in [
+                $"($line)\n($line)\n"
+                $"($line)\n \n"
+                $"($line)\n\n\n"
+                $"($hash) *../($file)\n\n"
+            ] {
+                $invalid | save --raw --force $sidecar
+                assert error { verify-files $tmp }
+            }
+            $"($line)\n" | save --raw --force $sidecar
+            assert equal (verify-files $tmp) $paths
+            $"($line)\n\n" | save --raw --force $sidecar
+            assert equal (verify-files $tmp) $paths
+        }
         for file in $expected {
             'tampered' | save --force $file
             assert error { verify-files $tmp }
