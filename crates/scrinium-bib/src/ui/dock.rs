@@ -3,11 +3,11 @@
 pub(super) mod dialog;
 mod tabs;
 use self::tabs::Tabs;
-use super::{
-    LibraryView, label,
-    theme::{ACCENT, HOVER, INK, LINE, TINT, rgb},
-};
 use crate::widgets::dismiss::Hosts;
+use crate::{
+    i18n::label,
+    widgets::theme::{ACCENT, HOVER, INK, LINE, TINT, rgb},
+};
 use gpui::{
     AnyView, AnyWindowHandle, App, Bounds, Context, Entity, EntityId, Global, Task, WeakEntity,
     Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
@@ -55,19 +55,19 @@ pub(super) struct Workspace {
 }
 
 pub(super) fn main(
-    library: Entity<LibraryView>,
+    library: AnyView,
+    split: Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     bars: Bars,
     window: &Window,
     cx: &mut App,
 ) -> Entity<Workspace> {
-    let split = library.read(cx).split.clone();
     let desk = cx.new(|_| Workspace {
         bars,
         split,
         dragging: false,
         tabs: Tabs::default(),
         items: vec![Panel {
-            view: library.into(),
+            view: library,
             title: label("dock-library").into(),
             guard: None,
             restore: None,
@@ -352,7 +352,7 @@ impl Workspace {
                 cx,
             ))),
             window_min_size: Some(panel.minimum),
-            ..super::window_options()
+            ..super::window::window_options()
         };
         let task = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title(&panel.title);

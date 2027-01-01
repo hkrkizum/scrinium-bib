@@ -192,6 +192,31 @@ mod tests {
     }
 
     #[test]
+    fn switching_five_sessions_a_hundred_times_keeps_one_owner_per_tab() {
+        for count in [1, 2, 5] {
+            let mut tabs = Tabs::default();
+            for i in 1..count {
+                tabs.pin(i);
+            }
+            for i in 0..100 {
+                tabs.select(i % count);
+                tabs.split(count);
+                assert_eq!(tabs.active, i % count);
+                assert!(tabs.left < count);
+                if let Some(right) = tabs.right {
+                    assert!(right < count && right != tabs.left);
+                    assert!(tabs.secondary(right));
+                    assert!(!tabs.secondary(tabs.left));
+                }
+            }
+            for i in (1..count).rev() {
+                assert!(tabs.remove(i, i + 1));
+            }
+            assert_eq!((tabs.left, tabs.right, tabs.active), (0, None, 0));
+        }
+    }
+
+    #[test]
     fn splitter_accounts_for_its_own_width_and_preserves_the_ratio_on_resize() {
         let mut t = Tabs::default();
         t.split(2);

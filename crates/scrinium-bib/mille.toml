@@ -289,6 +289,8 @@ external_allow = [
   "reference_storage",
   "reference_word",
   "reference_word_docx",
+  "craft_odf",
+  "sha2",
   "serde",
   "reqwest",
   "scrinium_model",
@@ -302,7 +304,25 @@ name = "desktop-operations"
 paths = ["src/services/operations.rs", "src/services/operations/**"]
 
 [[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["gpui", "image"]
+external_mode   = "opt-in"
+name            = "desktop-window"
+paths           = ["src/ui/window.rs"]
+
+[[layers]]
+allow           = ["desktop-window", "desktop-widgets", "desktop-i18n"]
+dependency_mode = "opt-in"
+external_allow  = ["gpui", "gpui_kit"]
+external_mode   = "opt-in"
+name            = "desktop-dock"
+paths           = ["src/ui/dock.rs", "src/ui/dock/**"]
+
+[[layers]]
 allow = [
+  "desktop-window",
+  "desktop-dock",
   "desktop-renderer",
   "desktop-operations",
   "desktop-widgets",
@@ -364,8 +384,6 @@ paths = [
   "src/ui/classification.rs",
   "src/ui/commands/**",
   "src/ui/commands.rs",
-  "src/ui/dock/**",
-  "src/ui/dock.rs",
   "src/ui/duplicates/**",
   "src/ui/duplicates.rs",
   "src/ui/editor_settings.rs",
@@ -477,7 +495,7 @@ paths = ["src/services/semantic.rs", "src/services/semantic/**"]
 
 
 [[layers]]
-allow = ["desktop-contracts", "desktop-semantic"]
+allow = ["desktop-contracts", "desktop-renderer", "desktop-semantic"]
 dependency_mode = "opt-in"
 external_allow = [
   "reference_application",
@@ -491,6 +509,7 @@ paths = ["src/services/research.rs", "src/services/research/**"]
 
 [[layers]]
 allow = [
+  "desktop-dock",
   "desktop-research-metrics",
   "desktop-ui",
   "desktop-widgets",

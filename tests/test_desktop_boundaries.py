@@ -115,6 +115,8 @@ class DesktopBoundaries(unittest.TestCase):
             set(layers["desktop-ui"]["external_allow"])
             & {"reference_storage", "reqwest"}
         )
+        for name in ("desktop-dock", "desktop-window"):
+            self.assertNotIn("desktop-ui", layers[name]["allow"])
         # Check all edges including paths not compiled on the CI host.
         for name, layer in layers.items():
             self.assertLessEqual(set(layer["allow"]), layers.keys(), name)
