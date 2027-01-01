@@ -1,6 +1,6 @@
 # Warm only the executables and test targets used by this serial plan.
 export def components [...cases: string]: nothing -> list<any> {
-    let desktop = ['--manifest-path' 'crates/scrinium-bib/Cargo.toml' '--features' library]
+    let desktop = ['--manifest-path' crates/scrinium-bib/Cargo.toml '--features' library]
     let build = [build '--locked']
     let tests = [nextest run '--locked' '--no-run']
     mut groups = []
@@ -39,7 +39,7 @@ export def components [...cases: string]: nothing -> list<any> {
                 args: [
                     ...$tests
                     '--manifest-path'
-                    'crates/reference-runtime/Cargo.toml'
+                    crates/reference-runtime/Cargo.toml
                     '--lib'
                 ]
             }
@@ -62,7 +62,6 @@ export def components [...cases: string]: nothing -> list<any> {
 
 def record [row: string]: nothing -> nothing {
     if $env.GITHUB_STEP_SUMMARY? != null {
-        print $row
         try {
             $"($row)\n" | save --raw --append $env.GITHUB_STEP_SUMMARY
         } catch {|err|
@@ -74,7 +73,9 @@ def record [row: string]: nothing -> nothing {
 # Record build cost separately from measured scenarios, including failures.
 export def prepare [cases: list<any>, build: closure, --record]: nothing -> nothing {
     if $record {
-        record "### Performance builds\n\n| Component | Elapsed (s) | Result |\n| --- | ---: | --- |"
+        let header = "### Performance builds\n\n| Component | Elapsed (s) | Result |\n| --- | ---: | --- |"
+        print $header
+        record $header
     }
     for group in (components ...$cases) {
         let start = date now
@@ -83,15 +84,20 @@ export def prepare [cases: list<any>, build: closure, --record]: nothing -> noth
             null
         } catch {|err| $err.msg }
         if $record {
-            let seconds = ((date now) - $start) / 1sec | into string --decimals 1
+            let seconds = ((date now) - $start) | format duration sec | str replace " sec" ""
             let outcome = if $failure == null { 'OK' } else { 'Failed' }
-            record $"| ($group.name) | ($seconds) | ($outcome) |"
+            let row = $"| ($group.name) | ($seconds) | ($outcome) |"
+            print $row
+            record $row
         }
         if $failure != null { error make --unspanned $failure }
     }
 }
 
-def main [action: string, suite?: string]: nothing -> nothing {
+def main [
+    action: string # Suite to run, prepare, or report
+    suite?: string # Suite to build for the prepare action
+]: nothing -> nothing {
     try {
         cargo build --locked --quiet -p scrinium-qa --bin qa-tool
         let root = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
@@ -111,10 +117,12 @@ def main [action: string, suite?: string]: nothing -> nothing {
             prepare $cases {|args| cargo ...$args }
         }
         let app = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
-        $env.SCRINIUM_PERF_TIMESTAMP = (date now | date to-timezone UTC | format date "%+")
-        $env.SCRINIUM_PERF_COMMIT = (git rev-parse HEAD | str trim)
-        $env.SCRINIUM_PERF_PLATFORM = (^uname -sm | str trim | str replace " " "-")
-        $env.SCRINIUM_PERF_RUSTC = (rustc --version | str trim)
+        load-env {
+            SCRINIUM_PERF_TIMESTAMP: (date now | date to-timezone UTC | format date %+)
+            SCRINIUM_PERF_COMMIT: (git rev-parse HEAD | str trim)
+            SCRINIUM_PERF_PLATFORM: (^uname -sm | str trim | str replace " " "-")
+            SCRINIUM_PERF_RUSTC: (rustc --version | str trim)
+        }
         ^$tool measure $profile $selection $root $app
     } catch {|err| error make --unspanned $"Performance ($action) failed: ($err.msg)" }
 }

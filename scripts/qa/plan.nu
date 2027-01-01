@@ -43,7 +43,7 @@ def validate-binding [row: record, tasks: record]: nothing -> nothing {
         error make --unspanned $"Wrong CI scope for ($row.id)"
     }
     if $os != linux { return }
-    let binding = $tasks | get -o $task
+    let binding = $tasks | get --optional $task
     if ($binding.run? | is-empty) and ($row.id != format or ($binding.depends? | is-empty)) {
         error make --unspanned $"Missing implementation for ($row.id)"
     }
@@ -55,6 +55,7 @@ def validate-binding [row: record, tasks: record]: nothing -> nothing {
     }
 }
 
+# Reject policies that can skip or misidentify a required task.
 export def validate [policy: record, tasks: record]: nothing -> nothing {
     let rows = $policy.check
     if $policy.ci.default != full or ($rows | length) != ($rows.id | uniq | length) or ($rows | length) != ($rows.task | uniq | length) {
@@ -68,11 +69,11 @@ export def validate [policy: record, tasks: record]: nothing -> nothing {
     }
     let must = [
         format
-        'qa:docs'
-        'qa:repository'
-        'lint:ci'
-        'clippy:core'
-        'lint:rust-policy'
+        qa:docs
+        qa:repository
+        lint:ci
+        clippy:core
+        lint:rust-policy
     ]
     let fast = schedule $policy fast
     if not ($must | all {|id| $id in $fast.id }) { error make --unspanned 'Incomplete Fast' }
@@ -81,23 +82,38 @@ export def validate [policy: record, tasks: record]: nothing -> nothing {
     }
 }
 
+def save-evidence [file: path, receipt: record]: nothing -> nothing {
+    let summary = $env.GITHUB_STEP_SUMMARY?
+    try {
+        $"($receipt.id)\n" | save --raw --append $file
+        if $summary != null {
+            $"- ($receipt.id) ($receipt.seconds)s\n" | save --raw --append $summary
+        }
+    } catch {|err| error make --unspanned $"Cannot record ($receipt.id): ($err.msg)" }
+}
+
+def ensure-pending [file: path, id: string]: nothing -> nothing {
+    let completed = try {
+        open --raw $file | lines
+    } catch {|err|
+        error make $err.raw
+    }
+    if $id in $completed { error make --unspanned $"Duplicate check: ($id)" }
+}
+
+# Record each ID once, only after its task has exited successfully.
 export def run-plan [checks: table, execute: closure]: nothing -> nothing {
     let evidence = $env.SCRINIUM_QA_EVIDENCE?
     hide-env --ignore-errors SCRINIUM_QA_EVIDENCE
     for row in $checks {
         try {
-            if $evidence != null and $row.id in (open --raw $evidence | lines) { error make --unspanned $"Duplicate check: ($row.id)" }
+            if $evidence != null { ensure-pending $evidence $row.id }
             let start = date now
             print $"QA start ($row.id)"
             do $execute $row.task
-            let elapsed = ((date now) - $start) / 1sec | into string --decimals 2
+            let elapsed = ((date now) - $start) | format duration sec | str replace " sec" ""
             print $"QA passed ($row.id) in ($elapsed)s"
-            if $evidence != null {
-                $"($row.id)\n" | save --raw --append $evidence
-                if $env.GITHUB_STEP_SUMMARY? != null {
-                    $"- ($row.id) ($elapsed)s\n" | save --raw --append $env.GITHUB_STEP_SUMMARY
-                }
-            }
+            if $evidence != null { save-evidence $evidence {id: $row.id, seconds: $elapsed} }
         } catch {|err| error make --unspanned $"Check ($row.id) failed: ($err.msg)" }
     }
 }

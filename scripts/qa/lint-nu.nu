@@ -1,5 +1,7 @@
 # nu-lint 1.9 reports warnings with a successful exit code. Keep all diagnostics visible.
-def main [...paths: path]: nothing -> nothing {
+def main [
+    ...paths: path # Files or directories to pass to nu-lint
+]: nothing -> nothing {
     if ($paths | is-empty) or not ($paths | all {|path| $path | path exists }) {
         error make --unspanned "Missing Nushell lint target"
     }

@@ -25,31 +25,31 @@ def main []: nothing -> nothing {
         assert ($id in $fast) $id
     }
     for id in [
-        'qa:setup'
-        'qa:test:core'
-        'test:PR'
-        'runtime:check'
-        'library:check'
-        'pdf:check'
-        'compare:check'
-        'test:experiments'
-        'qa:without-docs'
-        'lint:bylaw'
-        'deny:local'
+        qa:setup
+        qa:test:core
+        test:PR
+        runtime:check
+        library:check
+        pdf:check
+        compare:check
+        test:experiments
+        qa:without-docs
+        lint:bylaw
+        deny:local
         audit
-        'qa:audit:adapters'
-        'e2e:build'
-        'e2e:desktop'
-        'e2e:pandoc'
-        'perf:quick'
-        'perf:manuscripts'
+        qa:audit:adapters
+        e2e:build
+        e2e:desktop
+        e2e:pandoc
+        perf:quick
+        perf:manuscripts
     ] {
         assert ($id in $full and $id not-in $fast) $id
     }
     assert equal ($full | uniq) $full
     assert equal ($full | where $it in $fast) $fast
-    assert equal ($full | last 5) ['e2e:build' 'e2e:desktop' 'e2e:pandoc' 'perf:quick' 'perf:manuscripts']
-    assert equal (schedule $policy external | get id | sort) ['library:verify-model' 'test:quarto']
+    assert equal ($full | last 5) [e2e:build e2e:desktop e2e:pandoc perf:quick perf:manuscripts]
+    assert equal (schedule $policy external | get id | sort) [library:verify-model test:quarto]
     for id in (
         $policy.performance.separate
         | append [test:quarto library:verify-model dist:linux]
@@ -60,17 +60,17 @@ def main []: nothing -> nothing {
     for wrong in [
         []
         ($checks | append ($checks | first))
-        ($checks | where id != 'qa:docs')
+        ($checks | where id != qa:docs)
         ($checks | update 0.status disabled)
-        ($checks | update 0.task 'unknown')
+        ($checks | update 0.task unknown)
     ] {
         assert error { validate ($policy | update check $wrong) $tasks }
     }
     for id in [qa:docs test:quarto library:verify-model windows] {
         let index = $checks | enumerate | where item.id == $id | first | get index
-        let swapped = $checks | update $index {|row| $row | update task 'version:check' }
+        let swapped = $checks | update $index {|row| $row | update task version:check }
         assert error { validate ($policy | update check $swapped) $tasks }
-        let wrong_os = $checks | update $index {|row| $row | update os 'ubuntu-22.04' }
+        let wrong_os = $checks | update $index {|row| $row | update os ubuntu-22.04 }
         assert error { validate ($policy | update check $wrong_os) $tasks }
     }
     for wrapper in [external:quarto external:verify-model] {
@@ -88,17 +88,17 @@ def main []: nothing -> nothing {
         assert error {
             run-plan $last_two {|task|
                 assert ($env.SCRINIUM_QA_EVIDENCE? == null)
-                if $task == 'perf:manuscripts' { error make --unspanned "failed" }
+                if $task == perf:manuscripts { error make --unspanned failed }
             }
         }
-        assert equal (open --raw $file | lines) ['perf:quick']
-        assert error { run-plan ($last_two | last 1) {|_task| ^false } }
+        assert equal (open --raw $file | lines) [perf:quick]
+        assert error { run-plan ($last_two | last 1) {|_task| env false } }
         assert error { run-plan $last_two {|_task| null } }
-        assert equal (open --raw $file | lines) ['perf:quick']
+        assert equal (open --raw $file | lines) [perf:quick]
         $env.SCRINIUM_QA_EVIDENCE = ($file | path join missing)
         assert error { run-plan $last_two {|_task| null } }
         hide-env SCRINIUM_QA_EVIDENCE
-        run-plan ($last_two | first 1) {|task| assert equal $task 'perf:quick' }
+        run-plan ($last_two | first 1) {|task| assert equal $task perf:quick }
     } finally { rm $file }
     print 'QA scope, inventory and successful executions verified.'
 }

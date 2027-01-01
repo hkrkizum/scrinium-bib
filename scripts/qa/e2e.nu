@@ -1,5 +1,7 @@
 # Query both workspaces, including any explicit target directories.
-def main [action: string]: nothing -> nothing {
+def main [
+    action: string # Build or run the selected desktop or manuscript checks
+]: nothing -> nothing {
     try {
         let root = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
         let gui = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
