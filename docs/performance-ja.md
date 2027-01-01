@@ -75,4 +75,4 @@ python3 -B tests/performance/collect.py RUN_ID_1 RUN_ID_2 RUN_ID_3 RUN_ID_4 RUN_
 4. `--progress` は CPU 型番ごとに表示します。異なる型番の実行を含む場合は，候補の生成時に `--cpu 'AMD EPYC 7763 64-Core Processor'` のように出力にある型番を指定してください。実行ごとの出典，ランナーのイメージ，測定条件，中央値も確認します。候補の出力に含まれない既存系列は保持してください。採用する系列だけを [baselines.json](../tests/performance/baselines.json) に反映し，変更理由と実行 URL を基準値用の独立した PR に記録します。ツールは基準を自動更新しません。
 5. 既定では各実行の中央値から求めた中央値を基準とし，悪化率が 20% を超え，かつ差が 5 ms を超えたときに警告します。計測方法を変えた場合は計測版を更新し，別の系列として取り直します。
 
-[全ケースの条件と導入時の測定記録](internal/performance-qa-ja.md) ・ [追加の診断コマンド](development-ja.md#性能とリソースの寿命を検査する)
+[全ケースの条件と導入時の測定記録](internal/plans/performance-qa-ja.md) ・ [追加の診断コマンド](development-ja.md#性能とリソースの寿命を検査する)

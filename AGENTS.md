@@ -15,10 +15,10 @@
 
 - 先に画面を作らずに操作できるサービス API と回帰試験を用意する。入力の制約，優先順，競合時の判断はドメインで検査する。サービスは規則と入出力を組み合わせ，結果を値で返す。
 - 保存や取込解析の契約は `reference-application` に置く。保存先を差し替えられる操作と，検索・コピー・研究などで受け渡す型は `reference-services` に置き，[公開 API の試験](crates/reference-services/tests/public.rs)で確認する。
-- 端末の設定，SQLite，HTTP，描画や推論のプロセスは `reference-runtime` で組み合わせる。推論の応答検証とネイティブの計算は `reference-inference` で扱う。いずれも GPUI に依存させない。[依存先の差し替え方法](docs/internal/injection-75-ja.md)を参照する。
+- 端末の設定，SQLite，HTTP，描画や推論のプロセスは `reference-runtime` で組み合わせる。推論の応答検証とネイティブの計算は `reference-inference` で扱う。いずれも GPUI に依存させない。[依存先の差し替え方法](docs/internal/plans/injection-75-ja.md)を参照する。
 - GUI は選択，入力，ダイアログ，表示，フォーカス，画面の寿命を扱う。画面のコールバックで永続化，外部取得，索引更新，業務上の再試行を組み立てない。コミット後の処理は，元の画面を閉じても完了させる。
 - [依存方向](docs/architecture-ja.md)を確認する。モジュールの追加時には Mille の許可範囲と cargo-bylaw の検査対象も確認する。検査のためだけに共有層への例外を広げない。
-- 性能の比較には[共通の試験](docs/internal/performance-qa-ja.md)を使う。新しい計測は再現できる入力，正しさの判定，対象とする資源の所有者を明記する。
+- 性能の比較には[共通の試験](docs/internal/plans/performance-qa-ja.md)を使う。新しい計測は再現できる入力，正しさの判定，対象とする資源の所有者を明記する。
 
 ## Word・LibreOffice Writer 原稿の取り扱い
 
@@ -50,7 +50,7 @@
 
 ## パフォーマンス測定と回帰判定
 
-- [手順と判定方法](docs/performance-ja.md)と[測定仕様](docs/internal/performance-qa-ja.md)を参照する。最初に正しい件数，順序，出力，資源の解放を検査する。計測中は他のビルドや性能試験を止め，同じビルド設定，入力，seed，反復回数，表示環境で比較する。
+- [手順と判定方法](docs/performance-ja.md)と[測定仕様](docs/internal/plans/performance-qa-ja.md)を参照する。最初に正しい件数，順序，出力，資源の解放を検査する。計測中は他のビルドや性能試験を止め，同じビルド設定，入力，seed，反復回数，表示環境で比較する。
 - 画面変更は `mise run perf:quick`，検索・研究・画面の寿命は `mise run perf:standard`，原稿の同時利用は `mise run perf:manuscripts` を使う。復旧，10 万件の負荷，長時間の推移は `mise run perf:weekly` で調べる。実モデルの疎通は `mise run library:verify-model` で別に確認する。
 - GitHub Actions の Performance から実行 URL，コミット，`PERF_RESULT` の条件，中央値，p95，件数，未実施項目を残す。公開 main の定期実行で，同一条件かつ同じ CPU 型番の正常な結果が 5 回以上揃ったら，`python3 -B tests/performance/collect.py` に実行 ID を渡して候補を作る。[baselines.json](tests/performance/baselines.json) は出典を確認し，基準値用の別 PR でレビューする。開発ブランチや手元の単発測定を混ぜず，基準を自動更新しない。
 - 短縮試験，欠測，`not_comparable` を速度やメモリの合格根拠にしない。ウォームアップ後の常駐量，使用中のヒープ，子プロセス，購読，キャッシュを区別する。負荷をかけた処理と待機対照の両方を記録してからリークの有無を判断する。

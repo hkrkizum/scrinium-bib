@@ -206,7 +206,7 @@ PDF も事前に計算する場合は「PDF 本文」で[「PDF 索引を準備�
 
 Candle は本体に含まれ，Python は不要です。ORT E5 small INT8 は標準の RTen と同じフォルダーを使えます。エンジンを変更したときは索引を作り直します。
 
-「ORT」で始まる選択肢と「手元のモデル」では，[ONNX Runtime の準備](internal/research-4-onnx-ja.md)に従って Python，NumPy，tokenizers，ONNX Runtime を用意し，`SCRINIUM_EMBEDDING_PYTHON` に Python 実行ファイルの絶対パスを設定してから起動します。「手元のモデル」では [TOML ファイル](internal/research-4-onnx-ja.md#手元のモデルを登録する)を指定します。
+「ORT」で始まる選択肢と「手元のモデル」では，[ONNX Runtime の準備](internal/research/research-4-onnx-ja.md)に従って Python，NumPy，tokenizers，ONNX Runtime を用意し，`SCRINIUM_EMBEDDING_PYTHON` に Python 実行ファイルの絶対パスを設定してから起動します。「手元のモデル」では [TOML ファイル](internal/research/research-4-onnx-ja.md#手元のモデルを登録する)を指定します。
 
 ## アイコンとライセンス
 

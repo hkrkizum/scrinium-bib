@@ -69,7 +69,7 @@
 3. 保存が確定したら，[変更通知](../crates/reference-runtime/src/services/committed.rs)で影響を受ける文献や取込単位を伝える。画面の再描画と索引・書誌の更新は別の寿命を持つ。ファイルの後処理や次の候補の取得に失敗しても，保存済みの操作を再実行しない。
 4. 画面側に残すのは，入力の収集，利用者への確認，バックグラウンド実行の開始，結果の表示。画面を開かないテストで成功，競合，部分成功，取消を確認したうえで，実画面ではフォーカスや選択，引継ぎ，解放を確認する。
 
-画面を持たない Rust プログラムからの呼び出し方は，[公開 API の試験](../crates/reference-services/tests/public.rs)と[依存先の差し替え方法](internal/injection-75-ja.md)を参照してください。外部クライアント向けの通信 API は公開していません。描画や推論のワーカーとの通信は実装内部で使います。
+画面を持たない Rust プログラムからの呼び出し方は，[公開 API の試験](../crates/reference-services/tests/public.rs)と[依存先の差し替え方法](internal/plans/injection-75-ja.md)を参照してください。外部クライアント向けの通信 API は公開していません。描画や推論のワーカーとの通信は実装内部で使います。
 
 [依存方向の回帰試験](../tests/test_desktop_boundaries.py)，Mille，cargo-bylaw は，直接依存と特定の保存後処理を検査します。規則が画面の条件分岐に紛れ込んでいないかは，レビューで確認します。
 
@@ -147,9 +147,9 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [BM25 のキャッシュ](../crates/reference-storage/src/terms.rs) は添付ごとに区切った本文断片の語頻度を保持します。検索時に対象集合に合わせて順位を計算します。
 
-[ベクトルのキャッシュ](../crates/reference-storage/src/vectors.rs) はライブラリと別の SQLite ファイルです。書誌・判定・原稿の保存先から分離し，バックアップには含めません。[モデルの有効化と切り替え](research-ja.md#モデルを設定する)，[推論の比較条件と結果](internal/research-5-inference-results-ja.md)を参照してください。
+[ベクトルのキャッシュ](../crates/reference-storage/src/vectors.rs) はライブラリと別の SQLite ファイルです。書誌・判定・原稿の保存先から分離し，バックアップには含めません。[モデルの有効化と切り替え](research-ja.md#モデルを設定する)，[推論の比較条件と結果](internal/reviews/research-5-inference-results-ja.md)を参照してください。
 
-[研究の分析サービス](../crates/reference-runtime/src/services/semantic/atlas.rs)はビューの絞り込み後の文献を読みます。[引用・共著関係](../crates/reference-domain/src/relations.rs)は明示された識別子や著者欄から求めます。[文献マップ，テーマと選別の優先順位](../crates/reference-domain/src/analysis.rs)には対象全件のタイトル・抄録を使います。有効なモデルの検索用ベクトルが全件そろえば再利用し，そろわない場合は全件を TF-IDF で計算します。分析で推論プロセスは起動しません。[段階 5 の設計と制約](internal/research-5-results-ja.md)を参照してください。
+[研究の分析サービス](../crates/reference-runtime/src/services/semantic/atlas.rs)はビューの絞り込み後の文献を読みます。[引用・共著関係](../crates/reference-domain/src/relations.rs)は明示された識別子や著者欄から求めます。[文献マップ，テーマと選別の優先順位](../crates/reference-domain/src/analysis.rs)には対象全件のタイトル・抄録を使います。有効なモデルの検索用ベクトルが全件そろえば再利用し，そろわない場合は全件を TF-IDF で計算します。分析で推論プロセスは起動しません。[段階 5 の設計と制約](internal/reviews/research-5-results-ja.md)を参照してください。
 
 ## 整形とファイル出力の境界
 

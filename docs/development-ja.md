@@ -162,7 +162,7 @@ mise run PR
 
 `compare:check` は三つの比較ツールの全ターゲットに Clippy をかけます。Rust のテストは PDF と推論，Python のテストは DOCX と PDF で実行します。デスクトップ用シェルには画像比較に使う NumPy が含まれます。通常の検査に Word，PDFium，学習済みモデルや実論文は不要です。
 
-実際の比較実験は [DOCX](internal/docx-25-results-ja.md)，[PDF](internal/pdf-17/README.md)，[推論エンジン](../experiments/inference64/README.md)の手順を参照してください。推論の比較用クレートは既定で RTen を使います。実験用の GPU 構成はデスクトップ版には含めていません。
+実際の比較実験は [DOCX](internal/reviews/docx-25-results-ja.md)，[PDF](internal/research/pdf-17-ja.md)，[推論エンジン](../experiments/inference64/README.md)の手順を参照してください。推論の比較用クレートは既定で RTen を使います。実験用の GPU 構成はデスクトップ版には含めていません。
 
 本体，ローカルのサービス，推論，GUI，PDF レンダラーは[配布版の番号を共有](distribution-ja.md#検証済みのコミットにタグを付ける)します。比較ツールを含めて各ワークスペースの `Cargo.lock` をコミットします。共通ライブラリの依存を変更したら，そのライブラリを使うワークスペースでもロックファイルを更新してください。
 
@@ -197,7 +197,7 @@ cargo nextest run --locked --manifest-path crates/reference-runtime/Cargo.toml -
 cargo nextest run --locked --manifest-path crates/reference-inference/Cargo.toml
 ```
 
-PDF や原稿の描画，ネイティブ推論を実際に動かすときは，対応するワーカーを起動できる実行ファイルが必要です。デスクトップ版以外のプログラムから指定する方法は[子プロセスの選択](internal/injection-75-ja.md#子プロセスを選ぶ)を参照してください。
+PDF や原稿の描画，ネイティブ推論を実際に動かすときは，対応するワーカーを起動できる実行ファイルが必要です。デスクトップ版以外のプログラムから指定する方法は[子プロセスの選択](internal/plans/injection-75-ja.md#子プロセスを選ぶ)を参照してください。
 
 ### デスクトップ版の依存方向
 
@@ -259,8 +259,8 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 | `cargo nextest run --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
 | `cargo nextest run --locked -p reference-storage --test search` | 検索，並べ替え，ページ分割，索引の再構築を検査 |
 | `cargo nextest run --locked -p reference-storage --test advanced --test persistent_index` | 詳細検索，PDF の有無による絞り込み，索引の永続化と更新を検査 |
-| `mise run perf:library` | [合成文献 10 万件で検索と一覧取得を計測](internal/library-results-ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
-| `mise run perf:styles` | デスクトップ用シェルで[引用と文献表の整形時間](internal/style-performance-ja.md)を計測 |
+| `mise run perf:library` | [合成文献 10 万件で検索と一覧取得を計測](internal/reviews/library-results-ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
+| `mise run perf:styles` | デスクトップ用シェルで[引用と文献表の整形時間](internal/research/style-performance-ja.md)を計測 |
 | `mise run QA-full`（旧名 `QA-ci` も使用可） | `check`，`deny`，`architecture:check`，`runtime:check` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust，Python，Nushell，TOML，YAML，Nix を整形して書き戻す |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
@@ -413,7 +413,7 @@ mise run perf:report
 
 既定の出力先は `target/performance` です。`SCRINIUM_PERF_OUT` で変更したときは，集計時にも同じ値を指定します。`latest.json` の `run` が示すディレクトリにケース別の生データと `summary.json` が残ります。完走前に停止しても，集計時に不足分を確認できます。
 
-Actions では **Performance → Run workflow** から実行します。画面だけを絞り込む場合は `diagnose` と `L01`（設定），`L02`（研究），`L03`（PDF），`M01`（原稿 2 形式），`M02`（編集・取込）の組を選択します。結果はジョブのサマリーと `PERF_RESULT` 行で確認します。比較条件，基準値の更新，実測と未確認項目は[性能 QA の記録](internal/performance-qa-ja.md)を参照してください。
+Actions では **Performance → Run workflow** から実行します。画面だけを絞り込む場合は `diagnose` と `L01`（設定），`L02`（研究），`L03`（PDF），`M01`（原稿 2 形式），`M02`（編集・取込）の組を選択します。結果はジョブのサマリーと `PERF_RESULT` 行で確認します。比較条件，基準値の更新，実測と未確認項目は[性能 QA の記録](internal/plans/performance-qa-ja.md)を参照してください。
 
 ## Linux と Windows の x64 版をビルドする
 
@@ -473,11 +473,11 @@ cargo test --locked --workspace --doc
 cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe --bin scrinium-gpui-probe
 ```
 
-Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。
+Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/reviews/environment.md)にまとめています。
 
 ## 原稿ファイルを検証する
 
-[執筆手順](writing-ja.md#保存した-docx-と-odt-を整形する) · [開発計画](internal/v0.10.x-plan-ja.md) · [DOCX 往復試験](internal/docx-25-results-ja.md) · [本文プレビューと WordCraft の組版](internal/docx-27-preview-ja.md)
+[執筆手順](writing-ja.md#保存した-docx-と-odt-を整形する) · [開発計画](internal/plans/v0.10.x-plan-ja.md) · [DOCX 往復試験](internal/reviews/docx-25-results-ja.md) · [本文プレビューと WordCraft の組版](internal/reviews/docx-27-preview-ja.md)
 
 `cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で DOCX と ODT のプロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../tests/test_word_drafts.py) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。さらに，幅 540 と 400 ピクセルのウィンドウでページの初期表示，倍率変更，設定と出力の開閉を確認します。元の幅に戻し，本文のリンクから文献詳細を開いて文献一覧も確認します。仮引用が壊れた原稿への差し替え，診断から本文への移動，修正後の自動更新も検査します。PDF は Hayro で読み直し，日本語の本文と文献の重複を確認します。これらの検査に Office は不要です。
 
@@ -498,7 +498,7 @@ python3 -B tests/test_odt_drafts.py crates/scrinium-bib/target/debug/scrinium-bi
 
 ### 原稿のページ更新を計測する
 
-[プレビューの開発計画と計測条件](internal/v0.10.x-plan-ja.md)を参照してください。`mise run library:check` は文字位置，段組み，図表，数式，脚注，フォント，ページの優先順，履歴の読み込みを調べます。`mise run library:e2e` では仮想画面を使い，本文とページからの文献参照，文字のコピー，未登録キーの診断，検索，保存後の再描画，ウィンドウを開き直したときの位置復元を確認します。
+[プレビューの開発計画と計測条件](internal/plans/v0.10.x-plan-ja.md)を参照してください。`mise run library:check` は文字位置，段組み，図表，数式，脚注，フォント，ページの優先順，履歴の読み込みを調べます。`mise run library:e2e` では仮想画面を使い，本文とページからの文献参照，文字のコピー，未登録キーの診断，検索，保存後の再描画，ウィンドウを開き直したときの位置復元を確認します。
 
 Linux のデスクトップ開発シェルで次のコマンドを実行します。合成原稿を使うため，Word，LibreOffice，既存のライブラリは不要です。
 
@@ -531,9 +531,9 @@ GitHub Actions の Windows ジョブでは [起動試験](../tests/windows_start
 
 ### 原稿プレビューのメモリを調べる
 
-[配布版での測定例](internal/memory-37-ja.md)に，DOCX と ODT を開閉したときの常駐量，使用中のヒープ，解放済み領域を掲載しています。
+[配布版での測定例](internal/research/memory-37-ja.md)に，DOCX と ODT を開閉したときの常駐量，使用中のヒープ，解放済み領域を掲載しています。
 
-Windows の通常時は，一覧・詳細を表示して 60 秒間の Private Working Set を集計します。中央値の目安は 250 MB です。ピーク値と補助プロセスの内訳も残します。[Windows での測定方法](internal/library-results-ja.md)を参照してください。
+Windows の通常時は，一覧・詳細を表示して 60 秒間の Private Working Set を集計します。中央値の目安は 250 MB です。ピーク値と補助プロセスの内訳も残します。[Windows での測定方法](internal/reviews/library-results-ja.md)を参照してください。
 
 Linux ではデスクトップ用の Nix シェルで実行します。前節の手順でデバッグ版と計測する配布版を用意します。次の 2 条件を，DOCX と，末尾に `--odt` を付けた ODT で繰り返します。
 
@@ -557,7 +557,7 @@ mise run library:build
 python3 tests/test_word_documents.py crates/scrinium-bib/target/debug/scrinium-bib
 ```
 
-Windows の COM 試作は v0.9.0 で終了しました。[登録解除の手順](distribution-ja.md#旧試験版の-word-アドインを解除する)と[旧試験の記録](internal/word-21-results-ja.md)を参照してください。DOCX の処理は Windows と Linux で共通です。
+Windows の COM 試作は v0.9.0 で終了しました。[登録解除の手順](distribution-ja.md#旧試験版の-word-アドインを解除する)と[旧試験の記録](internal/reviews/word-21-results-ja.md)を参照してください。DOCX の処理は Windows と Linux で共通です。
 
 ### 独自形式の保持を別の文書で調べる
 
@@ -572,7 +572,7 @@ python3 -B tests/test_word_ooxml.py --check trial.docx
 
 ## OSS ライセンスの更新
 
-Linux 配布版の検査方法は[配布手順](distribution-ja.md#リリースを公開する)と[リンク方式の比較](internal/linux-29-runtime-ja.md)を参照してください。キーボード処理に使うライブラリの権利表示は [third_party/licenses](../third_party/licenses/) から Linux 版に取り込みます。
+Linux 配布版の検査方法は[配布手順](distribution-ja.md#リリースを公開する)と[リンク方式の比較](internal/research/linux-29-runtime-ja.md)を参照してください。キーボード処理に使うライブラリの権利表示は [third_party/licenses](../third_party/licenses/) から Linux 版に取り込みます。
 
 GUI のビルド時に [notices.py](../crates/scrinium-bib/notices.py) が，対象 OS の Cargo 依存関係をオフラインで読み，権利表示を圧縮して実行ファイルに組み込みます。GUI を起動せずに `scrinium-bib --licenses-json` の標準出力からも取得できます。
 

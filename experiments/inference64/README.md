@@ -1,6 +1,6 @@
 # 5G 追加調査の再現手順
 
-対象は scrinium-bib の 8025f8d。[選定案](../../docs/internal/research-5-inference-decision-ja.md) を先に参照してください。実験専用で，リポジトリのファイル，モデル，コーパスを書き換えません。コードは測定時のスクリプトからパス指定を環境変数に変更しました。データと重みは含みません。
+対象は scrinium-bib の 8025f8d。[選定案](../../docs/internal/research/research-5-inference-decision-ja.md) を先に参照してください。実験専用で，リポジトリのファイル，モデル，コーパスを書き換えません。コードは測定時のスクリプトからパス指定を環境変数に変更しました。データと重みは含みません。
 
 1. リポジトリのルートを作業ディレクトリにします。測定時は Python 3.12，tokenizers 0.22.2，onnxruntime 1.23.2，NumPy 2.3.5。比較コードは experiments/specter52 と crates/reference-runtime/embedding.py を直接読みます。
 2. 環境変数 OA_DB に [公開論文 150 件の評価 DB](https://github.com/hkrkizum/scrinium-bib/blob/8025f8d/docs/internal/research-oa-ja.md) の corpus.sqlite3 の絶対パス，E5_DIR に E5-small の指定版の tokenizer.json と AVX-512 VNNI 向け量子化モデルを保存したディレクトリを指定します。モデルのファイル名は model.onnx です。公式リビジョンは 614241f622f53c4eeff9890bdc4f31cfecc418b3。INT8 の SHA-256 は dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88。実行中の DB は使用せず静止したコピーを使ってください。
@@ -68,4 +68,4 @@ python3 -B experiments/inference64/token_ids.py
 - rankings.jsonl は全件測定で保存した 186 行の比較。上位 10 件の順序一致が order，集合一致が set，首位一致が first。初回の動的 INT8 は単件でも互換性条件を満たさない場合があるため別世代で測った。
 - sweep.jsonl は単独のバッチ幅試験。エンジン名は測定を通して共通で，candle4 の 4 は試験名の一部。各送信の要求幅は requested，設定した上限は batch。時刻の単位は ms，メモリは MiB。
 - reverse.jsonl は sweep.jsonl と同じオプションで起動順を逆転した実行。最初の順序は ort32，ort8，candle4，rten32，rten8own，flex32，tract32，tract8，bridge32，bridge8。起動と検索語の統計は solo，sweep，reverse の中央値。幅ごとの統計は sweep と reverse の合計 6 回の中央値。
-- [比較結果と採用案](../../docs/internal/research-5-inference-results-ja.md)に測定名とエンジン名の対応，実行環境，対象とした範囲を記載した。
+- [比較結果と採用案](../../docs/internal/reviews/research-5-inference-results-ja.md)に測定名とエンジン名の対応，実行環境，対象とした範囲を記載した。
