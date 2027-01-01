@@ -30,9 +30,39 @@ fn selection(path: &Path) -> Result<(Option<String>, Option<Model>), String> {
     parse(Cache::probe(path).map_err(|e| e.to_string())?)
 }
 
+/// Aggregate payload and background status for the settings panel.
+pub(crate) struct Usage {
+    pub active: u64,
+    pub active_bytes: u64,
+    pub retained: u64,
+    pub retained_bytes: u64,
+    pub pending: bool,
+    pub failure: String,
+}
+
+/// A preview can travel through the UI, but only this service can authorize
+/// deletion. A count and a byte total alone cannot identify the reviewed set.
+pub(crate) struct Cleanup {
+    receipt: reference_storage::vectors::Cleanup,
+}
+
+impl Cleanup {
+    pub(crate) fn count(&self) -> usize {
+        self.receipt.count()
+    }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        self.receipt.bytes()
+    }
+
+    fn approves(&self, candidate: &reference_storage::vectors::Cleanup) -> bool {
+        &self.receipt == candidate
+    }
+}
+
 pub(crate) struct Settings {
     pub model: Option<Model>,
-    pub usage: reference_storage::vectors::Usage,
+    pub usage: Usage,
     revision: reference_storage::vectors::Revision,
 }
 
@@ -49,7 +79,14 @@ pub(crate) fn settings(path: &Path) -> Result<Settings, Failure> {
     Ok(Settings {
         model,
         revision,
-        usage,
+        usage: Usage {
+            active: usage.active,
+            active_bytes: usage.active_bytes,
+            retained: usage.retained,
+            retained_bytes: usage.retained_bytes,
+            pending: usage.pending,
+            failure: usage.failure,
+        },
     })
 }
 
@@ -156,8 +193,8 @@ pub(crate) fn inspect(
     shown: &Settings,
     ids: &[ReferenceId],
     stop: &AtomicBool,
-    approved: Option<&super::Cleanup>,
-) -> Result<super::Cleanup, Failure> {
+    approved: Option<&Cleanup>,
+) -> Result<Cleanup, Failure> {
     let model = shown.model.as_ref().ok_or(Failure::NoModel)?;
     let mut cache = Cache::open(path)?;
     if !cache.matches(&shown.revision) {
@@ -174,12 +211,12 @@ pub(crate) fn inspect(
         return Err(Failure::Stopped);
     }
     if let Some(previous) = approved {
-        if previous != &plan {
+        if !previous.approves(&plan) {
             return Err(Failure::Stale);
         }
         cache.prune(&plan)?;
     }
-    Ok(plan)
+    Ok(Cleanup { receipt: plan })
 }
 
 pub(super) fn batches(
@@ -239,7 +276,8 @@ pub(crate) fn prepare(
     let count = ids.len() + pages;
     let bytes = cost(m.dimension, count);
     // Re-read after an interruption even if the form has remained open.
-    let retained = settings(path)?.usage.retained_generation(&m.generation()?);
+    let (_, revision) = Cache::review(path)?;
+    let retained = Cache::usage(path, &revision)?.retained_generation(&m.generation()?);
     let start = Instant::now();
     let worker = super::pool::Lease::acquire(path, m, stop)?;
     let peak = worker.peak();
@@ -451,6 +489,29 @@ mod tests {
             Err(Failure::Stale)
         ));
         assert_eq!(Cache::open(&path)?.active()?.as_deref(), Some("updated"));
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_approval_matches_keys_even_when_counts_and_bytes_are_equal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Cache, Cleanup};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library");
+        reference_storage::SqliteStore::open(&path)?;
+        let mut cache = Cache::open(&path)?;
+        cache.activate("current", "profile", &[])?;
+        cache.put("current", "a", "1", &[1.])?;
+        cache.put("current", "b", "1", &[1.])?;
+        let inspect = |cache: &mut Cache, key: &str| cache.inspect(&[(key.to_owned(), "1".into())]);
+        let shown = Cleanup {
+            receipt: inspect(&mut cache, "a")?,
+        };
+        let other = inspect(&mut cache, "b")?;
+        assert_eq!(shown.count(), other.count());
+        assert_eq!(shown.bytes(), other.bytes());
+        assert!(!shown.approves(&other));
+        assert!(shown.approves(&inspect(&mut cache, "a")?));
         Ok(())
     }
 

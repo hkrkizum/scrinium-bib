@@ -19,7 +19,8 @@ pub(crate) use self::{
     corpus::{Corpus, brief},
     index::cached_features,
     index::{
-        Change, Probe, Settings, active, change, generation, inspect, install, prepare, settings,
+        Change, Cleanup, Probe, Settings, active, change, generation, inspect, install, prepare,
+        settings,
     },
     model::Model,
 };
@@ -28,7 +29,6 @@ use reference_domain::{
     ReferenceId,
     discovery::{Method, Ranker},
 };
-pub(crate) use reference_storage::vectors::Cleanup;
 use reference_storage::{SqliteStore, StorageError};
 use std::{
     path::Path,
