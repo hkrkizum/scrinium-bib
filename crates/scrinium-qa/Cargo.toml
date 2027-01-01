@@ -1,0 +1,12 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name              = "scrinium-qa"
+publish           = false
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1"

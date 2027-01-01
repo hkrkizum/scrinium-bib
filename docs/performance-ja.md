@@ -60,16 +60,16 @@ python3 -B tests/performance/desktop.py "$APP" M02-import --cycles 32 --idle 60
 
 ## 基準値を収集する
 
-1. 公開本家の `main` で定期実行された Performance を確認します。日本時間の火曜・金曜 03:17 に `standard`，日曜 03:17 に `weekly` を予定しています。基準値のために手動で繰り返す必要はありません。
+1. 公開本家の `main` で定期実行された Performance を確認します。日本時間の火曜・金曜 03:17 に `standard`，日曜 03:17 に `weekly` を予定しています。同じ条件で公開本家の `main` から手動実行した結果も照合できます。基準値のために手動で繰り返す必要はありません。
 2. 測定結果のログで `PERF_RESULT` 行を確認し，対象系列ごとに CPU 型番を含めて同じ条件の正常な実行を 5 回以上選びます。実行 URL 末尾の数値が実行 ID です。再実行は独立した 1 回に数えません。
-3. GitHub CLI を使える環境で次のコマンドを実行します。`RUN_ID_1` などはそれぞれの実行 ID に置き換えてください。
+3. 開発シェルから GitHub CLI で次のコマンドを実行します。`RUN_ID_1` などはそれぞれの実行 ID に置き換えてください。
 
 ```sh
 # 収集中は系列ごとの採用可能数と不足数を確認できます。
-python3 -B tests/performance/collect.py --progress RUN_ID_1 RUN_ID_2
+nu --no-config-file scripts/ci/collect-performance.nu --progress RUN_ID_1 RUN_ID_2
 
 # 5 回以上揃った系列の候補を出力します。
-python3 -B tests/performance/collect.py RUN_ID_1 RUN_ID_2 RUN_ID_3 RUN_ID_4 RUN_ID_5 > candidate.json
+nu --no-config-file scripts/ci/collect-performance.nu RUN_ID_1 RUN_ID_2 RUN_ID_3 RUN_ID_4 RUN_ID_5 > candidate.json
 ```
 
 4. `--progress` は CPU 型番ごとに表示します。異なる型番の実行を含む場合は，候補の生成時に `--cpu 'AMD EPYC 7763 64-Core Processor'` のように出力にある型番を指定してください。実行ごとの出典，ランナーのイメージ，測定条件，中央値も確認します。候補の出力に含まれない既存系列は保持してください。採用する系列だけを [baselines.json](../tests/performance/baselines.json) に反映し，変更理由と実行 URL を基準値用の独立した PR に記録します。ツールは基準を自動更新しません。

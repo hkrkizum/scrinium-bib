@@ -1,0 +1,28 @@
+[project]
+languages = ["rust"]
+name      = "scrinium-qa"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "analysis"
+paths           = ["src/baseline.rs", "src/baseline/**/*.rs", "src/plan.rs"]
+
+[[layers]]
+allow           = ["analysis"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = ["root", "analysis"]
+dependency_mode = "opt-in"
+external_allow  = ["scrinium_qa", "serde_json"]
+external_mode   = "opt-in"
+name            = "tool"
+paths           = ["src/bin/qa-tool.rs"]
