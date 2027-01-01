@@ -81,7 +81,7 @@ sudo apt-get install libxcb1 libgcc-s1 libfontconfig1 libwayland-client0 libvulk
 
 1. 「ライブラリを選択」で「新規作成」を押します。既存のデータを使う場合は「既存のライブラリ」で SQLite ファイルを選びます。
 2. 新規作成では「参照」で「ドキュメント」など継続して使える保存先を指定し，ファイル名を `practice.sqlite3` などにして「作成して開く」を押します。画面例の `/tmp/Forest` は撮影用の一時フォルダーです。
-3. 「文献一覧」が表示されたら起動は成功です。空のライブラリで検索を試す場合は，[見本の forest.bib](examples/forest.bib) を保存し，[ファイルから試す](getting-started-ja.md#ファイルから試す)の手順で「森林の観察」を取り込みます。
+3. 「文献一覧」が表示されたら起動は成功です。空のライブラリで検索を試す場合は，[見本の forest.bib](../examples/getting-started/forest.bib) を保存し，[ファイルから試す](getting-started-ja.md#ファイルから試す)の手順で「森林の観察」を取り込みます。
 
 ![新規作成でライブラリの保存先とファイル名を指定する画面](images/start-library.png)
 

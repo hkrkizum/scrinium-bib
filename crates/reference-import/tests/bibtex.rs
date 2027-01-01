@@ -112,3 +112,26 @@ fn individually_braced_name_parts_are_not_organizations() -> Result<(), ParseErr
     );
     Ok(())
 }
+
+#[test]
+fn getting_started_download_imports_the_practice_article() -> Result<(), ParseError> {
+    let bib = include_bytes!("../../../examples/getting-started/forest.bib");
+    let rows = parse(Format::BibTex, bib)?;
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.key.as_deref(), Some("Aoki2024"));
+    assert_eq!(row.work.title, "\u{68ee}\u{6797}\u{306e}\u{89b3}\u{5bdf}");
+    assert_eq!(row.work.year, Some(2024));
+    assert_eq!(
+        row.work.container_title.as_deref(),
+        Some("\u{751f}\u{614b}\u{3068}\u{74b0}\u{5883}")
+    );
+    assert_eq!(
+        row.work.authors,
+        [Author::Person {
+            family: "\u{9752}\u{6728}".into(),
+            given: "\u{9065}".into()
+        }]
+    );
+    Ok(())
+}
