@@ -187,6 +187,7 @@ impl SqliteStore {
         &mut self,
         request: SearchRequest<'_>,
         scope: Scope,
+        pdf: PdfFilter,
         finish: impl FnOnce(&Transaction<'_>, SearchPage) -> Result<T>,
     ) -> Result<T> {
         let tx = self.db.transaction()?;
@@ -196,8 +197,8 @@ impl SqliteStore {
             matches,
             term,
             label_id,
-        } = matched(&tx, request, scope, PdfFilter::All)?;
-        let unfiltered = request.filter == SearchFilter::TitleContains("");
+        } = matched(&tx, request, scope, pdf)?;
+        let unfiltered = pdf == PdfFilter::All && request.filter == SearchFilter::TitleContains("");
         let total: i64 = if unfiltered && label_id.is_none() {
             let count = match scope {
                 Scope::Active(_) => {
@@ -262,17 +263,21 @@ impl ReferenceSearch for SqliteStore {
     type Error = crate::StorageError;
 
     fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage> {
-        self.with_page(request, Scope::Active(None), |_, page| Ok(page))
-    }
-
-    fn browse(&mut self, request: SearchRequest<'_>, label: Option<LabelId>) -> Result<BrowsePage> {
-        self.with_page(request, Scope::Active(label), |tx, page| {
-            browse_page(tx, page, Vec::new())
+        self.with_page(request, Scope::Active(None), PdfFilter::All, |_, page| {
+            Ok(page)
         })
     }
 
-    fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage> {
-        self.with_page(request, Scope::Trash, |tx, page| {
+    fn filtered_browse(
+        &mut self,
+        request: SearchRequest<'_>,
+        scope: Scope,
+        pdf: PdfFilter,
+    ) -> Result<BrowsePage> {
+        self.with_page(request, scope, pdf, |tx, page| {
+            if matches!(scope, Scope::Active(_)) {
+                return browse_page(tx, page, Vec::new());
+            }
             let mut query = tx.prepare("SELECT id FROM trash WHERE work_id = ?1")?;
             let mut entries = Vec::with_capacity(page.records.len());
             for record in &page.records {

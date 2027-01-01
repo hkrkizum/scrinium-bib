@@ -4,6 +4,27 @@ use crate::library::Library;
 use crate::sort::SearchSort;
 use reference_domain::TrashEntry;
 
+/// Library scope before text filtering.
+#[derive(Clone, Copy)]
+pub enum ListScope {
+    /// Active references, optionally restricted to a tag or collection.
+    Active(Option<LabelId>),
+    /// Trashed references.
+    Trash,
+}
+
+/// Filter on registered PDF paths without accessing the file system.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PdfFilter {
+    /// Ignore PDF associations.
+    #[default]
+    All,
+    /// At least one managed copy or external link.
+    With,
+    /// No PDF path, including unresolved import references only.
+    Without,
+}
+
 /// Select works by one public field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SearchFilter<'a> {
@@ -103,15 +124,27 @@ pub trait ReferenceSearch {
     /// Count and page active works using the same snapshot.
     fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage, Self::Error>;
 
+    /// Apply the scope and PDF predicate before counting and paging.
+    fn filtered_browse(
+        &mut self,
+        request: SearchRequest<'_>,
+        scope: ListScope,
+        pdf: PdfFilter,
+    ) -> Result<BrowsePage, Self::Error>;
+
     /// Include the label catalog and optionally restrict matches to one label.
     fn browse(
         &mut self,
         request: SearchRequest<'_>,
         label: Option<LabelId>,
-    ) -> Result<BrowsePage, Self::Error>;
+    ) -> Result<BrowsePage, Self::Error> {
+        self.filtered_browse(request, ListScope::Active(label), PdfFilter::All)
+    }
 
     /// Search only works in the trash, including their current entry IDs.
-    fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage, Self::Error>;
+    fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage, Self::Error> {
+        self.filtered_browse(request, ListScope::Trash, PdfFilter::All)
+    }
 }
 
 /// Optional write capability for servicing a library's search index.
@@ -124,6 +157,16 @@ pub trait IndexMaintenance {
 }
 
 impl<S: ReferenceSearch> Library<S> {
+    /// Return a consistent page and count for a filtered list.
+    pub fn filtered_browse(
+        &mut self,
+        request: SearchRequest<'_>,
+        scope: ListScope,
+        pdf: PdfFilter,
+    ) -> Result<BrowsePage, S::Error> {
+        self.0.filtered_browse(request, scope, pdf)
+    }
+
     /// Search active works within a tag, a collection or the entire library.
     pub fn browse(
         &mut self,
@@ -168,10 +211,11 @@ mod tests {
             })
         }
 
-        fn browse(
+        fn filtered_browse(
             &mut self,
             request: SearchRequest<'_>,
-            _: Option<LabelId>,
+            _: ListScope,
+            _: PdfFilter,
         ) -> Result<BrowsePage, Self::Error> {
             Ok(BrowsePage {
                 page: self.search(request)?,
@@ -179,10 +223,6 @@ mod tests {
                 memberships: Vec::new(),
                 trash_entries: Vec::new(),
             })
-        }
-
-        fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage, Self::Error> {
-            self.browse(request, None)
         }
     }
 

@@ -10,6 +10,16 @@ pub enum Scope {
     Trash,
 }
 
+impl From<Scope> for reference_application::ListScope {
+    fn from(scope: Scope) -> Self {
+        match scope {
+            Scope::All => Self::Active(None),
+            Scope::Label(id) => Self::Active(Some(id)),
+            Scope::Trash => Self::Trash,
+        }
+    }
+}
+
 /// Field selected in the library search bar.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

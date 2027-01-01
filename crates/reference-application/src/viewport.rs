@@ -1,29 +1,8 @@
 //! Lightweight ordered identifiers and bounded table projections.
 use crate::library::Library;
-use crate::search::SearchRequest;
+use crate::search::{ListScope, PdfFilter, SearchRequest};
 use reference_domain::TrashEntry;
 use reference_domain::{Label, LabelId, Reference, ReferenceId, ReferenceKind};
-
-/// Library scope before text filtering.
-#[derive(Clone, Copy)]
-pub enum ListScope {
-    /// Active references, optionally restricted to a tag or collection.
-    Active(Option<LabelId>),
-    /// Trashed references.
-    Trash,
-}
-
-/// Filter on registered PDF paths without accessing the file system.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum PdfFilter {
-    /// Ignore PDF associations.
-    #[default]
-    All,
-    /// At least one managed copy or external link.
-    With,
-    /// No PDF path, including unresolved import references only.
-    Without,
-}
 
 /// Sorted identities without bibliographic text.
 pub struct ListIndex {

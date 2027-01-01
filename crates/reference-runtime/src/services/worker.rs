@@ -581,6 +581,95 @@ mod tests {
     }
 
     #[test]
+    fn page_count_and_slice_match_the_filtered_index_in_every_scope() -> TestResult {
+        use reference_storage::{AttachmentMode, AttachmentRole};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite");
+        let (worker, events) = start_new(path.clone())?;
+        let submit = submitter(&worker, &events);
+        let mut ids = vec![];
+        for key in ["alpha", "beta", "gamma"] {
+            let Event::Registered(Ok(id)) = submit(register(key))? else {
+                return Err("registration".into());
+            };
+            ids.push(id);
+        }
+        let pdf = dir.path().join("test.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7\n")?;
+        SqliteStore::open_existing(&path)?.attach(
+            ids[0],
+            pdf,
+            AttachmentRole::Main,
+            AttachmentMode::External,
+        )?;
+        let Event::LabelSaved(Ok(tag)) = submit(Command::CreateLabel {
+            kind: LabelKind::Tag,
+            name: "tag".into(),
+        })?
+        else {
+            return Err("tag".into());
+        };
+        assert!(matches!(
+            submit(Command::SetMembership {
+                label: tag.id,
+                ids: ids[..2].to_vec(),
+                assigned: true
+            })?,
+            Event::MembershipSet(Ok(()))
+        ));
+        for scope in [Scope::All, Scope::Label(tag.id), Scope::Trash] {
+            if scope == Scope::Trash {
+                assert!(matches!(
+                    submit(Command::MoveToTrash(ids.clone()))?,
+                    Event::TrashChanged(Ok(()))
+                ));
+            }
+            for pdf in [PdfFilter::With, PdfFilter::Without, PdfFilter::All] {
+                for (field, term) in [
+                    (SearchField::Title, ""),
+                    (SearchField::Title, "pilot"),
+                    (SearchField::Advanced, "title:pilot"),
+                ] {
+                    let q = Query {
+                        scope,
+                        pdf,
+                        ..query(field, term)
+                    };
+                    let Event::Index {
+                        result: Ok(index), ..
+                    } = submit(Command::Index(q.clone()))?
+                    else {
+                        return Err("index".into());
+                    };
+                    for offset in 0..=index.ids.len() {
+                        let Event::Searched {
+                            result: Ok(data), ..
+                        } = submit(Command::Search(Query {
+                            offset: offset.try_into()?,
+                            ..q.clone()
+                        }))?
+                        else {
+                            return Err("page".into());
+                        };
+                        assert_eq!(data.page.total, index.ids.len() as u64);
+                        let actual: Vec<_> = data.page.records.iter().map(|r| r.id).collect();
+                        assert_eq!(
+                            actual,
+                            index.ids[offset..]
+                                .iter()
+                                .take(1)
+                                .copied()
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                }
+            }
+        }
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
     fn pdf_filter_reloads_after_an_attachment_change_without_rewriting_the_query() -> TestResult {
         use reference_storage::{AttachmentMode, AttachmentRole};
         let dir = tempfile::tempdir()?;

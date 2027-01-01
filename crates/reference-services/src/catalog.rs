@@ -1,12 +1,11 @@
 //! Command dispatcher shared by queued and synchronous callers.
-use crate::contracts::{KeyCopy, ProjectCopy, PublishRequest, Query, Scope};
+use crate::contracts::{KeyCopy, ProjectCopy, PublishRequest, Query};
 use reference_application::{
     BrowsePage, LabelStore, ListStore, ReferenceEditor, ReferenceRegistration, ReferenceSearch,
     TrashStore,
 };
 use reference_application::{
-    EditError, LabelError, Library, ListChunk, ListIndex, ListScope, RegistrationError, TrashEntry,
-    TrashError,
+    EditError, LabelError, Library, ListChunk, ListIndex, RegistrationError, TrashEntry, TrashError,
 };
 use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
 /// Owned inputs that can leave the UI thread.
@@ -239,19 +238,12 @@ where
                 .map(|_| ())
                 .map_err(|e| trash(e, classify)),
         ),
-        Command::Index(query) => {
-            let scope = match query.scope {
-                Scope::All => ListScope::Active(None),
-                Scope::Label(id) => ListScope::Active(Some(id)),
-                Scope::Trash => ListScope::Trash,
-            };
-            Event::Index {
-                generation: query.generation,
-                result: library
-                    .filtered_list_index(query.request(), scope, query.pdf)
-                    .map_err(classify),
-            }
-        }
+        Command::Index(query) => Event::Index {
+            generation: query.generation,
+            result: library
+                .filtered_list_index(query.request(), query.scope.into(), query.pdf)
+                .map_err(classify),
+        },
         Command::Rows {
             generation,
             start,
@@ -279,18 +271,11 @@ where
             request,
         },
 
-        Command::Search(query) => {
-            let request = query.request();
-            let result = match query.scope {
-                Scope::All => library.browse(request, None),
-                Scope::Label(id) => library.browse(request, Some(id)),
-                Scope::Trash => library.browse_trash(request),
-            }
-            .map_err(classify);
-            Event::Searched {
-                generation: query.generation,
-                result,
-            }
-        }
+        Command::Search(query) => Event::Searched {
+            generation: query.generation,
+            result: library
+                .filtered_browse(query.request(), query.scope.into(), query.pdf)
+                .map_err(classify),
+        },
     }
 }
