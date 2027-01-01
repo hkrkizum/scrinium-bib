@@ -7,7 +7,7 @@ use reference_inference::{Session, Transport};
 use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
-    process::{ChildStdin, Command},
+    process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
@@ -30,7 +30,7 @@ pub(super) struct Worker(Session<Channel>);
 
 struct Channel {
     child: Managed,
-    input: ChildStdin,
+    input: mpsc::SyncSender<String>,
     output: Receiver<String>,
 }
 
@@ -117,13 +117,25 @@ impl Channel {
         cmd.env("OPENBLAS_NUM_THREADS", "1")
             .env("OMP_NUM_THREADS", m.threads.to_string())
             .env("TOKENIZERS_PARALLELISM", "false");
-        let (child, input, stdout) = child::spawn(cmd).map_err(|e| e.to_string())?;
+        let (child, mut stdin, stdout) =
+            child::spawn(cmd).map_err(|_| super::error::WORKER_UNAVAILABLE.to_owned())?;
+        // A worker that stops reading can fill the request pipe. Keep both
+        // blocking operations on the same thread so the lease can always
+        // observe cancellation and drop the child, closing both pipes.
+        let (input, requests) = mpsc::sync_channel(1);
         let (tx, output) = mpsc::sync_channel(1);
         std::thread::Builder::new()
-            .name("embedding-response".into())
+            .name("embedding-exchange".into())
             .spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if tx.send(line).is_err() {
+                let mut replies = BufReader::new(stdout).lines();
+                for request in requests {
+                    if writeln!(stdin, "{request}").is_err() {
+                        break;
+                    }
+                    let Some(Ok(reply)) = replies.next() else {
+                        break;
+                    };
+                    if tx.send(reply).is_err() {
                         break;
                     }
                 }
@@ -139,7 +151,9 @@ impl Channel {
 
 impl Transport for Channel {
     fn exchange(&mut self, msg: &serde_json::Value, stop: &AtomicBool) -> Result<String, String> {
-        writeln!(&mut self.input, "{msg}").map_err(|e| e.to_string())?;
+        self.input
+            .try_send(msg.to_string())
+            .map_err(|e| e.to_string())?;
         let before = Instant::now();
         loop {
             if stop.load(Ordering::Acquire) {

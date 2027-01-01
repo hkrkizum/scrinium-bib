@@ -1,12 +1,17 @@
 //! Shared status vocabulary for retrieval, inference and background preparation.
 use reference_storage::StorageError;
 
+// The transport API reports startup failures as strings.
+pub(super) const WORKER_UNAVAILABLE: &str = "Offline worker unavailable";
+
 #[derive(Debug)]
 pub enum Failure {
     NoModel,
     Model(String),
     Database,
     Stopped,
+    /// The selected worker could not be started.
+    Worker,
     Stale,
     Trash,
     Empty,
@@ -28,6 +33,10 @@ impl From<StorageError> for Failure {
 
 impl From<String> for Failure {
     fn from(error: String) -> Self {
-        Self::Model(error)
+        if error == WORKER_UNAVAILABLE {
+            Self::Worker
+        } else {
+            Self::Model(error)
+        }
     }
 }

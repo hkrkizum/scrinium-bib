@@ -85,10 +85,10 @@ fn optional_model<T>(
     match result {
         Ok(value) => Ok(Some(value)),
         Err(error) if method == Method::Hybrid => {
-            *fallback = Some(Failure::Model(error));
+            *fallback = Some(error.into());
             Ok(None)
         }
-        Err(error) => Err(Failure::Model(error)),
+        Err(error) => Err(error.into()),
     }
 }
 

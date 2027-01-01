@@ -70,16 +70,15 @@ pub(super) struct Lease {
     _guard: MutexGuard<'static, ()>,
 }
 impl Lease {
-    pub(super) fn acquire(path: &Path, m: &Model, stop: &AtomicBool) -> Result<Self, String> {
-        Self::acquire_with(path, m, stop, &WorkerProgram::default())
-    }
-
     pub(super) fn acquire_with(
         path: &Path,
         m: &Model,
         stop: &AtomicBool,
         program: &WorkerProgram,
     ) -> Result<Self, String> {
+        if *program == WorkerProgram::unavailable() {
+            return Err(super::error::WORKER_UNAVAILABLE.into());
+        }
         let guard = loop {
             if stop.load(Ordering::Acquire) {
                 return Err("Stopped".into());

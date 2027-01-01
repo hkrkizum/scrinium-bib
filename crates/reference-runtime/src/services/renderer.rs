@@ -2,7 +2,14 @@
 //! page-local glyph bounds go to the caller.
 
 pub mod queue;
-use super::child::{self, Managed, WorkerProgram};
+use super::{
+    child::{self, Managed, WorkerProgram},
+    semantic::{
+        Inference,
+        jobs::{Change, Execution},
+        pdf,
+    },
+};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -143,6 +150,8 @@ pub enum Failure {
     Locked,
     Damaged,
     Stopped,
+    /// No worker is configured or the selected program failed to launch.
+    Worker,
 }
 
 impl From<io::Error> for Failure {
@@ -439,9 +448,9 @@ impl Session {
             return Err(Failure::TooLarge);
         }
         let deadline = Deadline::new(process.clone())?;
-        let mut command = process.program.command()?;
+        let mut command = process.program.command().map_err(|_| Failure::Worker)?;
         command.arg("--pdf-render-worker");
-        let (child, input, output) = child::spawn(command)?;
+        let (child, input, output) = child::spawn(command).map_err(|_| Failure::Worker)?;
         process.register(child)?;
         let connection = Connection::open(data, len, input, output)?;
         deadline.arm(false)?;
@@ -594,21 +603,77 @@ fn collect_text(
     Ok(pages)
 }
 
-pub fn decode_index(
-    bytes: &[u8],
-    stop: &std::sync::atomic::AtomicBool,
-) -> Result<Vec<String>, crate::services::semantic::pdf::Decode> {
-    use crate::services::semantic::pdf;
-    {
-        extract_pages(bytes, stop).map_err(|error| match error {
-            Failure::Locked => pdf::Decode::Locked,
-            Failure::Stopped => pdf::Decode::Stopped,
-            _ => pdf::Decode::Failed,
-        })
+/// A host-selected native inference worker and PDF decoder. Clones share
+/// coalescing and cancellation within each library. Dropping one never
+/// interrupts a committed update.
+#[derive(Clone)]
+pub struct Indexing(Execution);
+
+impl Default for Indexing {
+    fn default() -> Self {
+        Self(Execution::host(decode_index))
     }
 }
-pub fn schedule_index(path: &std::path::Path, change: crate::services::semantic::jobs::Change) {
-    crate::services::semantic::jobs::enqueue(path, change, decode_index);
+
+impl Indexing {
+    /// Use one trusted executable for both PDF extraction and native inference.
+    pub fn new(program: WorkerProgram) -> Self {
+        Self::with_decoder(program.clone(), move |bytes, stop| {
+            decode_with_program(bytes, stop, program.clone())
+        })
+    }
+
+    /// Supply an independent PDF adapter and a trusted native inference worker.
+    pub fn with_decoder(
+        program: WorkerProgram,
+        decode: impl Fn(&[u8], &AtomicBool) -> Result<Vec<String>, pdf::Decode> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Execution::new(program, Arc::new(decode)))
+    }
+
+    /// Run an interactive operation with the same inference worker.
+    pub fn inference<'a>(&self, path: &'a Path) -> Inference<'a> {
+        self.0.inference(path)
+    }
+
+    /// Extract a verified snapshot with this context's decoder.
+    pub fn decode(&self, bytes: &[u8], stop: &AtomicBool) -> Result<Vec<String>, pdf::Decode> {
+        self.0.decode(bytes, stop)
+    }
+
+    /// Retain this context until all pages of the queued change are complete.
+    pub fn schedule(&self, path: &Path, change: Change) {
+        self.0.enqueue(path, change);
+    }
+
+    /// Stop already queued work in this context for this library only.
+    /// An unfinished batch and its import receipts remain available on restart.
+    pub fn cancel(&self, path: &Path) {
+        self.0.cancel(path);
+    }
+}
+
+fn decode_with_program(
+    bytes: &[u8],
+    stop: &AtomicBool,
+    program: WorkerProgram,
+) -> Result<Vec<String>, pdf::Decode> {
+    extract_with_program(bytes, stop, program).map_err(|error| match error {
+        Failure::Locked => pdf::Decode::Locked,
+        Failure::Stopped => pdf::Decode::Stopped,
+        Failure::Worker => pdf::Decode::Unavailable,
+        _ => pdf::Decode::Failed,
+    })
+}
+
+/// Extract pages using the desktop host's PDF worker.
+pub fn decode_index(bytes: &[u8], stop: &AtomicBool) -> Result<Vec<String>, pdf::Decode> {
+    decode_with_program(bytes, stop, WorkerProgram::default())
+}
+
+/// Queue automatic indexing using the desktop host's worker entry points.
+pub fn schedule_index(path: &Path, change: Change) {
+    Indexing::default().schedule(path, change);
 }
 
 #[cfg(test)]

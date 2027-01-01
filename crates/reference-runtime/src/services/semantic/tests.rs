@@ -683,23 +683,78 @@ fn work_limits_preserve_room_for_writing_and_do_not_change_generation() -> Test 
     Ok(())
 }
 
+fn automatic_pdf_library(path: &Path) -> Result<ReferenceId, Box<dyn std::error::Error>> {
+    use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore, vectors::Cache};
+    let id = seed(path)?[0];
+    let file = path.with_extension("pdf");
+    std::fs::write(&file, b"%PDF-1.7\nbody\n%%EOF")?;
+    SqliteStore::open_existing(path)?.attach(
+        id,
+        file,
+        AttachmentRole::Main,
+        AttachmentMode::External,
+    )?;
+    let mut model = Model::preset(5, path.parent().ok_or("library directory")?)?;
+    model.automatic = true;
+    model.include_pdf = true;
+    Cache::open(path)?.activate(&model.generation()?, &serde_json::to_string(&model)?, &[])?;
+    Ok(id)
+}
+
+#[test]
+fn overlapping_index_jobs_run_their_own_decoder() -> Test {
+    use super::{
+        jobs::{Change, enqueue},
+        pdf::Decode,
+    };
+    use std::{
+        sync::atomic::Ordering,
+        time::{Duration, Instant},
+    };
+    static FIRST: AtomicBool = AtomicBool::new(false);
+    static RELEASE: AtomicBool = AtomicBool::new(false);
+    static SECOND: AtomicBool = AtomicBool::new(false);
+    fn wait(signal: &AtomicBool) -> bool {
+        let start = Instant::now();
+        while !signal.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        signal.load(Ordering::Acquire)
+    }
+    let dir = tempfile::tempdir()?;
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    let first = automatic_pdf_library(&a)?;
+    let second = automatic_pdf_library(&b)?;
+    enqueue(&a, Change::Paper(first), |_, _| {
+        FIRST.store(true, Ordering::Release);
+        wait(&RELEASE);
+        Err(Decode::Stopped)
+    });
+    assert!(wait(&FIRST));
+    enqueue(&b, Change::Paper(second), |_, _| {
+        SECOND.store(true, Ordering::Release);
+        Err(Decode::Stopped)
+    });
+    RELEASE.store(true, Ordering::Release);
+    assert!(wait(&SECOND), "the first decoder took the second job");
+    Ok(())
+}
+
 #[test]
 fn background_coalesces_changes_and_never_activates_a_model() -> Test {
-    use super::jobs::{Change, Pending};
+    use super::jobs::{Change, Execution, Pending};
     let mut queue = Pending::default();
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("lib");
     let ids = seed(&path)?;
+    let execution = Execution::host(|_, _| Err(super::pdf::Decode::Failed));
     for _ in 0..3 {
-        queue.add(&path, Change::Paper(ids[0]));
+        queue.add(&path, Change::Paper(ids[0]), &execution);
     }
     assert_eq!(queue.len(), 1);
     let stop = AtomicBool::new(false);
-    let update = || {
-        super::jobs::update(&path, Change::Paper(ids[0]), &stop, |_, _| {
-            Err(super::pdf::Decode::Failed)
-        })
-    };
+    let update = || super::jobs::update(&path, Change::Paper(ids[0]), &stop, &execution);
     update()?;
     assert!(active(&path)?.is_none());
     if let Some(root) = std::env::var_os("SCRINIUM_TEST_CUSTOM") {
@@ -797,6 +852,23 @@ fn candle_profile_is_pinned_and_separate_from_onnx() -> Test {
     changed = model;
     changed.model_sha256 = onnx.model_sha256;
     assert!(changed.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn unavailable_workers_do_not_probe_python_or_the_current_executable() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let context = super::Inference::new(&path, WorkerProgram::unavailable());
+    let stop = AtomicBool::new(false);
+    for choice in [0, 5, Model::STANDARD] {
+        let model = Model::preset(choice, dir.path())?;
+        assert!(matches!(
+            context.prepare(&model, &ids, false, &stop),
+            Err(super::Failure::Worker)
+        ));
+    }
     Ok(())
 }
 

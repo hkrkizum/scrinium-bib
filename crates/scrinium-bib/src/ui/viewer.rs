@@ -744,7 +744,7 @@ impl PdfFailureText for Failure {
             Self::TooLarge => "pdf-large",
             Self::Locked => "pdf-locked",
             Self::Damaged => "pdf-invalid",
-            Self::Stopped => "pdf-stopped",
+            Self::Stopped | Self::Worker => "pdf-stopped",
         }
     }
 }

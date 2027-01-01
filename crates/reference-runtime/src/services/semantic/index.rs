@@ -326,10 +326,6 @@ pub(super) struct Session<'a, E = super::pool::Lease> {
 }
 
 impl<'a> Session<'a> {
-    pub fn open(path: &'a Path, m: &'a Model, stop: &'a AtomicBool) -> Result<Self, String> {
-        Self::with_factory(path, m, stop, &super::pool::Lease::acquire)
-    }
-
     pub(super) fn selected(&self) -> Result<Option<String>, Failure> {
         Ok(self.cache.active()?)
     }

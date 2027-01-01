@@ -10,6 +10,8 @@ use std::{
 
 pub enum Decode {
     Stopped,
+    /// The host could not launch a PDF worker. Retry the same file later.
+    Unavailable,
     Locked,
     Failed,
 }
@@ -32,7 +34,7 @@ fn index_file(
     src: &PdfSource,
     force: bool,
     stop: &AtomicBool,
-    decode: Decoder,
+    decode: impl Fn(&[u8], &AtomicBool) -> Result<Vec<String>, Decode>,
 ) -> Result<(), Failure> {
     if !needs_refresh(src, force) {
         return Ok(());
@@ -53,6 +55,7 @@ fn index_file(
         Err(Decode::Locked) => (PdfState::Protected, vec![]),
         Err(Decode::Failed) => (PdfState::Failed, vec![]),
         Err(Decode::Stopped) => return Err(Failure::Stopped),
+        Err(Decode::Unavailable) => return Err(Failure::Worker),
     };
     db.index_pdf_while(src, status, &pages, stop)
         .map_err(|_| interrupted(stop))
@@ -64,7 +67,7 @@ pub fn refresh(
     force: bool,
     stop: &AtomicBool,
     mut progress: impl FnMut(usize, usize, &str),
-    decode: Decoder,
+    decode: impl Fn(&[u8], &AtomicBool) -> Result<Vec<String>, Decode>,
 ) -> Result<(), Failure> {
     if stop.load(Ordering::Acquire) {
         return Err(Failure::Stopped);
@@ -83,7 +86,7 @@ pub fn refresh(
         if src.attachment != file {
             return Err(Failure::Stale);
         }
-        index_file(&mut db, &src, force, stop, decode)?;
+        index_file(&mut db, &src, force, stop, &decode)?;
     }
     Ok(())
 }
@@ -95,7 +98,7 @@ pub fn refresher<'a>(
     force: bool,
     stop: &'a AtomicBool,
     mut progress: impl FnMut(usize, usize, &str) + 'a,
-    decode: Decoder,
+    decode: impl Fn(&[u8], &AtomicBool) -> Result<Vec<String>, Decode> + 'a,
 ) -> impl FnMut(usize, usize, &PdfSource) -> Result<bool, Failure> + 'a {
     let mut writer = None;
     move |i, n, source| {
@@ -110,7 +113,7 @@ pub fn refresher<'a>(
             Some(db) => db,
             None => writer.insert(SqliteStore::open_existing(path)?),
         };
-        index_file(db, source, force, stop, decode)?;
+        index_file(db, source, force, stop, &decode)?;
         Ok(true)
     }
 }
@@ -125,7 +128,7 @@ pub fn literal_with_refresh(
     limit: usize,
     stop: &AtomicBool,
     progress: impl FnMut(usize, usize, &str),
-    decode: Decoder,
+    decode: impl Fn(&[u8], &AtomicBool) -> Result<Vec<String>, Decode>,
 ) -> Result<PdfMatches, Failure> {
     if stop.load(Ordering::Acquire) {
         return Err(Failure::Stopped);
