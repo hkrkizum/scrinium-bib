@@ -17,12 +17,17 @@ unreachable = "forbid"
 unwrap_used = "forbid"
 
 [dependencies]
+ab_glyph_rasterizer = "0.1"
+flate2 = "1"
 hayro = "=0.10.0"
+pdf-writer = "0.15"
 pdfium-render = { default-features = false, features = [
   "pdfium_8179",
   "thread_safe",
 ], version = "=0.9.8" }
 serde_json = { features = ["float_roundtrip"], version = "1" }
+subsetter = { default-features = false, version = "0.2" }
+ttf-parser = "0.25"
 unicase = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
