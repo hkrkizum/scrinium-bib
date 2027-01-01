@@ -23,6 +23,7 @@ from time import perf_counter, sleep
 from unittest.mock import patch
 
 from bench_word_preview import memory
+from performance.metrics import retention
 from test_library_e2e import Desktop, output, private_display, running, xdo
 from test_odt_drafts import odt, publish
 from test_word_drafts import exercise_drafts, write_draft
@@ -49,29 +50,6 @@ def anonymous_memory(pid):
 
 def anon_mib(pid):
     return anonymous_memory(pid)["total_mib"]
-
-
-def retention(samples, children):
-    """Describe RSS after warmup. A growth pattern alone cannot prove a leak."""
-    report = {"pattern": "insufficient", "children_after_close": any(children)}
-    if len(samples) < 16 or None in samples:
-        return report
-    # Ignore the first quarter: only the initial opening exercises zoom and saves.
-    n = len(samples)
-    blocks = [median(samples[n * i // 4 : n * (i + 1) // 4]) for i in range(1, 4)]
-    drift = blocks[-1] - blocks[0]
-    if max(blocks) - min(blocks) <= 2:
-        pattern = "stable"
-    elif blocks[0] < blocks[1] < blocks[2]:
-        pattern = "growing"
-    else:
-        pattern = "variable"
-    return {
-        **report,
-        "pattern": pattern,
-        "post_warmup_medians_mib": [round(x, 2) for x in blocks],
-        "tail_drift_mib": round(drift, 2),
-    }
 
 
 def sample(path, count, revised):
