@@ -3,6 +3,8 @@
 use crate::{driver::Desktop, environment::Result, fixtures::read_db};
 use rusqlite::{Connection, MAIN_DB, backup::NO_PROGRESS};
 use std::{fs, path::PathBuf};
+mod analysis;
+pub use analysis::analysis;
 mod extraction;
 mod screening;
 pub use extraction::extraction;
