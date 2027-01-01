@@ -1,0 +1,37 @@
+use std/assert
+use ../../experiments/db51/run.nu prepare-db
+use ../../experiments/pdf51/run.nu prepare-pdf
+
+def verify [work: path, root: path]: nothing -> nothing {
+    cd $work
+    let db = $work | path join db
+    let pdf = $work | path join pdf
+    prepare-db $db
+    prepare-pdf $pdf
+    assert equal (open db/Cargo.toml).package.name research-db
+    assert equal (open --raw db/src/main.rs) (open --raw ($root | path join experiments/db51/probe.rs.in))
+    assert equal (open --raw pdf/src/probe.rs) (open --raw ($root | path join experiments/pdf51/probe.rs.in))
+    assert equal (open --raw pdf/Cargo.lock) (open --raw ($root | path join crates/reference-pdf/Cargo.lock))
+    assert ('include!("probe.rs");' in (open --raw pdf/src/tests.rs))
+    for template in (glob ($root | path join 'experiments/*/probe.rs.in')) {
+        rustfmt --edition 2024 --emit stdout $template | ignore
+    }
+    let domain = $root | path join crates/reference-domain/src/lib.rs
+    let atlas = $root | path join experiments/atlas57/probe.rs.in
+    rustc --edition=2024 --crate-name reference_domain --crate-type rlib -Funsafe_code $domain
+    rustc --edition=2024 --crate-name atlas -Funsafe_code $atlas --extern reference_domain=libreference_domain.rlib -o atlas
+    let empty = "" | ^./atlas | complete
+    assert ($empty.exit_code != 0) "Atlas should reject an incomplete sample"
+}
+
+def main []: nothing -> nothing {
+    let work = mktemp --directory
+    try {
+        verify $work ($env.FILE_PWD | path dirname --num-levels 2)
+    } catch {|err|
+        rm --recursive --force $work
+        error make --unspanned $err.msg
+    }
+    rm --recursive --force $work
+    print "Experiment templates: generated DB and PDF inputs, parsed Rust sources and checked Atlas rejection."
+}

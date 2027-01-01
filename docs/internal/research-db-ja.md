@@ -62,12 +62,12 @@ DuckDB の保存サイズは小さかった。ただし，整数値の座標や�
 
 ## 再現
 
-Linux x86_64 の開発環境で Rust，Python 3 と [DuckDB 2.0.1](https://github.com/duckdb/duckdb/releases/tag/v2.0.1) の共有ライブラリを用意する。今回使った `libduckdb.so` の SHA-256 は `8c21ed8e6016bda56658332f00cc3c36c9fe37950a18ce5fd25d963d848e2b8b`。[実行スクリプト](../../experiments/db51/run.py)は一時ディレクトリに独立した Cargo プロジェクトを作成し，テストの成功後に計測する。直接依存は固定し，推移的依存は実行時に解決する。初回は Cargo の依存取得が必要になる。
+Linux x86_64 の開発環境で Rust，Nushell と [DuckDB 2.0.1](https://github.com/duckdb/duckdb/releases/tag/v2.0.1) の共有ライブラリを用意する。今回使った `libduckdb.so` の SHA-256 は `8c21ed8e6016bda56658332f00cc3c36c9fe37950a18ce5fd25d963d848e2b8b`。[実行スクリプト](../../experiments/db51/run.nu)は一時ディレクトリに独立した Cargo プロジェクトを作成し，テストの成功後に計測する。直接依存は固定し，推移的依存は実行時に解決する。初回は Cargo の依存取得が必要になる。
 
 ```bash
 export DUCKDB_LIB_DIR=/absolute/path/to/duckdb
 export LD_LIBRARY_PATH="$DUCKDB_LIB_DIR:$(dirname "$(g++ -print-file-name=libstdc++.so.6)")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-python3 -B experiments/db51/run.py > db51.csv
+nu --no-config-file experiments/db51/run.nu > db51.csv
 ```
 
 出力の `all` は全体，`rank` は絞り込み後の上位検索，`phrase` はページ検索，`groups` は年別集計を表す。`load` は生成から DB を閉じるまで，`open` は接続と初期設定の時間。登録時の DuckDB では配列への変換用に一時文字列表を経由する。登録時間を実運用の取込速度には換算できない。

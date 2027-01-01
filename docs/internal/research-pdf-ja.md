@@ -54,9 +54,9 @@ Linux x86-64，AMD EPYC 9V74，CPU 上限 4 コア相当，メモリ上限 16 Gi
 
 ## 再現方法
 
-リポジトリのルートでデスクトップ用開発環境を使う。[計測スクリプト](../../experiments/pdf51/run.py)は一時ディレクトリに PDF クレートとロックファイルを複製して試験を追加する。配布版の構成は変わらない。
+リポジトリのルートでデスクトップ用開発環境を使う。[計測スクリプト](../../experiments/pdf51/run.nu)は一時ディレクトリに PDF クレートとロックファイルを複製して試験を追加する。配布版の構成は変わらない。
 
 ```sh
 cargo nextest run --locked --manifest-path crates/reference-pdf/Cargo.toml
-python3 -B experiments/pdf51/run.py
+nu --no-config-file experiments/pdf51/run.nu
 ```
