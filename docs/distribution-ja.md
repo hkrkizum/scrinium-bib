@@ -157,7 +157,7 @@ mise run dist:linux
 
 ### 実行ファイル単体で検査する
 
-Linux ではパッケージ作成時に，Windows では Actions の Windows ランナーで[配布物の検査](../tests/test_distribution.py)を実行します。検査に Word や LibreOffice は不要です。
+Linux ではパッケージ作成時に，Windows では Actions の Windows ランナーで[配布物の検査](../crates/scrinium-e2e/src/distribution/mod.rs)を実行します。検査に Word や LibreOffice は不要です。
 
 - PDF の全体表示，拡大表示，文字抽出，選択範囲，改行をまたぐ検索を検査します。
 - DOCX と ODT からページと PDF を生成し，リリース版に開発用の文書検査コマンドや旧アドインの機能が残っていないことを確認します。
@@ -166,16 +166,15 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 展開済みの配布候補を再検査するには，配布候補と同じコミットのリポジトリで，実行ファイルが 1 個だけ入ったフォルダーを指定します。たとえば，リポジトリ直下の `package` に実行ファイルを置いた場合は次のコマンドです。各 OS でその OS 用の実行ファイルを使ってください。
 
-| 環境 | リポジトリのルートで実行するコマンド |
-| --- | --- |
-| Linux | `python3 -B tests/test_distribution.py package` |
-| Windows | `python -B tests/test_distribution.py package` |
+```sh
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- distribution bundle package
+```
 
-`--attribution-only` は CSL の権利表示だけを確認するオプションです。配布候補の検査では付けずに実行し，DOCX・ODT と PDF の検査まで完了したことを確認します。
+CSL の権利表示だけを確認する場合は，末尾の `bundle package` を `attribution crates/reference-citation/assets` に置き換えます。配布候補の検証では `bundle` を使い，DOCX・ODT と PDF の検査まで完了したことを確認します。
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)の Full では，Ubuntu 24.04 で [画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する) を含む `qa:full` と，Quarto・RTen を検証する `qa:external` を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。[インストール試験](../tests/test_windows_installer.py)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
+[Build ワークフロー](../.github/workflows/build.yml)の Full では，Ubuntu 24.04 で [画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する) を含む `qa:full` と，Quarto・RTen を検証する `qa:external` を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../crates/scrinium-e2e/src/distribution/linux.rs)します。Windows 版は `windows-2025` で検査します。[インストール試験](../crates/scrinium-e2e/src/distribution/installer.rs)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
 
 | 実行のきっかけ | コードと画面の検査 | 配布物の作成と検査 | GitHub Releases で公開 |
 | --- | --- | --- | --- |

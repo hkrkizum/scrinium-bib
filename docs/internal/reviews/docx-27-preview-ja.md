@@ -19,7 +19,7 @@
 | 03 | [表示と文献参照](../../../crates/scrinium-bib/src/ui/word_panel/live.rs) | 本文と文献表を段落単位で仮想化する。入力をエスケープし，アプリが付けたリンクだけを処理する。選択した文献と PDF は執筆先とライブラリを再照合して開く。 |
 | 04 | [保存の検知](../../../crates/scrinium-bib/src/ui/word_panel/watch.rs) | 親ディレクトリを監視し，ファイルの置き換えにも追従する。最後の通知から 250 ミリ秒待つ。約 2 秒間隔で原稿，執筆先，書誌，スタイル一覧も確認する。 |
 | 05 | [ページと PDF](../../../crates/reference-runtime/src/services/word_pages.rs) | 同じ実行ファイルの子プロセスで，端末のフォントを使って組版する。ページは直接描画し，PDF への書き出しは利用者が指示したときに行う。 |
-| 06 | [デスクトップ試験](../../../tests/test_word_drafts.py)と[配布試験](../../../tests/test_distribution.py) | 整形後の DOCX を独立して解析し，PDF は Hayro で本文と文献表を読み直す。単体の実行ファイルから両方の描画モードを起動し，壊れた入力を拒否することも確認する。 |
+| 06 | [デスクトップ試験](../../../crates/scrinium-e2e/src/documents/manuscripts.rs)と[配布試験](../../../crates/scrinium-e2e/src/distribution/mod.rs) | 整形後の DOCX を独立して解析し，PDF は Hayro で本文と文献表を読み直す。単体の実行ファイルから両方の描画モードを起動し，壊れた入力を拒否することも確認する。 |
 
 ### Word の横に並べるプレビュー
 

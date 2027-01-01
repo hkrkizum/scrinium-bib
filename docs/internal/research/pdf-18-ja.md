@@ -38,4 +38,4 @@ mise run library:build
 python3 -B crates/pdf-compare/check_viewer.py crates/scrinium-bib/target/debug/scrinium-bib target/pdf-compare/in
 ```
 
-配布時は [GitHub Actions](../../../.github/workflows/build.yml) が各 OS で [単独起動の試験](../../../tests/test_distribution.py)を実行する。試験には外部資料を必要としない。Linux の GUI では `mise run library:e2e` が「OSSライセンス」でフォントの権利表示を検索し，コピーできることも確認する。
+配布時は [GitHub Actions](../../../.github/workflows/build.yml) が各 OS で [単独起動の試験](../../../crates/scrinium-e2e/src/distribution/mod.rs)を実行する。試験には外部資料を必要としない。Linux の GUI では `mise run library:e2e` が「OSSライセンス」でフォントの権利表示を検索し，コピーできることも確認する。

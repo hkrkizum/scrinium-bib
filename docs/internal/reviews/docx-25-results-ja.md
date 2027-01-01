@@ -10,7 +10,7 @@
 
 [調査対象](../research/docx-25-research-ja.md)のうち，WordCraft 0.22.0 が使う [craft-docx](https://github.com/storytold/craft-libs/tree/c09cc994ba803972cbf7ae7f0c911035a6f43ce4/crates/docx) を Linux x86-64 でビルドした。比較対象は Scrinium Bib v0.8.0 の `reference-word-docx`。前者は `read` と `write` で文書モデルを介して再構成し，後者は `Document::open` と `word_standard_copy` で所有関係を検証して各部品を複製する。どちらも引用を変更しない場合の比較である。
 
-[既存の試験用原稿](../../../tests/test_word_documents.py)に，書式で分割した仮引用を含む日英混在の段落と，埋め込み PNG を加えた。引用フィールドは A，B，A，A と B のグループの計 4 箇所。文献一覧は 1 箇所で，2 件の書誌にはそれぞれ `b:Comments` に Scrinium の識別情報が入っている。実在の原稿や個人のライブラリは使っていない。
+[既存の試験用原稿](../../../crates/scrinium-e2e/src/documents/manuscripts.rs)に，書式で分割した仮引用を含む日英混在の段落と，埋め込み PNG を加えた。引用フィールドは A，B，A，A と B のグループの計 4 箇所。文献一覧は 1 箇所で，2 件の書誌にはそれぞれ `b:Comments` に Scrinium の識別情報が入っている。実在の原稿や個人のライブラリは使っていない。
 
 [比較プログラム](../../../crates/docx-compare/compare.py)は各出力を独立に展開し，段落の表示文字列，フィールド命令，資料タグと表題，タグと識別情報，図の数と画像データを入力と照合する。さらに Scrinium でも再度開いて Word 標準版を作成できるか検査する。識別情報だけが落ちた例と，表題だけが変化した例を検出する[単体テスト](../../../crates/docx-compare/test_compare.py)を用意した。
 

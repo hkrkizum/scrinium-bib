@@ -49,7 +49,7 @@ DOCX の出力先に既存のファイルは指定できない。出力先と同
 
 - [文書順の再計算と復旧](../../../crates/reference-word-docx/tests/review.rs)を含む DOCX の 12 件が合格。架空の同年論文を NLM と APA で再計算し，番号，同年の枝番，文献の順序，保存した公開書誌の再読込を確認した。
 - COM アダプターの移植可能な 48 件が合格。中断後にカーソルが移動した場合の再確認と，ロック済みフィールドから PDF を参照する際の変更拒否を含む。Windows 向け Clippy も合格。Windows 上の Office を使わない [COM 試験](https://github.com/hkrkizum/scrinium-bib/actions/runs/52095624404)も通過した。
-- [デスクトップの試験](../../../tests/test_word_documents.py)でヘッダーから原稿を読み，3 箇所の引用と文献 2 件を比較した。投稿用の表示と BibTeX の件数も確認した。
+- [デスクトップの試験](../../../crates/scrinium-e2e/src/documents/manuscripts.rs)でヘッダーから原稿を読み，3 箇所の引用と文献 2 件を比較した。投稿用の表示と BibTeX の件数も確認した。
 - Word 標準 DOCX（WORD-07）は，単独・複数引用の合成原稿と出力を開き，全ての部品の名前と展開後の内容が一致することを確認した。EndNote・Zotero 形式の引用を含む合成原稿では出力を拒否した。全例で元ファイルは変化しなかった。
 - Windows x64 向けの `mise run word:desktop` で，実行ファイルに今回ビルドした DLL が 1 個含まれることを確認した。試験時間の短縮用に `CARGO_PROFILE_WORD_PREVIEW_OPT_LEVEL=0` と `CARGO_PROFILE_WORD_PREVIEW_STRIP=symbols` を指定した。DLL は最適化済みで 2,634,797 バイト。試験版 EXE の容量と性能は正式配布の評価には用いない。
 

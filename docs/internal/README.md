@@ -4,6 +4,10 @@
 
 [見本・実験・文書の移行記録](reviews/documentation-77-ja.md) · [比較実験の再現手順](../../experiments/README.md)
 
+## QA の移行と検証
+
+[旧実行経路と検査台帳](research/qa-inventory-ja.md) · [文献登録の比較試験](research/qa-parity-ja.md) · [移行前の Build の所要時間](research/qa-timing-ja.md)
+
 ## 画面に依存しないサービスと保存の境界
 
 [今回のレビューと判断](reviews/headless-75-ja.md) · [画面ごとの処理](reviews/gui-boundaries-75-ja.md) · [保存側の判断と制約](reviews/storage-boundaries-75-ja.md) · [サービスごとの依存先と差し替え](plans/injection-75-ja.md)

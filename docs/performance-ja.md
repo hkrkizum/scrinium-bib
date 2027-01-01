@@ -6,6 +6,8 @@ Scrinium Bib の検索が遅いときや，画面を閉じてもメモリが戻�
 
 [GitHub Actions の Performance](https://github.com/hkrkizum/scrinium-bib/actions/workflows/performance.yml) から対象の実行を開き，Summary でケース別の結果を確認してください。変更前後を比較するときは，ブランチ，コミット，測定条件，試験の種類を合わせます。実行が省略されたケースは合格件数に入りません。
 
+計測版（`measurement_version`）は，従来の Python ドライバーによる v1 と Rust ドライバーによる v2 を分けて記録します。版が違う結果は同じ系列で比較せず，v2 の基準値には v2 の実行だけを使ってください。
+
 | 知りたいこと | 確認する試験 | 着目する点 |
 |---|---|---|
 | 文献をすぐに探せるか | Q01・Q02 | 初回検索と繰り返し検索を分ける。10 万件のスクロールでは表示する行の正しさも確認する |

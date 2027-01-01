@@ -5,7 +5,7 @@
 ## 再現条件
 
 - 製品は `7e33e02` のデスクトップ版。SHA-256 は `a58b9aec918eb2500c2ac82b1e3595d4d83719abbfa2e887c5fa6a738f1da1b4`。Linux の Nix desktop，AMD EPYC 9V74，CPU 上限 4，メモリ上限 16 GiB。Cargo の dev プロファイルでデバッグ情報と増分ビルドを無効化した。
-- 比較器を含むコミット `8f4b691` の `mise run qa:e2e:parity` で再現できる。今回は同じバイナリを明示するため `nu --no-config-file scripts/qa/parity.nu <製品> <試験ドライバーのディレクトリ>` を直接実行。試行ごとに専用 HOME，設定，SQLite，Xvfb，dwm を準備した。1602 × 911 × 24，Nix の共通フォントとソフトウェア描画，描画スレッド 2，ImageMagick 1。xdotool のキー間隔 70 ms，文字間隔 30 ms。状態待ちは 100 ms 間隔で原則 25 秒，通常終了は 15 秒まで。
+- 旧版との比較を再実行するには，[コミット `d7480e1`](https://github.com/hkrkizum/scrinium-bib/commit/d7480e1413cc4a0f77dc8b25bc0bccc12fac62956301850647ae01c2f6966ebd) の作業ツリーで `mise run qa:e2e:parity` を実行する。今回は同じバイナリを明示するため `nu --no-config-file scripts/qa/parity.nu <製品> <試験ドライバーのディレクトリ>` を直接実行。試行ごとに専用 HOME，設定，SQLite，Xvfb，dwm を準備した。1602 × 911 × 24，Nix の共通フォントとソフトウェア描画，描画スレッド 2，ImageMagick 1。xdotool のキー間隔 70 ms，文字間隔 30 ms。状態待ちは 100 ms 間隔で原則 25 秒，通常終了は 15 秒まで。
 - 旧版と同じ画面で alpine / ridge と boreal / forest を順に入力した。各タイトルが 1 件で入力キーが一致し，16 バイトの識別子から独立に計算した公開 ID が異なることを確認。通常終了後に同じ DB を開き直し，保存値を再検査してからタイトルごとに検索した。コピー前に番兵値を置き，2 件とも先頭の行から期待した公開 ID が取れることを確認した。
 - 奇数組は Python から，偶数組は Rust から直列実行。時間は新規プロファイルの準備から終了回収までの経過時間。ビルドは別。Linux の `/proc` を 20 ms 間隔で観測。CPU はプロセスごとの最終観測値の合計で，単位は 1/100 秒。RSS は各プロセスの VmHWM の最大値で KiB。ドライバーと製品を区別し，X サーバーや画面操作コマンドは集計外。短命プロセスの取りこぼしや観測負荷がある。終了値の厳密な会計には用いない。
 

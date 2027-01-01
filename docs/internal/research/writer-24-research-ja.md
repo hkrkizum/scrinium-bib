@@ -2,7 +2,7 @@
 
 ## 目的
 
-Word をインストールできない Linux 上で，空の文書に繰り返し引用を挿入し，文献一覧を更新して再起動後の内容まで自動判定できるか調べた。比較対象は [Word COM の検証](../reviews/word-21-results-ja.md)と[合成 DOCX](../../../tests/test_word_documents.py)である。
+Word をインストールできない Linux 上で，空の文書に繰り返し引用を挿入し，文献一覧を更新して再起動後の内容まで自動判定できるか調べた。比較対象は [Word COM の検証](../reviews/word-21-results-ja.md)と[合成 DOCX](../../../crates/scrinium-e2e/src/documents/manuscripts.rs)である。
 
 ## Writer 標準の引用で実測した結果
 

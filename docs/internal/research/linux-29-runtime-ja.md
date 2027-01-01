@@ -28,7 +28,7 @@ XCB が使う Xau と Xdmcp などの間接依存，画面表示用の X11 ま�
 
 [Build](../../../.github/workflows/build.yml) ではプルリクエスト，main，リリースタグで実際の Linux アーカイブを検証する。Ubuntu 22.04 と 24.04 のコンテナをビルド環境から分離し，Xvfb と Mesa のソフトウェア描画を使う。
 
-- チェックサム照合後に展開し，[起動試験](../../../tests/test_linux_startup.py)で `libxkbcommon-x11.so.0` が環境に存在しないこと，起動時の依存に XKB や未解決の項目がないことを確認する。
+- チェックサム照合後に展開し，[起動試験](../../../crates/scrinium-e2e/src/distribution/linux.rs)で `libxkbcommon-x11.so.0` が環境に存在しないこと，起動時の依存に XKB や未解決の項目がないことを確認する。
 - 新しいホームディレクトリで引数なしで起動し，対象プロセスの「ライブラリを選択」が実際に表示されるまで待つ。Esc を送って終了コード 0 を確認する。タイムアウトや異常終了は失敗とする。両環境の成功を公開条件に含める。
 
 配布前の監査で [RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html) と [RUSTSEC-2026-0741](https://rustsec.org/advisories/RUSTSEC-2026-0741.html) を検出した。zbus 5.19.2・6.11.0 と zvariant 5.15.2 に更新し，上流が修正した zbus 5 系の暫定パッチとその検査例外を削除した。

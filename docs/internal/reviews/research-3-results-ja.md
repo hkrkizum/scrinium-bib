@@ -80,8 +80,8 @@ cargo nextest run --locked -p reference-storage --test review --test migration -
 
 AT-04 の合成データで Linux 版を起動し，[研究全体の集計画面](../../images/research-prisma.png)とクリップボードの TSV を上の表と照合した。自動試験では少数の文献に絞り，Xvfb 上で次の操作を再現する。
 
-- [選別と検索記録](../../../tests/test_review_e2e.py)では，理由のない全文除外が保存されないことを確認する。未入手から採用に変更し，重複の内訳から判定画面を開いて研究 ID を読み戻す。集計表と SVG を取得し，表の件数と図の XML を検査する。実行後に検索欄を編集しても，履歴には実行時の検索式を残す。
-- [測定と評価](../../../tests/test_appraisal_e2e.py)では，測定値 0 の保存，12 への修正，評価の追加，測定値の削除を順番に行う。最後に同じ報告の評価が変わっていないことを確かめる。
+- [選別と検索記録](../../../crates/scrinium-e2e/src/pages/research/review.rs)では，理由のない全文除外が保存されないことを確認する。未入手から採用に変更し，重複の内訳から判定画面を開いて研究 ID を読み戻す。集計表と SVG を取得し，表の件数と図の XML を検査する。実行後に検索欄を編集しても，履歴には実行時の検索式を残す。
+- [測定と評価](../../../crates/scrinium-e2e/src/pages/research/screening.rs)では，測定値 0 の保存，12 への修正，評価の追加，測定値の削除を順番に行う。最後に同じ報告の評価が変わっていないことを確かめる。
 
 ```nu
 mise run library:check

@@ -177,7 +177,7 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [ルートの Mille 設定](../mille.toml)はクレート間の依存先を，各クレートの `crates/<クレート名>/mille.toml` は `src/` 内の依存先を定めます。新しい Rust ファイルは，各設定の対象範囲で一つの層だけに割り当ててください。相互参照が必要に見えたら，両者が使う型や規則を独立させるか，呼び出し側から必要な値や判定関数を渡せるかを検討します。
 
-`mise run QA` で Mille の許可関係とファイルの割り当てを確認します。`mise run QA-full` に含まれる `mise run architecture:check` では，全クレートを対象とする cargo-bylaw の参照解析と [syn を使う構文検査](../crates/scrinium-bib/tests/architecture.rs)も行います。
+`mise run qa:fast` で Mille の許可関係とファイルの割り当てを確認します。`mise run qa:full` に含まれる `mise run architecture:check` では，全クレートを対象とする cargo-bylaw の参照解析と [syn を使う構文検査](../crates/scrinium-bib/tests/architecture.rs)も行います。
 
 研究画面は，[Mille](../crates/scrinium-bib/mille.toml) で画面制御，集計，表，ギャラリーの依存先を分けています。表とギャラリーの共通処理は [projection](../crates/scrinium-bib/src/ui/research/projection.rs) に，切替は [browse](../crates/scrinium-bib/src/ui/research/browse.rs) に置きます。[cargo-bylaw](../bylaw-desktop.toml) は研究画面から保存層への依存と，表，ギャラリー，分析画面をまたぐ循環を調べます。構文検査では研究画面の下位モジュール間の参照も調べます。
 

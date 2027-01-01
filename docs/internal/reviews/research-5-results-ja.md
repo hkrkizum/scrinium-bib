@@ -51,7 +51,7 @@
 Linux x86_64 の開発環境で，本番のライブラリから独立した一時 DB を使った。
 
 - [移行試験](../../../crates/reference-storage/tests/migration.rs)でスキーマ 15 の保存ビューと退避 DB を照合した。[テーマの試験](../../../crates/reference-storage/tests/worksheet.rs)では，競合した文献が途中にあっても，先に処理した文献の値や新規項目が残らないことを確認した。
-- [画面の試験](../../../tests/test_analysis_e2e.py)では，Xvfb 上で開いた 3 報の研究を使う。PDF のある報告で縮小画像を確認し，引用の向き，共通の著者，座標，重複候補の二つの固定 ID，未判定だけの順位をコピー結果で照合する。テーマを命名した段階で画面を開く前の DB と比較し，保存を押したときだけ指定の 1 報にテキストが増えることを調べる。
+- [画面の試験](../../../crates/scrinium-e2e/src/pages/research/analysis.rs)では，Xvfb 上で開いた 3 報の研究を使う。PDF のある報告で縮小画像を確認し，引用の向き，共通の著者，座標，重複候補の二つの固定 ID，未判定だけの順位をコピー結果で照合する。テーマを命名した段階で画面を開く前の DB と比較し，保存を押したときだけ指定の 1 報にテキストが増えることを調べる。
 - 集計やコピーの前後で，一次判定，全文判定，抽出した値，引用 ID，表題とごみ箱を比較した。画面の手動確認でも，対象者数 120 と国名の Japan を維持したまま，別の報告の新規項目に Habitat が保存された。
 - `mise run QA-full` は本体 649 件とデスクトップのモデル・構造検査 25 件，Mille と cargo-bylaw を含めて合格した。`mise run compare:check` も通過した。
 - `mise run library:check` では PDF 23 件とデスクトップ 649 件が通過した。依存監査の保守終了警告は `paste`，`unsafe-libyaml`，`ttf-parser`，`zvariant`，`zbus_names`，`zvariant_derive`，`chrono` の 7 件。段階 5 で依存の追加やバージョンの変更は行っていない。

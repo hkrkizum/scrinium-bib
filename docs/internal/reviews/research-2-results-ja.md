@@ -17,7 +17,7 @@
 
 ## 受入試験
 
-[画面試験](../../../tests/test_extraction_e2e.py)は，Linux の独立した X11 デスクトップと試験用ライブラリを使う。CI では外部の論文やモデルを取得しない。
+[画面試験](../../../crates/scrinium-e2e/src/pages/research/extraction.rs)は，Linux の独立した X11 デスクトップと試験用ライブラリを使う。CI では外部の論文やモデルを取得しない。
 
 | 対象 | 操作と確認結果 |
 | --- | --- |
@@ -54,7 +54,7 @@
 
 ### 回帰試験
 
-Linux で `mise run QA-full`，`mise run compare:check`，`mise run library:check`，`mise run library:e2e` を実行した。本体 609 件，PDF 23 件，デスクトップ 608 件が成功した。2 並列の画面試験は 278.95 秒で失敗 0 件。配布用の [PDF ワーカー試験](../../../tests/test_distribution.py)も開発版の実行ファイルで確認した。依存ライブラリの保守終了警告が 7 件残る。
+Linux で `mise run QA-full`，`mise run compare:check`，`mise run library:check`，`mise run library:e2e` を実行した。本体 609 件，PDF 23 件，デスクトップ 608 件が成功した。2 並列の画面試験は 278.95 秒で失敗 0 件。配布用の [PDF ワーカー試験](../../../crates/scrinium-e2e/src/distribution/mod.rs)も開発版の実行ファイルで確認した。依存ライブラリの保守終了警告が 7 件残る。
 
 ## 対象外と今後の確認
 

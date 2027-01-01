@@ -8,7 +8,8 @@ Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で�
 
 | 目的 | Nix のシェル | 主なコマンド |
 | --- | --- | --- |
-| 本体のテスト，依存方向の検査と監査 | `default` または `desktop` | `mise run QA-full` |
+| コミット前の検査，文書の変更 | `default` または `desktop` | `mise run qa:fast` |
+| 本体のテスト，画面試験，短時間の性能試験と監査 | `desktop` | `mise run qa:full` |
 | 画面を使わずに文献や研究の操作を試す | `default` または `desktop` | `cargo nextest run --locked -p reference-services --test public` |
 | ローカルのサービスと推論の検査 | `default` または `desktop` | `mise run runtime:check` |
 | 全ワークスペースの Clippy 検査 | `desktop` | `mise run lint:rust` |
@@ -79,16 +80,13 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 [開発規約](../AGENTS.md) に沿って作業ブランチを作成し，先に失敗するテストか再現手順を用意します。テストデータには架空の文献を使ってください。
 
-**`QA-full` は本体の検査と監査に加え，`runtime:check` でローカルのサービスと推論を，`architecture:check` で依存方向を検査します。** [GitHub Actions の Build](../.github/workflows/build.yml) で全検査を選んだときの checks ジョブを再現するには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
+**`mise run qa:full` で共通の検査をまとめて実行できます。** 単体・結合試験，依存方向の検査，比較ツール，画面操作，Pandoc の出力，依存監査，短時間の性能試験を含みます。デスクトップ用シェルで実行してください。[Build ワークフロー](../.github/workflows/build.yml)の Full では，さらに外部資産を使う `qa:external` と各 OS の配布物の検証を行います。
 
 ```sh
-mise run QA-full
-mise run compare:check
-mise run library:check
-mise run library:e2e
+mise run qa:full
 ```
 
-文書だけを変更したときは `mise run QA` で表記や書式を確認できます。Quarto CLI による[実際の出力試験](#quarto-で文献の対応を確認する)や，LibreOffice による[原稿の再読込](#原稿ファイルを検証する)は個別に実行します。
+文書だけを変更したときは `mise run qa:fast` で表記や書式を確認できます。Quarto CLI による[実際の出力試験](#quarto-で文献の対応を確認する)や，LibreOffice による[原稿の再読込](#原稿ファイルを検証する)は個別に実行します。
 
 ### GitHub Actions の検査範囲
 
@@ -125,7 +123,7 @@ Build が保存するのは `main` の更新時とブランチの手動実行時
 `mise run setup:hooks` は，このリポジトリの Git フック用ディレクトリに [`prepare-commit-msg`](../scripts/git-hooks/prepare-commit-msg) をコピーします。クローンしたときとフックを更新したときに実行してください。`core.hooksPath` が設定済みの場合や，同名の独自フックがある場合は上書きせず停止します。
 
 - フックは `main` への直接コミットを拒否します。ローカルでマージコミットを作成する場合は例外です。
-- 通常のコミットとマージコミットの作成前に，未ステージの変更を含む作業ツリーで `mise run QA` を実行します。検査に失敗したら修正してから再度コミットしてください。
+- 通常のコミットとマージコミットの作成前に，未ステージの変更を含む作業ツリーで `mise run qa:fast` を実行します。検査に失敗したら修正してから再度コミットしてください。
 - `prepare-commit-msg` は `--no-verify` 指定時にも動作します。リモートの `main` への直接 push は GitHub のブランチ保護で禁止しています。
 
 ### プルリクエストを作成する
@@ -138,7 +136,7 @@ mise run PR
 
 1. 作成元を検索して選びます。ローカルとリモートで内容が異なる場合は `topic` と `origin/topic` を区別します。`main` は作成元に選べません。
 2. マージ先を選びます。先頭は `origin` の `main` です。新規コミットがない場合や，同じ組み合わせの PR が開いている場合はここで終了します。
-3. [作成タスク](../scripts/dev/create_pr.nu)が選択したコミットを一時作業ツリーに展開し，そのブランチの `mise run QA-full` を実行します。未コミットの変更は検査や提出の対象外です。リモート版を選んだ場合は，そのコードをローカルで実行してよいか確認します。信頼できるブランチを選んでください。
+3. [作成タスク](../scripts/dev/create_pr.nu)が選択したコミットを一時作業ツリーに展開し，マージ先との共通祖先からの全差分が文書だけなら `mise run qa:fast`，それ以外や比較できない場合は `mise run qa:full` を実行します。未コミットの変更は検査や提出の対象外です。リモート版を選んだ場合は，そのコードをローカルで実行してよいか確認します。信頼できるブランチを選んでください。
 4. コミット履歴から生成した下書きを確認します。Enter または `y` で Git のエディターを開き，1 行目にタイトル，次の行から本文を記入してください。`n` で編集を省略できます。
 5. 最後の確認で `y` を入力すると，必要な場合だけ作成元のコミットを push し，PR の URL を表示します。Enter で取り消せます。検査中にリモートのブランチが更新された場合は，差分を確認してから再実行してください。
 
@@ -150,9 +148,9 @@ mise run PR
 
 | ワークスペース | 役割 | 主な検査 |
 | --- | --- | --- |
-| [ルート](../Cargo.toml) | 文献管理，共通サービス，開発用 CLI | `mise run test`。`QA-full` にも含みます |
-| [reference-runtime](../crates/reference-runtime/Cargo.toml) | 端末の設定，SQLite，HTTP，描画や推論を使うサービス | `mise run runtime:check`。`QA-full` にも含みます |
-| [reference-inference](../crates/reference-inference/Cargo.toml) | 推論の応答検証と RTen・Candle の実装 | `mise run runtime:check`。`QA-full` にも含みます |
+| [ルート](../Cargo.toml) | 文献管理，共通サービス，開発用 CLI | `mise run test`。`qa:full` にも含みます |
+| [reference-runtime](../crates/reference-runtime/Cargo.toml) | 端末の設定，SQLite，HTTP，描画や推論を使うサービス | `mise run runtime:check`。`qa:full` にも含みます |
+| [reference-inference](../crates/reference-inference/Cargo.toml) | 推論の応答検証と RTen・Candle の実装 | `mise run runtime:check`。`qa:full` にも含みます |
 | [scrinium-bib](../crates/scrinium-bib/Cargo.toml) | デスクトップアプリと描画診断 | `mise run library:check`，`mise run library:e2e` |
 | [reference-pdf](../crates/reference-pdf/Cargo.toml) | Hayro による PDF 閲覧と検索 | `mise run pdf:check`。デスクトップの検査にも含みます |
 | [docx-compare](../crates/docx-compare/Cargo.toml) | DOCX 出力の比較 | `mise run compare:check` |
@@ -218,7 +216,7 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 
 例として，選択した文献を並べる規則は [picks.rs](../crates/scrinium-bib/src/domain/picks.rs) にあります。一覧は選択操作を伝え，読み取り専用の ID 列を取り出します。Quarto の引用文字列は [reference-citation](../crates/reference-citation/src/quarto.rs) で組み立てます。
 
-**依存方向だけを検査する**には `mise run architecture:check` を実行します。`mise run QA-full` にも同じ検査が含まれます。標準シェルから実行すると，[検査スクリプト](../scripts/qa/architecture.nu) がモデルのテストと cargo-bylaw の実行時だけデスクトップ用シェルに切り替えます。コミット時の `mise run QA` では Mille と設定の検査までを実行します。
+**依存方向だけを検査する**には `mise run architecture:check` を実行します。`mise run qa:full` にも同じ検査が含まれます。標準シェルから実行すると，[検査スクリプト](../scripts/qa/architecture.nu) がモデルのテストと cargo-bylaw の実行時だけデスクトップ用シェルに切り替えます。コミット時の `mise run qa:fast` では Mille と設定の検査までを実行します。
 
 1. [ルートの Mille 設定](../mille.toml)でクレート間の依存先を，[クレート別の設定](../crates/scrinium-bib/mille.toml)で内部の依存先を制限します。[構文検査](../crates/scrinium-bib/tests/architecture.rs)も同じ設定を使い，グループ化したインポート，`crate::` や `super::` から始まる参照，実行環境では無効な条件付きコードを確認します。`ui` 直下の機能同士については，明示したモジュール参照の循環も検出します。
 2. 既定の機能を無効にしてモデルのテストを実行します。画面への依存を追加すると，この構成ではコンパイルできません。
@@ -250,7 +248,7 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 | `mise run` | タスクを選択。非対話時は一覧を表示 |
 | `mise run setup` | Rust，cargo-nextest，Python を確認し，メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
-| `mise run QA` | 全ワークスペースの書式，Mille，本体の Clippy，スクリプト，配布計画を検査。自動修正は行わない |
+| `mise run qa:fast` | 全ワークスペースの書式，Mille，本体の Clippy，スクリプト，配布計画を検査。自動修正は行わない |
 | `mise run lint:coverage` | Rust ファイルのレイヤー割り当てと Cargo の依存宣言を検査 |
 | `mise run lint:rust` | デスクトップ用シェルで全 8 ワークスペースの Clippy を実行。描画診断単独のビルド構成も検査 |
 | `mise run version:check` | 本体，配布設定，各ワークスペースの版番号を読み取り専用で検査 |
@@ -260,7 +258,11 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 | `cargo nextest run --locked -p reference-storage --test advanced --test persistent_index` | 詳細検索，PDF の有無による絞り込み，索引の永続化と更新を検査 |
 | `mise run perf:library` | [合成文献 10 万件で検索と一覧取得を計測](internal/reviews/library-results-ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
 | `mise run perf:styles` | デスクトップ用シェルで[引用と文献表の整形時間](internal/research/style-performance-ja.md)を計測 |
-| `mise run QA-full`（旧名 `QA-ci` も使用可） | `check`，`deny`，`architecture:check`，`runtime:check` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
+| `mise run qa:test` | 単体・結合試験と依存方向の検査 |
+| `mise run qa:e2e` | 仮想画面の 2 系統と Pandoc の出力を検査 |
+| `mise run qa:audit` | 依存ポリシーと RustSec 勧告，公開撤回を検査 |
+| `mise run qa:full` | `qa:fast`，`qa:test`，`qa:e2e`，`qa:audit` と短時間の性能試験 |
+| `mise run qa:external` | Quarto と標準 RTen モデルを使う検証 |
 | `mise run fmt` | Rust，Python，Nushell，TOML，YAML，Nix を整形して書き戻す |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
 | `./scripts/dev.nu check` | ディスプレイを使わず，Nix 内でツール，SQLite，描画ライブラリ，日本語フォント，WSL 用ドライバー定義を検査 |
@@ -271,15 +273,15 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 
 画面例には架空の文献，原稿，保存先を使います。[画面試験](#実際のウィンドウで一連の操作を検査する)と同じく，普段使うライブラリと設定から分けてください。[画像フォルダー](images)に保存し，操作の結果が伝わる代替テキストを付けます。
 
-v0.13.0 の画面例は，公開した Linux 版を日本語で起動し，[仮想画面と一時ホーム](../tests/test_library_e2e.py)で撮影しました。撮り直すときは，次の点を確認してください。
+v0.13.0 の画面例は，公開した Linux 版を日本語で起動し，[仮想画面と一時ホーム](../crates/scrinium-e2e/src/driver.rs)で撮影しました。撮り直すときは，次の点を確認してください。
 
 1. [配布ファイルの照合](installation-ja.md#linux)を済ませ，画面と説明で同じ版を使います。ライブラリ，設定，クリップボードは試験用に分けます。
 2. [入門手順](getting-started-ja.md)で文献を登録し，その場で発行された ID を原稿にコピーします。文献名，件数，選択中のタブ，ダイアログの決定ボタンを画像と照合します。
-3. 文書内で参照する画像を更新し，個人名や実際の保存場所が写っていないことを確認します。`nu --no-config-file tests/quality/test_documentation.nu` でリンク，画像形式，見本の引用を検査し，`mise run QA` で表記を確認します。
+3. 文書内で参照する画像を更新し，個人名や実際の保存場所が写っていないことを確認します。`nu --no-config-file tests/quality/test_documentation.nu` でリンク，画像形式，見本の引用を検査し，`mise run qa:fast` で表記を確認します。
 
 ### yomiyasu で文書を検査する
 
-標準シェルとデスクトップ用シェルのどちらでも Nix の Python 3（`python`，`python3`）が使えます。`mise run QA` とコミット前のフックは [同梱の yomiyasu リンター](../.agents/skills/yomiyasu/scripts/yomiyasu_lint.py) で文書を検査します。
+標準シェルとデスクトップ用シェルのどちらでも Nix の Python 3（`python`，`python3`）が使えます。`mise run qa:fast` とコミット前のフックは [同梱の yomiyasu リンター](../.agents/skills/yomiyasu/scripts/yomiyasu_lint.py) で文書を検査します。
 
 | コマンド | 用途 |
 | --- | --- |
@@ -334,21 +336,21 @@ Build を手動で起動し，`compare_e2e` を有効にすると，標準の 2 
 
 | シナリオ | 確認すること |
 | --- | --- |
-| [登録と検索](../tests/test_library_e2e.py) | 架空の文献を 2 件登録し，アプリを終了します。再起動後にそれぞれの表題で検索し，コピーした引用キーと照合します。 |
-| [研究プロジェクト](../tests/test_research_e2e.py) | 文献の参加，採否，独自項目の追加と表・ボード・比較表の値を確認します。 |
-| [PDF 本文と根拠](../tests/test_extraction_e2e.py) | 本文の検索から該当ページに移動し，値と引用箇所を保存します。PDF 差し替え後の再確認も試します。 |
-| [選別](../tests/test_review_e2e.py)・[測定値とバイアス](../tests/test_appraisal_e2e.py) | 重複と PRISMA 集計，群別の測定値と評価の記録を確認します。 |
-| [検索と推薦](../tests/test_discovery_e2e.py)・[研究分析](../tests/test_analysis_e2e.py) | 検索範囲の切り替え，分析結果とテーマの保存を確認します。 |
-| [保存ビュー](../tests/test_views_e2e.py) | 表題列の幅変更と並べ替えを区別し，逆順と Ctrl+0 を試します。PDF 条件と並び順を保存して再起動後の結果を確かめます。 |
-| [文献詳細の出力](../tests/test_output_e2e.py) | NLM と APA の本文引用と参考文献をコピーして照合します。行を続けて選んだときの表示と右クリックでのタブ切り替えも確認します。 |
-| [サイドバー](../tests/test_sidebar_e2e.py) | タグの作成，割り当て，改名，移動と名前順への復帰を試します。再起動後に折りたたんだ状態でも順番を確認します。 |
-| [引用リストと書き出し](../tests/test_writing_e2e.py) | 引用順，再引用とページ指定を確認し，保存したリストからプロジェクトへの転送，CSL JSON の内容，上書きの拒否を調べます。 |
-| [執筆先と引用のコピー](../tests/test_projects_e2e.py) | Quarto 書誌の作成，既存の BibTeX への追記，外部編集時の保護，[本文との照合](../tests/test_project_scan_e2e.py)を試します。DOCX と ODT は登録，再起動，引用コピーの前後で原稿が変わらないことを確認します。 |
-| [DOCX](../tests/test_word_drafts.py) と [ODT](../tests/test_odt_drafts.py) | 保存後のプレビュー更新，未登録キーの診断と修正，繰り返した引用の文献一覧，整形済みファイルと PDF の内容を確認します。 |
-| [OSS ライセンス](../tests/test_licenses_e2e.py) | 本体，引用スタイル，PDF フォントの権利表示を読み取ります。 |
-| [バックアップと復元](../tests/test_recovery_e2e.py) | 完全バックアップを作り，空でない復元先の拒否と別フォルダーへの復元を確認します。元の DB，設定，PDF を退避した上で，復元した保存ビューと引用リストを開き，添付と再生成した書誌をバイト単位で照合します。登録した元の出力先だけが書誌訂正に追随することも確かめます。 |
-| [画面のフォント](../tests/test_font_e2e.py) | 書体を検索して見本を確認し，取消と保存を試します。見出しの描画を変更前後と再起動後で比較し，未導入の書体を指定したときの表示も確認します。 |
-| [配色](../tests/test_theme_e2e.py) | ダークの選択を取り消した場合と保存した場合を比較し，再起動後の配色とライトへの復帰を確認します。 |
+| [登録と検索](../crates/scrinium-e2e/src/pages.rs) | 架空の文献を 2 件登録し，アプリを終了します。再起動後にそれぞれの表題で検索し，コピーした引用キーと照合します。 |
+| [研究プロジェクト](../crates/scrinium-e2e/src/pages/research.rs) | 文献の参加，採否，独自項目の追加と表・ボード・比較表の値を確認します。 |
+| [PDF 本文と根拠](../crates/scrinium-e2e/src/pages/research/extraction.rs) | 本文の検索から該当ページに移動し，値と引用箇所を保存します。PDF 差し替え後の再確認も試します。 |
+| [選別](../crates/scrinium-e2e/src/pages/research/review.rs)・[測定値とバイアス](../crates/scrinium-e2e/src/pages/research/screening.rs) | 重複と PRISMA 集計，群別の測定値と評価の記録を確認します。 |
+| [検索と推薦](../crates/scrinium-e2e/src/pages/research/screening.rs)・[研究分析](../crates/scrinium-e2e/src/pages/research/analysis.rs) | 検索範囲の切り替え，分析結果とテーマの保存を確認します。 |
+| [保存ビュー](../crates/scrinium-e2e/src/pages/library.rs) | 表題列の幅変更と並べ替えを区別し，逆順と Ctrl+0 を試します。PDF 条件と並び順を保存して再起動後の結果を確かめます。 |
+| [文献詳細の出力](../crates/scrinium-e2e/src/pages/output.rs) | NLM と APA の本文引用と参考文献をコピーして照合します。行を続けて選んだときの表示と右クリックでのタブ切り替えも確認します。 |
+| [サイドバー](../crates/scrinium-e2e/src/pages/sidebar.rs) | タグの作成，割り当て，改名，移動と名前順への復帰を試します。再起動後に折りたたんだ状態でも順番を確認します。 |
+| [引用リストと書き出し](../crates/scrinium-e2e/src/pages/writing.rs) | 引用順，再引用とページ指定を確認し，保存したリストからプロジェクトへの転送，CSL JSON の内容，上書きの拒否を調べます。 |
+| [執筆先と引用のコピー](../crates/scrinium-e2e/src/pages/projects.rs) | Quarto 書誌の作成，既存の BibTeX への追記，外部編集時の保護，[本文との照合](../crates/scrinium-e2e/src/pages/projects/scan.rs)を試します。DOCX と ODT は登録，再起動，引用コピーの前後で原稿が変わらないことを確認します。 |
+| [DOCX](../crates/scrinium-e2e/src/documents/manuscripts.rs) と [ODT](../crates/scrinium-e2e/src/documents/manuscripts.rs) | 保存後のプレビュー更新，未登録キーの診断と修正，繰り返した引用の文献一覧，整形済みファイルと PDF の内容を確認します。 |
+| [OSS ライセンス](../crates/scrinium-e2e/src/pages/settings.rs) | 本体，引用スタイル，PDF フォントの権利表示を読み取ります。 |
+| [バックアップと復元](../crates/scrinium-e2e/src/pages/recovery.rs) | 完全バックアップを作り，空でない復元先の拒否と別フォルダーへの復元を確認します。元の DB，設定，PDF を退避した上で，復元した保存ビューと引用リストを開き，添付と再生成した書誌をバイト単位で照合します。登録した元の出力先だけが書誌訂正に追随することも確かめます。 |
+| [画面のフォント](../crates/scrinium-e2e/src/pages/settings.rs) | 書体を検索して見本を確認し，取消と保存を試します。見出しの描画を変更前後と再起動後で比較し，未導入の書体を指定したときの表示も確認します。 |
+| [配色](../crates/scrinium-e2e/src/pages/settings.rs) | ダークの選択を取り消した場合と保存した場合を比較し，再起動後の配色とライトへの復帰を確認します。 |
 
 ウィンドウの操作には描画領域 1,600 × 890 px とデスクトップ用シェルのフォントを使います。画面構成を変更したときは，失敗した操作に対応する位置と待機条件を確認してください。Windows の日本語入力，表示倍率や GPU の違いは対象の実機で確認します。
 
@@ -370,9 +372,9 @@ Windows では同じ環境変数を設定し，実行ファイルに `scrinium-b
 
 [検証用の原稿](../tests/fixtures/smoke.qmd)と Rust が生成した CSL JSON，BibLaTeX，BibTeX を使います。書誌の訂正前後で HTML と DOCX を生成し，本文 3 か所の延べ 4 引用と，文献表 3 件の対応を調べます。試験に使うのは架空の文献です。
 
-[Quarto 2](https://github.com/quarto-dev/q2/releases) で固定 ID と日本語の引用ラベルを検証するには，`q2` と DOCX 用の Pandoc を用意します。`cargo build --locked -p reference-citation --example quarto_fixture` の後に `python3 tests/test_quarto.py target/debug/examples/quarto_fixture --q2` を実行します。必要なら環境変数 `Q2_BIN` に実行ファイルの絶対パスを指定します。日本語キーを含む見本文献を 3 形式で出力し，訂正前後の HTML と DOCX で，本文の 4 箇所のリンクと文献表の 3 件を照合します。同梱の Lua で，ラベルの異なる引用 3 箇所から文献表 2 件になることも確認します。確認した組み合わせは q2 2.0.56 と Pandoc 3.15 です。
+[Quarto 2](https://github.com/quarto-dev/q2/releases) で固定 ID と日本語の引用ラベルを検証するには，`q2` と DOCX 用の Pandoc を用意します。`cargo build --locked -p reference-citation --example quarto_fixture` の後に `cargo run --locked -p scrinium-e2e --bin desktop-qa -- quarto target/debug/examples/quarto_fixture --q2` を実行します。必要なら環境変数 `Q2_BIN` に実行ファイルの絶対パスを指定します。日本語キーを含む見本文献を 3 形式で出力し，訂正前後の HTML と DOCX で，本文の 4 箇所のリンクと文献表の 3 件を照合します。同梱の Lua で，ラベルの異なる引用 3 箇所から文献表 2 件になることも確認します。確認した組み合わせは q2 2.0.56 と Pandoc 3.15 です。
 
-Pandoc の citeproc を直接試す場合は，`cargo build --locked -p reference-citation --example quarto_fixture` の後に `python3 tests/test_quarto.py target/debug/examples/quarto_fixture --pandoc` を実行します。
+Pandoc の citeproc を直接試す場合は，`cargo build --locked -p reference-citation --example quarto_fixture` の後に `cargo run --locked -p scrinium-e2e --bin desktop-qa -- quarto target/debug/examples/quarto_fixture --pandoc` を実行します。
 
 ### 識別子の問い合わせを確認する
 
@@ -478,21 +480,21 @@ Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 �
 
 [執筆手順](writing-ja.md#保存した-docx-と-odt-を整形する) · [開発計画](internal/plans/v0.10.x-plan-ja.md) · [DOCX 往復試験](internal/reviews/docx-25-results-ja.md) · [本文プレビューと WordCraft の組版](internal/reviews/docx-27-preview-ja.md)
 
-`cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で DOCX と ODT のプロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../tests/test_word_drafts.py) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。さらに，幅 540 と 400 ピクセルのウィンドウでページの初期表示，倍率変更，設定と出力の開閉を確認します。元の幅に戻し，本文のリンクから文献詳細を開いて文献一覧も確認します。仮引用が壊れた原稿への差し替え，診断から本文への移動，修正後の自動更新も検査します。PDF は Hayro で読み直し，日本語の本文と文献の重複を確認します。これらの検査に Office は不要です。
+`cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で DOCX と ODT のプロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../crates/scrinium-e2e/src/documents/manuscripts.rs) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。さらに，幅 540 と 400 ピクセルのウィンドウでページの初期表示，倍率変更，設定と出力の開閉を確認します。元の幅に戻し，本文のリンクから文献詳細を開いて文献一覧も確認します。仮引用が壊れた原稿への差し替え，診断から本文への移動，修正後の自動更新も検査します。PDF は Hayro で読み直し，日本語の本文と文献の重複を確認します。これらの検査に Office は不要です。
 
-[ODT の検査](../tests/test_odt_drafts.py)では，書式で分かれた仮引用，未登録キー，重複しない文献一覧，PDF からの文字抽出と，元の原稿が変わらないことを確認します。デスクトップ開発シェルで次のコマンドを実行できます。
+[ODT の検査](../crates/scrinium-e2e/src/documents/manuscripts.rs)では，書式で分かれた仮引用，未登録キー，重複しない文献一覧，PDF からの文字抽出と，元の原稿が変わらないことを確認します。デスクトップ開発シェルで次のコマンドを実行できます。
 
 ```sh
 mise run library:build
-python3 -B tests/test_odt_drafts.py crates/scrinium-bib/target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- publish-odt crates/scrinium-bib/target/debug/scrinium-bib
 ```
 
-LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX と ODT を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて `--soffice` で実行ファイルを指定してください。
+LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX と ODT を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて最後の引数に `soffice` のパスを指定してください。
 
 ```sh
 mise run library:build
-python3 tests/test_word_drafts.py crates/scrinium-bib/target/debug/scrinium-bib
-python3 -B tests/test_odt_drafts.py crates/scrinium-bib/target/debug/scrinium-bib --soffice soffice
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- writer-docx crates/scrinium-bib/target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- writer-odt crates/scrinium-bib/target/debug/scrinium-bib soffice
 ```
 
 ### 原稿のページ更新を計測する
@@ -510,7 +512,7 @@ cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/s
 ```
 
 - [描画プロセス](../crates/scrinium-e2e/src/perf/word_preview.rs) は，既定で DOCX，`--odt` を付けると ODT を読み込みます。起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
-- [画面の計測](../crates/scrinium-e2e/src/perf/word_screen.rs) は同じ内容の DOCX と ODT（`--odt`）を使います。仮想画面に幅 540 ピクセルのウィンドウを開き，10 ページと 100 ページの原稿をそれぞれ計測します。原稿を置き換えてから最初のページの文字が変わるまで，読み込み済みのページへの移動，100% 表示への変更を既定で各 3 回測ります。`--saves 30` は置き換えだけを各 30 回に増やします。表示までの時間は入力と画面の検出を含む上限値です。JSON には各回の値，中央値，p95（30 回なら小さい順に 29 番目）をミリ秒で記録します。
+- [画面の計測](../crates/scrinium-e2e/src/perf.rs) は同じ内容の DOCX と ODT（`--odt`）を使います。仮想画面に幅 540 ピクセルのウィンドウを開き，10 ページと 100 ページの原稿をそれぞれ計測します。原稿を置き換えてから最初のページの文字が変わるまで，読み込み済みのページへの移動，100% 表示への変更を既定で各 3 回測ります。`--saves 30` は置き換えだけを各 30 回に増やします。表示までの時間は入力と画面の検出を含む上限値です。JSON には各回の値，中央値，p95（30 回なら小さい順に 29 番目）をミリ秒で記録します。
 - メモリの単位は MiB です。ライブラリだけの状態（`library_anon_mib`），表示後の待機中（`idle_anon_mib`），最後の保存が反映された直後（`updated_anon_mib`），隣のページを読み込んだ後（`preview_anon_mib`），プレビューを閉じて 1 秒後（`closed_anon_mib`）に，アプリと直接の子プロセスの `RssAnon` を合計します。更新中の `saving_app_anon_mib` は計測負荷を抑えるため本体だけを約 50 ミリ秒ごとに読み取った最大値です。これらの値は GPU メモリを含まず，瞬間的なピークを捉えられないことがあります。
 - 配布候補の実行ファイルを測るときは，`word-preview` または `word-screen` の直後にそのパスを指定します。画面の計測にはさらに `--fixture-binary crates/scrinium-bib/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
 
@@ -526,7 +528,7 @@ cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/s
 
 ### Windows 配布版の起動とメモリを確認する
 
-GitHub Actions の Windows ジョブでは [起動試験](../tests/windows_startup.py) が ZIP 内のアプリで一時ライブラリを新規作成し，終了後に開き直します。どちらもウィンドウを確認してサイズを変更し，終了後は SQLite の整合性を検査します。起動直後，サイズ変更中，待機時の各段階について，ワーキングセットの中央値と観測中の最大プライベートコミット量をログに残します。ワーキングセットには共有ページも含みます。短時間の空ライブラリでの観測なので，通常使用時の Private Working Set の目標値や，メモリリークの判定には使いません。
+GitHub Actions の Windows ジョブでは [起動試験](../crates/scrinium-e2e/src/distribution/windows.rs) が ZIP 内のアプリで一時ライブラリを新規作成し，終了後に開き直します。どちらもウィンドウを確認してサイズを変更し，終了後は SQLite の整合性を検査します。起動直後，サイズ変更中，待機時の各段階について，ワーキングセットの中央値と観測中の最大プライベートコミット量をログに残します。ワーキングセットには共有ページも含みます。短時間の空ライブラリでの観測なので，通常使用時の Private Working Set の目標値や，メモリリークの判定には使いません。
 
 ### 原稿プレビューのメモリを調べる
 
@@ -549,11 +551,11 @@ cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen $binary 
 
 ### 保存した Word 原稿を比較する
 
-`mise run test:docx` は Office に依存しない試験を実行します。旧試験版で問題になった，引用が A → B → A のときに文献一覧が 3 件になるケースも検査します。[書き出しの比較試験](../tests/test_word_documents.py)では，整形済み原稿を Word 標準版として複製し，原稿の部品と照合します。
+`mise run test:docx` は Office に依存しない試験を実行します。旧試験版で問題になった，引用が A → B → A のときに文献一覧が 3 件になるケースも検査します。[書き出しの比較試験](../crates/scrinium-e2e/src/documents/manuscripts.rs)では，整形済み原稿を Word 標準版として複製し，原稿の部品と照合します。
 
 ```sh
 mise run library:build
-python3 tests/test_word_documents.py crates/scrinium-bib/target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- native-docx crates/scrinium-bib/target/debug/scrinium-bib
 ```
 
 Windows の COM 試作は v0.9.0 で終了しました。[登録解除の手順](distribution-ja.md#旧試験版の-word-アドインを解除する)と[旧試験の記録](internal/reviews/word-21-results-ja.md)を参照してください。DOCX の処理は Windows と Linux で共通です。
@@ -563,11 +565,11 @@ Windows の COM 試作は v0.9.0 で終了しました。[登録解除の手順]
 次のコマンドは架空の資料と引用だけを含む DOCX を新規作成します。既存ファイルには上書きしません。Word 標準の引用を試す文書とは分けます。
 
 ```sh
-python3 -B tests/test_word_ooxml.py --write-fixture trial.docx
-python3 -B tests/test_word_ooxml.py --check trial.docx
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- write-ooxml trial.docx
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- check-ooxml trial.docx
 ```
 
-実機試験では別名で保存した複製を `--check` に渡します。引用をコピーして貼り付けた状態では識別子の重複を検出し，元に戻して保存した複製では対応が復元されるかを確認します。検査対象はこの試験用データに限ります。
+実機試験では別名で保存した複製を `check-ooxml` に渡します。引用をコピーして貼り付けた状態では識別子の重複を検出し，元に戻して保存した複製では対応が復元されるかを確認します。検査対象はこの試験用データに限ります。
 
 ## OSS ライセンスの更新
 
@@ -578,7 +580,7 @@ GUI のビルド時に [notices.py](../crates/scrinium-bib/notices.py) が，対
 `mise run dist:plan` は[権利表示のテスト](../tests/release/test_notices.py)と引用スタイルの帰属表示の照合を行います。配布候補では[実行ファイルからの読み出し](distribution-ja.md#実行ファイル単体で検査する)も確認します。
 
 - WordCraft と craft-libs の更新時は，[デスクトップ版](../crates/scrinium-bib/Cargo.toml)と[ローカルのサービス](../crates/reference-runtime/Cargo.toml)で固定したリビジョンと `notices.py` の `WORKSPACES` を照合します。両プロジェクトのライセンスと `NOTICE`，WordCraft の同梱フォント 4 系統の OFL，krilla のライセンスと ICC プロファイルの表示を確認します。
-- 本体の `LICENSE` と CSL の `NOTICE.txt` を収録します。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認します。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/release/test_notices.py)と[配布物の検査](../tests/test_distribution.py)を更新します。
+- 本体の `LICENSE` と CSL の `NOTICE.txt` を収録します。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認します。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/release/test_notices.py)と[配布物の検査](../crates/scrinium-e2e/src/distribution/mod.rs)を更新します。
 - Rust の通常依存をたどり，ビルド専用と手続きマクロを除きます。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録します。本文が見つからない場合は [supplemental.json](../crates/scrinium-bib/supplemental.json) の同名・同版の記録を使います。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加します。
 - MPL 2.0 の第 3.2 条に対応するため，`option-ext` はライセンスに加えて同じ版のソース，元の Cargo マニフェスト，配布元の URL を収録します。更新時はソースの構成を再確認します。
 - `mac 0.1.1` と `seahash 4.1.0` には個別の本文が含まれません。Cargo の著者情報と SPDX の標準文であることを明記しています。依存の更新時は個別の著作権表示，内部に同梱された別のソフトウェア，フォント等の追加条件も確認します。
