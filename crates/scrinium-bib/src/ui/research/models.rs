@@ -1,48 +1,24 @@
 //! Per-library model selection. Test local weights before changing the active index.
 use super::*;
-use crate::services::semantic::{self, Model, Probe};
+use crate::services::{
+    research::models::{self as setup, Completion, Error, Inputs, Preview, Request, Step, Update},
+    semantic::{self, Model},
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Inputs {
-    choice: usize,
-    path: PathBuf,
-    threads: usize,
-    batch: usize,
-    automatic: bool,
-    pdf: bool,
-}
-impl Inputs {
-    fn resolve(&self) -> Result<Model, String> {
-        let batch = if self.choice == Model::STANDARD {
-            1
-        } else {
-            self.batch
-        };
-        let mut m = Model::load(self.choice, &self.path, self.threads, batch)?;
-        m.automatic = self.automatic;
-        m.include_pdf = self.pdf;
-        Ok(m)
-    }
-}
-struct Preview {
-    inputs: Inputs,
-    model: Model,
-    probe: Probe,
-}
-
 pub(super) struct Panel {
     choice: usize,
+    options: Option<setup::Options>,
     automatic: bool,
     pdf: bool,
     active: String,
     shown: Option<Arc<semantic::Settings>>,
     loading: bool,
     unavailable: bool,
-    preview: Option<Preview>,
+    preview: Option<Arc<Preview>>,
     cleanup: Option<Arc<semantic::Cleanup>>,
     confirm: bool,
     running: String,
@@ -52,6 +28,7 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             choice: Model::STANDARD,
+            options: None,
             automatic: false,
             pdf: false,
             active: String::new(),
@@ -66,28 +43,15 @@ impl Default for Panel {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Step {
-    Try,
-    Install,
-    Disable,
-    Clear,
-    Discard,
-    Inspect,
-    Prune,
-    Retry,
-}
-
-enum Update {
-    Preview(Box<Preview>),
-    Cleanup(semantic::Cleanup),
-    Done(String, Result<Arc<semantic::Settings>, String>),
-}
-
-fn read_settings(path: &std::path::Path) -> Result<Arc<semantic::Settings>, String> {
-    semantic::settings(path)
-        .map(Arc::new)
-        .map_err(indexing::explain)
+fn completion(done: Completion) -> String {
+    match done {
+        Completion::Queued => t("index-queued").into(),
+        Completion::Pruned(count) => format!("{}  {count}", t("index-pruned")),
+        Completion::Saved => t("saved").into(),
+        Completion::Installed { reused, total } => {
+            format!("{}  {}  {reused} / {total}", t("saved"), t("reuse"))
+        }
+    }
 }
 
 impl Desk {
@@ -103,32 +67,29 @@ impl Desk {
         );
         let field = self.inputs[0].clone();
         let path = self.path.clone();
-        let task = cx.background_spawn(async move {
-            let mut panel = Panel::default();
-            let mut path_text = String::new();
-            let mut threads = semantic::jobs::Budget::Balanced.current().to_string();
-            let mut batch = "1".to_owned();
-            let current = read_settings(&path);
-            panel.shown = current.as_ref().ok().cloned();
-            if let Some(m) = panel.shown.as_ref().and_then(|s| s.model.as_ref()) {
-                panel.automatic = m.automatic;
-                panel.pdf = m.include_pdf;
-                panel.active = m.label();
-                if let Some(base) = m.model.parent() {
-                    let preset = m.preset_index();
-                    panel.choice = preset.unwrap_or(4);
-                    if preset.is_some() {
-                        path_text = base.display().to_string();
-                    }
-                }
-                threads = m.threads.to_string();
-                batch = m.batch.to_string();
-            }
-            panel.unavailable = current.is_err();
-            (panel, [path_text, threads, batch], current.err())
-        });
+        let task = cx.background_spawn(async move { (setup::load(&path), setup::options()) });
         cx.spawn_in(w, async move |desk, cx| {
-            let (panel, values, error) = task.await;
+            let ((inputs, current), options) = task.await;
+            let panel = Panel {
+                choice: inputs.choice,
+                options: Some(options),
+                automatic: inputs.automatic,
+                pdf: inputs.pdf,
+                active: current
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.model.as_ref())
+                    .map(Model::label)
+                    .unwrap_or_default(),
+                shown: current.as_ref().ok().cloned(),
+                unavailable: current.is_err(),
+                ..Default::default()
+            };
+            let values = [
+                inputs.path.display().to_string(),
+                inputs.threads.to_string(),
+                inputs.batch.to_string(),
+            ];
             // A late read cannot replace another form, even a reopened model panel.
             let _ = desk.update_in(cx, |d, w, cx| {
                 if d.inputs.first() != Some(&field) || !matches!(d.mode, Mode::Models(_)) {
@@ -138,8 +99,8 @@ impl Desk {
                 for (input, value) in d.inputs.iter().zip(values) {
                     input.update(cx, |i, cx| i.set_value(value, w, cx));
                 }
-                if let Some(e) = error {
-                    d.fail(&e, cx);
+                if let Err(e) = current {
+                    d.fail(&indexing::explain(e), cx);
                 }
                 cx.notify();
             });
@@ -195,23 +156,15 @@ impl Desk {
         let Mode::Models(panel) = &self.mode else {
             return;
         };
-        let Some(shown) = panel.shown.clone() else {
-            return self.fail(t("stale"), cx);
+        let request = Request {
+            path: self.path.clone(),
+            query,
+            step,
+            shown: panel.shown.clone(),
+            selection: panel.inputs(self, cx),
+            trial: panel.preview.clone(),
+            cleanup: panel.cleanup.clone(),
         };
-        let cleanup = panel.cleanup.clone();
-        if step == Step::Prune && cleanup.is_none() {
-            return self.fail(t("stale"), cx);
-        }
-        let selection = panel.inputs(self, cx);
-        let checked = panel
-            .preview
-            .as_ref()
-            .filter(|p| p.inputs == selection)
-            .map(|p| p.model.clone());
-        if matches!(step, Step::Install | Step::Discard) && checked.is_none() {
-            return self.fail(t("model-first"), cx);
-        }
-        let path = self.path.clone();
         let stop = Arc::new(AtomicBool::new(false));
         self.search.stop = Some(stop.clone());
         self.error.clear();
@@ -226,73 +179,10 @@ impl Desk {
         }
         let (tx, rx) = async_channel::bounded(1);
         let task = cx.background_spawn(async move {
-            let _priority = semantic::jobs::foreground();
-            let done = |message| Update::Done(message, read_settings(&path));
-            let change = match step {
-                Step::Retry => {
-                    crate::ui::schedule_index(&path, semantic::jobs::Change::Reconcile(0));
-                    return Ok(done(t("index-queued").into()));
-                }
-                Step::Inspect | Step::Prune => {
-                    let ids = semantic::literal::resolve(&path, &query, None, false)
-                        .map_err(indexing::explain)?;
-                    let approved = if step == Step::Prune {
-                        cleanup.as_deref()
-                    } else {
-                        None
-                    };
-                    let plan = semantic::inspect(&path, &shown, &ids, &stop, approved)
-                        .map_err(indexing::explain)?;
-                    if step == Step::Inspect {
-                        return Ok(Update::Cleanup(plan));
-                    }
-                    return Ok(done(format!("{}  {}", t("index-pruned"), plan.count())));
-                }
-                Step::Disable => semantic::Change::Disable,
-                Step::Clear => semantic::Change::Clear,
-                Step::Discard => {
-                    semantic::Change::Discard(checked.ok_or(t("model-first"))?.generation()?)
-                }
-                Step::Try | Step::Install => {
-                    let ids = semantic::literal::resolve(&path, &query, None, false)
-                        .map_err(indexing::explain)?;
-                    let m = selection.resolve()?;
-                    if step == Step::Try {
-                        let probe = semantic::prepare(&path, &m, &ids, selection.pdf, &stop)
-                            .map_err(indexing::explain)?;
-                        return Ok(Update::Preview(Box::new(Preview {
-                            inputs: selection,
-                            model: m,
-                            probe,
-                        })));
-                    }
-                    if checked.as_ref().ok_or(t("model-first"))?.generation()? != m.generation()? {
-                        return Err(t("model-first").into());
-                    }
-                    let stats = semantic::install(
-                        &path,
-                        &shown,
-                        &m,
-                        &ids,
-                        selection.pdf,
-                        &stop,
-                        |n, total| {
-                            // The renderer can skip progress updates between frames.
-                            let _ = tx.try_send(indexing::progress(n, total));
-                        },
-                    )
-                    .map_err(indexing::explain)?;
-                    return Ok(done(format!(
-                        "{}  {}  {} / {}",
-                        t("saved"),
-                        t("reuse"),
-                        stats.reused,
-                        stats.total
-                    )));
-                }
-            };
-            semantic::change(&path, &shown, change).map_err(indexing::explain)?;
-            Ok::<_, String>(done(t("saved").into()))
+            request.run(&stop, |done, total| {
+                // The renderer can skip progress updates between frames.
+                let _ = tx.try_send(indexing::progress(done, total));
+            })
         });
         cx.spawn(async move |desk, cx| {
             while let Ok(label) = rx.recv().await {
@@ -321,12 +211,13 @@ impl Desk {
                 };
                 match result {
                     Err(_) if interrupted => d.error = t("model-stopped").into(),
-                    Err(e) => d.error = e,
+                    Err(Error::TrialRequired) => d.error = t("model-first").into(),
+                    Err(Error::Index(e)) => d.error = indexing::explain(e),
                     Ok(Update::Cleanup(plan)) => panel.cleanup = Some(Arc::new(plan)),
-                    Ok(Update::Preview(p)) => panel.preview = Some(*p),
+                    Ok(Update::Preview(p)) => panel.preview = Some(p),
                     Ok(Update::Done(msg, current)) => {
                         panel.preview = None;
-                        d.data.message = msg;
+                        d.data.message = completion(msg);
                         panel.unavailable = current.is_err();
                         match current {
                             Ok(next) => {
@@ -336,7 +227,7 @@ impl Desk {
                             }
                             Err(e) => {
                                 panel.shown = None;
-                                d.error = e;
+                                d.error = indexing::explain(e);
                             }
                         }
                     }
@@ -429,35 +320,29 @@ impl Panel {
         panel = panel.child(row).child(muted(t("model-privacy")));
         if self.choice == 4 {
             panel = panel.child(muted(t("model-contract")));
-        } else if let Ok(model) = Model::preset(self.choice, std::path::Path::new("")) {
-            let files = if model.candle {
+        } else if let Some(model) = self
+            .options
+            .as_ref()
+            .and_then(|o| o.downloads.get(self.choice))
+            .and_then(Option::as_ref)
+        {
+            if model.candle {
                 panel = panel.child(muted(t("model-candle")));
-                "model.safetensors + tokenizer.json"
+            } else if model.rten {
+                panel = panel.child(muted(t("model-rten")));
             } else {
-                if model.rten {
-                    panel = panel.child(muted(t("model-rten")));
-                } else {
-                    let resource = [
-                        "129 MiB / 669 MiB",
-                        "465 MiB / 1,671 MiB",
-                        "282 MiB / 1,124 MiB",
-                        "1,075 MiB / 3,510 MiB",
-                    ][self.choice];
-                    panel = panel
-                        .child(muted(format!("{}   {resource}", t("model-info"))))
-                        .child(muted(t("model-cpu")));
-                }
-                if model.precision == "int8" {
-                    "model_qint8_avx512_vnni.onnx + tokenizer.json"
-                } else {
-                    "model.onnx + tokenizer.json"
-                }
-            };
-            let folder = if model.candle { "" } else { "/onnx" };
-            let url = format!(
-                "https://huggingface.co/{}/tree/{}{folder}",
-                model.name, model.revision
-            );
+                let resource = [
+                    "129 MiB / 669 MiB",
+                    "465 MiB / 1,671 MiB",
+                    "282 MiB / 1,124 MiB",
+                    "1,075 MiB / 3,510 MiB",
+                ][self.choice];
+                panel = panel
+                    .child(muted(format!("{}   {resource}", t("model-info"))))
+                    .child(muted(t("model-cpu")));
+            }
+            let url = model.url.clone();
+            let files = model.files;
             panel = panel.child(
                 h_flex()
                     .gap_2()
@@ -504,14 +389,12 @@ impl Panel {
                     ),
             )
             .child(muted(t("model-keep")));
-        use crate::services::semantic::jobs::Budget;
         let mut limits = h_flex().gap_1().flex_wrap();
-        for (key, budget) in [
-            ("model-writing", Budget::Writing),
-            ("model-balanced", Budget::Balanced),
-            ("model-burst", Budget::Burst),
-        ] {
-            let n = budget.current();
+        let budgets = self.options.as_ref().map(|o| o.threads).unwrap_or([1; 3]);
+        for (key, n) in ["model-writing", "model-balanced", "model-burst"]
+            .into_iter()
+            .zip(budgets)
+        {
             limits = limits.child(button(
                 key,
                 format!("{} ({n})", t(key)),
@@ -542,7 +425,7 @@ impl Panel {
         let checked = self
             .preview
             .as_ref()
-            .filter(|p| p.inputs == self.inputs(d, cx));
+            .filter(|p| p.matches(&self.inputs(d, cx)));
         if let Some(preview) = checked {
             let p = &preview.probe;
             let peak = if p.peak == 0 {
@@ -692,61 +575,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_library_offers_rten_without_enabling_or_reusing_a_previous_batch() -> Result<(), String>
-    {
+    fn new_library_offers_rten_without_enabling_or_reusing_a_previous_batch() {
         let panel = Panel::default();
         assert_eq!(panel.choice, Model::STANDARD);
         assert!(panel.active.is_empty());
         assert!(!panel.automatic);
-        let mut values = Inputs {
-            choice: panel.choice,
-            path: std::env::temp_dir(),
-            threads: 2,
-            batch: 8,
-            automatic: false,
-            pdf: false,
-        };
-        let model = values.resolve()?;
-        assert!(model.rten);
-        assert_eq!(model.batch, 1);
-        values.choice = 0;
-        let ort = values.resolve()?;
-        assert!(!ort.rten);
-        assert_eq!(ort.preset_index(), Some(0));
-        assert_eq!(ort.batch, 8);
-        Ok(())
-    }
-
-    #[test]
-    fn changing_batch_or_source_invalidates_the_previous_trial() {
-        let original = Inputs {
-            choice: 0,
-            path: PathBuf::from("files"),
-            threads: 1,
-            batch: 1,
-            automatic: false,
-            pdf: false,
-        };
-        assert_ne!(
-            original,
-            Inputs {
-                batch: 2,
-                ..original.clone()
-            }
-        );
-        assert_ne!(
-            original,
-            Inputs {
-                pdf: true,
-                ..original.clone()
-            }
-        );
-        assert_ne!(
-            original,
-            Inputs {
-                choice: 1,
-                ..original.clone()
-            }
-        );
+        assert!(panel.shown.is_none());
     }
 }

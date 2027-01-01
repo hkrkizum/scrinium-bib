@@ -6,6 +6,7 @@ mod commands;
 pub(crate) use self::commands::candidates;
 pub(crate) use self::commands::{CellWriter, execute};
 pub(crate) mod finding;
+pub(crate) mod models;
 pub(crate) mod notes;
 pub(crate) mod pages;
 #[cfg(any(debug_assertions, test))]
