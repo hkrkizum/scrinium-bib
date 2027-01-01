@@ -1,0 +1,135 @@
+//! Resource ownership and deadlines. Never inherit a user's desktop session.
+use std::{
+    env,
+    ffi::OsStr,
+    path::Path,
+    process::{Child, Command, ExitStatus, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+/// Fallible assertion or operation in an isolated worker.
+pub type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Fresh home and XDG state for exactly one suite.
+pub struct Profile(TempDir);
+
+impl Profile {
+    /// Construct an empty directory with an exclusive name.
+    pub fn new() -> Result<Self> {
+        Ok(Self(tempfile::tempdir()?))
+    }
+    /// Absolute root shared across launches within this profile.
+    pub fn root(&self) -> &Path {
+        self.0.path()
+    }
+    /// Only carry the dependencies of the pinned runtime into a child.
+    pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let root = self.root();
+        let mut cmd = Command::new(program);
+        cmd.env_clear().current_dir(root).stdin(Stdio::null());
+        for key in ["PATH", "LD_LIBRARY_PATH", "FONTCONFIG_FILE"] {
+            if let Some(value) = env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        if let Some(value) = env::var_os("SCRINIUM_TEST_VULKAN") {
+            cmd.env("VK_DRIVER_FILES", value);
+        }
+        cmd.env("HOME", root)
+            .env("XDG_RUNTIME_DIR", root)
+            .env("SCRINIUM_CONFIG_DIR", root.join("scrinium"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_CACHE_HOME", root.join("cache"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("XDG_SESSION_TYPE", "x11")
+            .env("LC_ALL", "C.UTF-8")
+            .env("LP_NUM_THREADS", "2")
+            .env("MAGICK_THREAD_LIMIT", "1");
+        cmd
+    }
+}
+
+/// A deadline applies to the observation as well as to the polling delay.
+pub fn until(label: &str, timeout: Duration, mut observe: impl FnMut() -> Result<bool>) -> Result {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if observe().map_err(|e| format!("{label}: {e}"))? && start.elapsed() <= timeout {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(100).min(timeout.saturating_sub(start.elapsed())));
+    }
+    Err(format!("{label}: timeout after {timeout:?}, expected true, observed false or late").into())
+}
+
+/// A bounded child. Cleanup never counts as an observed clean exit.
+pub struct Owned {
+    child: Child,
+    label: String,
+}
+
+impl Owned {
+    /// Place the child and its helpers in their own process group on Unix.
+    pub fn spawn(command: &mut Command) -> Result<Self> {
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(command, 0);
+        let label = command.get_program().to_string_lossy().into_owned();
+        let child = command.spawn().map_err(|e| format!("spawn {label}: {e}"))?;
+        Ok(Self { child, label })
+    }
+    /// Identifier used for ownership checks and resource measurements.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+    /// Reject early exit, including an unexpected exit with status zero.
+    pub fn alive(&mut self) -> Result {
+        if let Some(status) = self.child.try_wait()? {
+            return Err(format!("{}: expected running, observed {status}", self.label).into());
+        }
+        Ok(())
+    }
+    /// Wait only for the supplied duration, preserving nonzero exit codes.
+    pub fn wait(&mut self, timeout: Duration) -> Result<ExitStatus> {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                return Ok(status);
+            }
+            if start.elapsed() >= timeout {
+                return Err(format!("{}: timeout after {timeout:?}", self.label).into());
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+    /// Require a successful exit before teardown.
+    pub fn close(&mut self, timeout: Duration) -> Result {
+        let status = self.wait(timeout)?;
+        if !status.success() {
+            return Err(format!("{}: expected exit 0, observed {status}", self.label).into());
+        }
+        Ok(())
+    }
+}
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        #[cfg(unix)]
+        if let Ok(pid) = i32::try_from(self.pid()) {
+            use nix::{
+                sys::signal::{Signal, killpg},
+                unistd::Pid,
+            };
+            // Only address this unreaped child's group. It may already be gone.
+            let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+        // Also cover non-Unix hosts and a concurrent natural exit.
+        let _ = self.child.kill();
+        if let Err(e) = self.child.wait() {
+            eprintln!("reap {}: {e}", self.label);
+        }
+    }
+}

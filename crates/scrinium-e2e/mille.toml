@@ -1,0 +1,28 @@
+[project]
+languages = ["rust"]
+name      = "scrinium-e2e"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["nix", "tempfile"]
+external_mode   = "opt-in"
+name            = "environment"
+paths           = ["src/environment.rs"]
+
+[[layers]]
+allow           = ["environment"]
+dependency_mode = "opt-in"
+external_allow  = ["data_encoding", "rusqlite"]
+external_mode   = "opt-in"
+name            = "fixtures"
+paths           = ["src/fixtures.rs"]
+
+[[layers]]
+allow           = ["environment", "fixtures"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]

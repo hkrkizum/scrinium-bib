@@ -9,6 +9,7 @@ members = [
   "crates/reference-storage",
   "crates/reference-services",
   "crates/reference-cli",
+  "crates/scrinium-e2e",
 ]
 resolver = "3"
 

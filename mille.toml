@@ -449,3 +449,19 @@ external_allow  = ["reference_runtime", "reference_domain", "tempfile"]
 external_mode   = "opt-in"
 name            = "runtime-tests"
 paths           = ["crates/reference-runtime/tests/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["data_encoding", "nix", "rusqlite", "tempfile"]
+external_mode   = "opt-in"
+name            = "e2e"
+paths           = ["crates/scrinium-e2e/src/**"]
+
+[[layers]]
+allow           = ["e2e"]
+dependency_mode = "opt-in"
+external_allow  = ["scrinium_e2e"]
+external_mode   = "opt-in"
+name            = "e2e-tests"
+paths           = ["crates/scrinium-e2e/tests/**"]

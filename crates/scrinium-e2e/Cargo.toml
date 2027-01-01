@@ -1,0 +1,17 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name              = "scrinium-e2e"
+publish           = false
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+data-encoding = "2"
+rusqlite      = { features = ["bundled"], version = "0.44" }
+tempfile      = { default-features = false, version = "3" }
+
+[target.'cfg(unix)'.dependencies]
+nix = { features = ["process", "signal"], version = "0.31" }
