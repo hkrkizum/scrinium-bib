@@ -43,6 +43,8 @@ def classify(paths):
             in {
                 "tests/test_performance.py",
                 "tests/test_perf_driver.py",
+                "tests/test_perf_baseline.py",
+                "tests/bench_word_many.py",
                 "tests/test_desktop_metrics.py",
                 "tests/bench_library_screen.py",
                 "tests/bench_word_screen.py",

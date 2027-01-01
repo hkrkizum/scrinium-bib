@@ -62,7 +62,12 @@ class PerformanceCI(unittest.TestCase):
             perf,
             r"pull_request_target|upload-artifact|secrets\.|self-hosted|: write|actions/cache",
         )
-        for file in ["tests/performance/run.py", "tests/performance/baselines.json"]:
+        for file in [
+            "tests/performance/run.py",
+            "tests/performance/baselines.json",
+            "tests/test_perf_baseline.py",
+            "tests/bench_word_many.py",
+        ]:
             self.assertEqual(classify([file]), "desktop")
         self.assertIn("github.event.repository.visibility == 'public'", perf)
         self.assertIn("github.ref_type == 'branch'", perf)
