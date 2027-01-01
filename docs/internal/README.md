@@ -2,6 +2,10 @@
 
 このディレクトリには，検討時点の仕様や試験結果を残しています。現行の操作と検証コマンドは [利用者向けマニュアル](../README.md) と [開発者マニュアル](../development-ja.md) を参照してください。
 
+## 画面に依存しないサービスと保存の境界
+
+[今回のレビューと判断](headless-75-ja.md) · [画面ごとの処理](gui-boundaries-75-ja.md) · [保存側の判断と制約](storage-boundaries-75-ja.md) · [サービスごとの依存先と差し替え](injection-75-ja.md)
+
 ## v0.13.x の改善
 
 [画面とサービスの責務分離・回帰確認](service-boundaries-ja.md) · [性能 QA の運用と測定条件](performance-qa-ja.md)

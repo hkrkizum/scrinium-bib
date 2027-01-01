@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [文献操作](../../crates/reference-services/src/catalog.rs) | `Library<S>`，発行処理，削除前の保護，エラーの分類 | 登録には `ReferenceRegistration`，編集には `ReferenceEditor` だけを要求する。コマンド全体を扱う `execute` は一覧や分類の契約も使う |
 | [添付](../../crates/reference-services/src/attachments.rs) | 添付の読取，閲覧設定の取得，追加，取消と競合の判定 | 閲覧できる PDF がないときは設定を取りに行かない。複数件の途中で止まったら確定件数を返す |
+| [研究プロジェクト](../../crates/reference-services/src/research.rs) | 読取，研究記録，セル編集セッション，モデルの版の照合 | 選択範囲，候補読取の上限，保存確定後の再読込失敗 |
 | [復元前の保護](../../crates/reference-services/src/protection.rs) | 準備処理が返すロック等の保持対象と，その間に行う操作 | 準備に失敗したら操作を呼ばない。成功時は操作が終わるまで保持する |
 | [承認](../../crates/reference-services/src/review.rs) | 対象との一致判定，再検証，確認案の作成，確定処理 | 別の操作への承認を流用しない。確認を返した時点で書き込まない |
 | [選択の再照合と出力](../../crates/reference-services/src/publication.rs) | 文献の読取，直前の確認，保存，追跡先の登録 | 同じ ID で内容が異なる文献を混ぜない。保存後に追跡登録が失敗しても保存を繰り返さない |
