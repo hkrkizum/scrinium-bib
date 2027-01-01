@@ -67,11 +67,6 @@ fn sample(pid: u32, driver: &mut Samples, app: &mut Samples) {
             }
         }
     }
-    if let Ok(children) = fs::read_to_string(format!("{path}/task/{pid}/children")) {
-        for child in children.split_whitespace().filter_map(|s| s.parse().ok()) {
-            sample(child, driver, app)
-        }
-    }
 }
 
 /// Sample a matched trial using a monotonic clock. Retain all failures.
@@ -110,6 +105,23 @@ pub fn compare(engine: &str, case: &str, binary: &str, directory: &Path) -> Resu
                 return Err("trial timeout".into());
             }
             sample(child.pid(), &mut driver, &mut app);
+            let log = if engine == "python" {
+                directory.join(format!("{case}.log"))
+            } else {
+                directory.join("driver.log")
+            };
+            if let Ok(log) = fs::read_to_string(log) {
+                for pid in log
+                    .lines()
+                    .filter_map(|line| {
+                        line.strip_prefix("APP pid=")
+                            .or_else(|| line.strip_prefix("DRIVER pid="))
+                    })
+                    .filter_map(|s| s.parse().ok())
+                {
+                    sample(pid, &mut driver, &mut app)
+                }
+            }
             if let Some(status) = child.poll()? {
                 finished = Some(status);
                 break;

@@ -341,15 +341,25 @@ impl Desktop {
         let clip = Owned::spawn(
             self.command("xclip")
                 .args(["-selection", "clipboard", "-in", "-quiet"])
-                .stdin(input)
-                .stderr(Stdio::null()),
+                .stdin(input),
         )?;
         self.clip.replace(Some(clip));
-        self.wait_for(
-            "clipboard sentinel",
-            TOOL,
-            || Ok(self.clipboard()? == value),
-        )
+        self.wait_for("clipboard sentinel", TOOL, || {
+            self.clip
+                .borrow_mut()
+                .as_mut()
+                .ok_or("missing clipboard owner")?
+                .alive()?;
+            let seen = self.clipboard()?;
+            if seen != value {
+                eprintln!(
+                    "expected clipboard bytes {}, observed {:?}",
+                    value.len(),
+                    seen
+                );
+            }
+            Ok(seen == value)
+        })
     }
     /// Read the private UTF-8 clipboard.
     pub fn clipboard(&self) -> Result<String> {

@@ -104,6 +104,7 @@ def search_and_copy(desktop, title, key):
 
 
 def pilot(desktop, case):
+    print(f"DRIVER pid={os.getpid()}", flush=True)
     first, second = ("alpine", "ridge"), ("boreal", "forest")
     with desktop.start():
         desktop.wait(
@@ -216,6 +217,8 @@ class Desktop:
     def start(self, path=None):
         args = [self.db] if path is None else ["--open-existing", path]
         with running(self.binary, *args) as self.app, capture_failure():
+            if os.environ.get("SCRINIUM_E2E_SUITE", "").startswith("pilot"):
+                print(f"APP pid={self.app.pid}", flush=True)
             self.wait(
                 "visible library window",
                 lambda: output(
