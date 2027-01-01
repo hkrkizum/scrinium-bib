@@ -303,12 +303,18 @@ name            = "writers"
 paths           = ["src/writers.rs"]
 
 [[layers]]
-allow           = ["attachments", "store", "transfer"]
+allow = ["attachments", "store", "transfer"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_application", "reference_import", "rusqlite", "tempfile", "time"]
-external_mode   = "opt-in"
-name            = "staging-tests"
-paths           = ["src/attachments/staging_tests.rs"]
+external_allow = [
+  "reference_application",
+  "reference_import",
+  "rusqlite",
+  "tempfile",
+  "time",
+]
+external_mode = "opt-in"
+name = "staging-tests"
+paths = ["src/attachments/staging_tests.rs"]
 
 [[layers]]
 allow           = ["search", "sort", "store"]
