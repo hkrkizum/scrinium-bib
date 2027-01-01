@@ -8,8 +8,8 @@ use gpui_kit::component::{
 use reference_citation::quarto::scan;
 use reference_domain::{Author, Reference};
 use std::collections::{BTreeMap, BTreeSet};
-use store::references::CHOICES;
-pub(super) use store::references::{candidates, search};
+use super::store::references::CHOICES;
+pub(super) use super::store::references::{candidates, search};
 
 type Outcome<T> = Result<T, &'static str>;
 const CHANGED: &str = "project-changed";
