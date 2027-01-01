@@ -262,9 +262,10 @@ jobs:
           set -- /usr/share/vulkan/icd.d/lvp_icd*.json
           test -f "$1"
           export VK_ICD_FILENAMES="$1"
+          qa=target/distribution-qa
           chmod +x target/distribution-qa/desktop-qa
           timeout 90s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
-            target/distribution-qa/desktop-qa distribution linux "$stem/scrinium-bib"
+            "$qa"/desktop-qa distribution linux "$stem/scrinium-bib"
           . /etc/os-release
           echo "$VERSION_CODENAME=$VERSION_ID" >> "$GITHUB_OUTPUT"
   windows:
@@ -296,8 +297,9 @@ jobs:
           sha256sum --check ./*.zip.sha256
           mkdir package
           C:/Windows/System32/tar.exe -xf ./*.zip -C package
-          target/distribution-qa/desktop-qa.exe distribution bundle package
-          target/distribution-qa/desktop-qa.exe distribution windows package/scrinium-bib.exe
+          qa=target/distribution-qa
+          "$qa"/desktop-qa.exe distribution bundle package
+          "$qa"/desktop-qa.exe distribution windows package/scrinium-bib.exe
           echo "result=success" >> "$GITHUB_OUTPUT"
       - id: installer
         name: Verify user install, reinstall and safe removal
@@ -305,7 +307,8 @@ jobs:
         run: |
           setup=scrinium-bib-x86_64-pc-windows-gnu-setup.exe
           sha256sum --check "$setup.sha256"
-          target/distribution-qa/desktop-qa.exe distribution installer "$setup" package
+          qa=target/distribution-qa
+          "$qa"/desktop-qa.exe distribution installer "$setup" package
           echo "result=success" >> "$GITHUB_OUTPUT"
   complete:
     name: QA complete
