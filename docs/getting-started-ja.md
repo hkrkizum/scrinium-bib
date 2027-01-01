@@ -19,7 +19,7 @@
 
 ライブラリは，論文や本をまとめて保管する場所です。複数の原稿で同じライブラリの文献を使えます。
 
-1. [配布版](https://github.com/hkrkizum/scrinium-bib/releases/latest)を入手し，[Windows](distribution-ja.md#windows) または [Ubuntu・WSL2](distribution-ja.md#linux) の手順で起動します。Windows のインストーラを使った場合は，スタートメニューから「Scrinium Bib」を選びます。
+1. [配布版](https://github.com/hkrkizum/scrinium-bib/releases/latest)を入手し，[インストールマニュアル](installation-ja.md)の手順で起動します。Windows のインストーラを使った場合は，スタートメニューから「Scrinium Bib」を選びます。
 2. 「ライブラリを選択」が開いたら，「**新規作成**」を押します。最初は「既存のライブラリ」が選ばれています。
 3. 「参照」で書き込めるフォルダーを選び，ファイル名を `practice.sqlite3` にします。入力欄で，表示されたパスの末尾のファイル名だけを変更することもできます。
 4. 「作成して開く」を押します。中央に空の「文献一覧」，右に「文献を登録」が表示されます。

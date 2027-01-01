@@ -1,104 +1,18 @@
-# 配布版の入手とリリース
+# 旧版からの更新とリリース
 
-[Windows](#windows) · [Linux](#linux) · [旧版からの更新](#旧版からの更新) · [開発者向けの検証](#開発環境で検証する) · [リリース手順](#リリースを公開する)
+[インストールマニュアル](installation-ja.md) · [旧版からの更新](#旧版からの更新) · [開発者向けの検証](#開発環境で検証する) · [リリース手順](#リリースを公開する)
 
 ## アプリを起動する
 
-[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) の Assets から，利用する OS の配布ファイルと，ファイル名の末尾に `.sha256` が付いた検証用ファイルを取得します。両方を同じフォルダーに保存してください。更新する場合は，先に[旧版からの更新](#旧版からの更新)を確認してください。
-
-| 対象 | 配布ファイル | 起動方法 |
-| --- | --- | --- |
-| [Windows 11 x64・インストーラ](#windows) | `scrinium-bib-x86_64-pc-windows-gnu-setup.exe` | スタートメニューの「Scrinium Bib」 |
-| [Windows 11 x64・単体版](#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
-| [Ubuntu 22.04・24.04 x64](#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
-
-初回起動で「ライブラリを選択」が開いたら，[はじめての Scrinium Bib](getting-started-ja.md#ライブラリを作る) に進みます。
-
-[v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 以降は [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
-
-文献管理，研究ノート，PDF 本文の語句検索と BM25 は配布版だけで利用できます。意味検索と統合検索を使う場合は，[検索モデルの設定](research-ja.md#モデルを設定する)を参照してください。標準の RTen は本体に含まれます。モデルとトークナイザーは別途入手します。
-
-ZIP または tar.gz を展開した場合は実行ファイル 1 個を移して使えます。PDF ビューア，原稿プレビュー，標準の引用スタイルと言語データを内蔵しています。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で変更できます。
+[配布ファイルの選択と初回起動](installation-ja.md#アプリを起動する)，[学習済みモデルの配置](installation-ja.md#学習済みモデルのダウンロード)はインストールマニュアルを参照してください。
 
 ### Windows
 
-アプリ本体はどちらも同じです。実行ファイルとインストーラにはコード署名を付けていません。選んだファイルと対応する `.sha256` の保存先で PowerShell を開き，次のいずれかを実行します。
-
-#### スタートメニューから起動したい場合
-
-```powershell
-$setup = "scrinium-bib-x86_64-pc-windows-gnu-setup.exe"
-$expected = ((Get-Content "$setup.sha256" -Raw -ErrorAction Stop) -split "\s+")[0]
-if ((Get-FileHash $setup -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
-    throw "Checksum mismatch"
-}
-Start-Process -FilePath ".\$setup" -Wait
-```
-
-1. インストーラで [MIT ライセンス](../LICENSE)を読み，同意する場合はチェックを入れて次へ進みます。
-2. インストール先を選びます。既定は現在のユーザーの `%LOCALAPPDATA%\Programs\Scrinium Bib` です。管理者権限を使わず書き込める場所を選んでください。文献の保存先は[ライブラリの設定](settings-ja.md#保存場所を変更する)で変更します。
-3. スタートメニューの「Scrinium Bib」から起動します。更新時はアプリを閉じて新版のインストーラを実行します。登録済みの場所を使います。別の場所に移す場合は，設定を残してアンインストールし，再度インストールしてください。
-
-**削除するとき**は Windows の「設定」→「アプリ」→「インストールされているアプリ」で Scrinium Bib を選びます。端末設定は通常残ります。削除を選択すると，既定の設定フォルダーのアプリ設定，ショートカット，最近開いたライブラリの履歴を削除します。同じユーザーの ZIP 版にも影響します。ライブラリ，添付 PDF，原稿，バックアップ，追加したスタイルは残ります。
-
-v0.11.3 のインストーラでは，場所は既定値に固定され，削除時の設定も常に残ります。
-
-#### 好きなフォルダーで使いたい場合
-
-ZIP を展開して，実行ファイル 1 個で使えます。スタートメニューへの登録はありません。
-
-```powershell
-$zip = "scrinium-bib-x86_64-pc-windows-gnu.zip"
-$expected = ((Get-Content "$zip.sha256" -Raw -ErrorAction Stop) -split "\s+")[0]
-if ((Get-FileHash $zip -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
-    throw "Checksum mismatch"
-}
-Expand-Archive $zip -DestinationPath .\scrinium-bib -ErrorAction Stop
-.\scrinium-bib\scrinium-bib.exe
-```
+[インストーラと ZIP の使い方，アンインストール時の注意](installation-ja.md#windows)
 
 ### Linux
 
-Ubuntu 22.04・24.04（x64）では，次の手順で展開して起動します。v0.10.2 からキーボード処理のライブラリを本体に組み込みました。`libxkbcommon-x11-0` を個別に入れる必要はありません。
-
-```sh
-sha256sum --check scrinium-bib-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
-  tar -xzf scrinium-bib-x86_64-unknown-linux-gnu.tar.gz &&
-  ./scrinium-bib-x86_64-unknown-linux-gnu/scrinium-bib
-```
-
-### Ubuntu・WSL2 で起動できないとき
-
-- **旧版で `libxkbcommon-x11.so.0` が見つからない**　v0.10.2 以降の実行ファイルに入れ替えます。複数のコピーがあるときは展開先で `./scrinium-bib` を実行します。
-- **共有ライブラリの不足**　`ldd ./scrinium-bib` で `not found` の行を確認します。v0.13.0 は glibc 2.35 以降，GCC のランタイムと `libxcb.so.1` を使用します。Ubuntu 20.04 など古い環境では OS を更新してください。
-- **ウィンドウを表示できない**　X11 または Wayland，グラフィックスドライバー，フォントを確認します。WSL2 では Windows 側で [WSLg の動作条件](https://learn.microsoft.com/ja-jp/windows/wsl/tutorials/gui-apps)を確認します。ドライバーも Windows 側で更新します。
-
-最小構成の Ubuntu で描画環境や日本語フォントが不足している場合の例です。GPU を使用するときは機器に対応したドライバーを選びます。
-
-```sh
-sudo apt-get update
-sudo apt-get install libxcb1 libgcc-s1 libfontconfig1 libwayland-client0 libvulkan1 libegl1 mesa-vulkan-drivers fonts-noto-cjk
-```
-
-### アイコンを使う
-
-Windows では GUI の実行ファイルに 16〜256 px のアイコンを埋め込んでいます。X11 ではウィンドウに画像を設定します。ショートカット用の [scrinium-bib.svg](../assets/scrinium-bib.svg) は必要に応じて実行ファイルの隣に保存してください。
-
-Wayland のランチャーに登録する場合は，次の例の 2 つのパスを展開先の絶対パスに変更して，`~/.local/share/applications/scrinium-bib.desktop` に保存します。ファイル名をウィンドウのアプリ ID に合わせます。
-
-```ini
-[Desktop Entry]
-Type=Application
-Name=Scrinium Bib
-Exec=/opt/scrinium-bib/scrinium-bib
-Icon=/opt/scrinium-bib/scrinium-bib.svg
-Categories=Office;Science;
-Terminal=false
-```
-
-### OSS ライセンスを確認する
-
-[「ライブラリ」→「OSSライセンス」](library-guide-ja.md#oss-ライセンスを確認する)で本体と第三者のソフトウェアやデータの権利表示を検索できます。`option-ext` には MPL 2.0 に基づくソースと[配布元](https://crates.io/api/v1/crates/option-ext/0.2.0/download)を収録しています。実行ファイルに `--licenses-json` を付けて起動すると，一覧を JSON 形式で標準出力に書き出します。
+[Ubuntu・WSL2 での起動とトラブル対処](installation-ja.md#linux)
 
 ## 旧版からの更新
 
@@ -106,7 +20,7 @@ Terminal=false
 > **新版を初めて起動する前に，旧版で完全バックアップを作成してください。** v0.13.0 で v0.12.0 のライブラリを開くと，研究プロジェクトに必要なデータベース形式へ自動更新されます（スキーマ 9 → 17）。研究機能を使わない場合も更新されます。更新後のライブラリは旧版で開けません。
 
 1. アプリ上部の「バックアップ」で[完全バックアップ](settings-ja.md#自動保存と完全バックアップ)を作ります。**端末の設定，執筆先の登録情報，作業中の原稿，書誌ファイルは別に保管してください。** 追加した CSL も[端末の設定フォルダー](settings-ja.md#端末の設定とライブラリの設定)にあります。
-2. アプリを終了してから，[Windows](#windows) または [Linux](#linux) の手順で新版をインストールするか，別の場所に展開します。旧版の実行ファイルを残す場合は，どちらの版を起動しているか確認してください。
+2. アプリを終了してから，[Windows](installation-ja.md#windows) または [Linux](installation-ja.md#linux) の手順で新版をインストールするか，別の場所に展開します。旧版の実行ファイルを残す場合は，どちらの版を起動しているか確認してください。
 3. 下の表で執筆先の引き継ぎ方法を確認してから，新版を起動します。以前のライブラリが開かない場合は「既存のライブラリ」で元の SQLite ファイルを指定してください。文献，添付 PDF，執筆先を確認します。
 
 | 更新前の状態 | 執筆先の引き継ぎ |
@@ -143,11 +57,13 @@ v0.11.3 のライブラリはそのまま使えます。文献の再取込は不
 - 取込と提出前の確認では，全角と半角の数字で書かれた同じ PMID を重複として扱います。先頭のゼロは区別し，登録済みの表記は保ちます。
 - DOI と DOI リンクの指す文献が異なる場合，Word と CSL JSON の両方で不一致を確認できます。既存の原稿は自動で書き換えません。
 - 設定で日本語と英語を切り替えられます。[コマンドパレット](library-guide-ja.md#コマンドパレットで操作を探す)では，どちらの言語でも操作を検索できます。
-- Windows の新規インストールでは MIT ライセンスの確認後に保存先を選べます。更新時は登録済みの場所を使います。[設定を削除する場合の注意](#windows)もご確認ください。
+- Windows の新規インストールでは MIT ライセンスの確認後に保存先を選べます。更新時は登録済みの場所を使います。[設定を削除する場合の注意](installation-ja.md#windows)もご確認ください。
 
 ### v0.11.3 で Windows インストーラに切り替える場合
 
-ZIP 版を終了してから，[インストーラ](#windows)を実行します。スタートメニューで「Scrinium Bib」を選び，これまでのライブラリが開くことを確認してください。v0.11.2 とデータ形式は同じで，文献の再取込は不要です。
+v0.11.3 のインストーラでは，場所は既定値に固定され，削除時の設定も常に残ります。
+
+ZIP 版を終了してから，[インストーラ](installation-ja.md#windows)を実行します。スタートメニューで「Scrinium Bib」を選び，これまでのライブラリが開くことを確認してください。v0.11.2 とデータ形式は同じで，文献の再取込は不要です。
 
 以前の ZIP 版の実行ファイルとショートカットは残ります。同じ名前の実行ファイルがインストール先にある場合は，そのファイルを別の場所に移してからインストーラを再実行してください。ZIP 版を引き続き使うこともできます。
 

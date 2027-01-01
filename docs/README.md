@@ -1,6 +1,6 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.13.0（Alpha）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [開発環境](development-ja.md)
+このマニュアルは v0.13.0（Alpha）向けです。[インストール](installation-ja.md) · [学習済みモデルのダウンロードと配置](installation-ja.md#学習済みモデルのダウンロード) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [開発環境](development-ja.md)
 
 | 目的 | 使う場所 | 保存されるもの |
 | --- | --- | --- |
