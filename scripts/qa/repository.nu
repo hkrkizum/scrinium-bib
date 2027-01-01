@@ -1,4 +1,5 @@
 use ../ci/scope.nu document-kind
+use ../build/desktop.nu prepare-desktop
 
 # Inspect exactly one immutable tree, including index-only renames and modes.
 def git-value [...args: string]: nothing -> string {
@@ -247,6 +248,7 @@ def build-products [repository: path]: nothing -> nothing {
     # Use the shared dependency cache while building from new source paths.
     let core = $env.CARGO_TARGET_DIR? | default ($repository | path join target) | path expand
     try {
+        if $env.SCRINIUM_QA_BUILT? != '1' { prepare-desktop }
         cargo build --target-dir $core --locked -p reference-cli -p scrinium-bib --bin reference-cli --bin scrinium-bib
         let config = open dist-workspace.toml
         let release = $"v($config.package.version)"

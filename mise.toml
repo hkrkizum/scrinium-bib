@@ -51,12 +51,18 @@ run = [
   "timeout 30s cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe --bin scrinium-gpui-probe",
 ]
 
+[tasks."library:prepare"]
+description = "Resolve the desktop dependency graph before generating notices offline"
+hide        = true
+run         = "nu --no-config-file scripts/build/desktop.nu"
+
 [tasks.library]
-depends     = ["setup:desktop"]
+depends     = ["setup:desktop", "library:prepare"]
 description = "Open the local reference library"
 run         = "cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib"
 
 [tasks."library:build"]
+depends     = ["library:prepare"]
 description = "Build the scrinium-bib desktop app without launching it"
 run         = "cargo build --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib"
 
@@ -73,6 +79,7 @@ description = "Measure search and paging on 100,000 synthetic references"
 run         = "cargo run --locked --release -p reference-cli -- benchmark"
 
 [tasks."perf:styles"]
+depends     = ["library:prepare"]
 description = "Measure citation previews on 100,000 synthetic references"
 run         = "cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --example citation_performance"
 
@@ -133,6 +140,7 @@ hide = true
 run  = "cargo clippy --locked --manifest-path crates/reference-pdf/Cargo.toml --all-targets -- -D warnings"
 
 [tasks."product:check"]
+depends = ["library:prepare"]
 description = "Lint and test desktop, runtime, PDF and inference together"
 run = [
   "cargo clippy --locked -p reference-runtime -p reference-inference -p reference-pdf -p scrinium-bib --all-targets -- -D warnings",
@@ -161,6 +169,7 @@ run = [
 ]
 
 [tasks."clippy:desktop"]
+depends = ["library:prepare"]
 hide = true
 run = [
   "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --all-targets -- -D warnings",
@@ -519,6 +528,7 @@ run = [
   "nu --no-config-file tests/ci/test_performance.nu",
   "nu --no-config-file tests/ci/test_release.nu",
   "nu --no-config-file tests/ci/test_scope.nu",
+  "nu --no-config-file tests/qa/test-desktop-build.nu",
   "nu --no-config-file tests/qa/test-external.nu",
   "nu --no-config-file tests/qa/test-isolation.nu",
   "nu --no-config-file tests/qa/test-nu-lint.nu",

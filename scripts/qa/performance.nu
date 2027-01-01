@@ -1,3 +1,5 @@
+use ../build/desktop.nu [desktop-metadata-args prepare-desktop]
+
 # Warm only the executables and test targets used by this serial plan.
 export def components [...cases: string]: nothing -> list<any> {
     let desktop = ['--manifest-path' crates/scrinium-bib/Cargo.toml '--features' library]
@@ -57,6 +59,9 @@ export def components [...cases: string]: nothing -> list<any> {
             }
         ]
     }
+    if ($groups | any {|group| 'crates/scrinium-bib/Cargo.toml' in $group.args }) {
+        $groups = $groups | prepend {name: 'Desktop dependencies', args: (desktop-metadata-args)}
+    }
     $groups
 }
 
@@ -109,12 +114,15 @@ def main [
         let profile = if $action == prepare { $suite } else { $action }
         let selection = $env.SCRINIUM_PERF_CASE? | default L03
         let cases = ^$tool plan $profile $selection | from json
+        let build = {|args|
+            if ($args | first) == metadata { prepare-desktop ...$args } else { cargo ...$args }
+        }
         if $action == prepare {
-            prepare $cases {|args| cargo ...$args } --record
+            prepare $cases $build --record
             return
         }
         if $env.SCRINIUM_PERF_PREPARED? != '1' and not ($profile == quick and $env.SCRINIUM_QA_BUILT? == '1') {
-            prepare $cases {|args| cargo ...$args }
+            prepare $cases $build
         }
         load-env {
             SCRINIUM_PERF_TIMESTAMP: (date now | date to-timezone UTC | format date %+)

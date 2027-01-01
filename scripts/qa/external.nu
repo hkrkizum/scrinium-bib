@@ -1,3 +1,5 @@
+use ../build/desktop.nu prepare-desktop
+
 # Credentials and user libraries are unnecessary for these public artifacts.
 export def verify-file [file: path, expected: string]: nothing -> nothing {
     if ($file | path type) != file or $expected !~ '^[a-f0-9]{64}$' {
@@ -115,6 +117,7 @@ def "main rten" []: nothing -> nothing {
             | insert url $"($base)/($cfg.tokenizer.file)?download=true"
         ) ($weights | path join tokenizer.json)
         let manifest = "crates/scrinium-bib/Cargo.toml"
+        prepare-desktop
         cargo build --locked --manifest-path $manifest --features library --bin scrinium-bib
         let output = cargo metadata --locked --no-deps --format-version 1 --manifest-path $manifest | from json | get target_directory
         let binary = $output | path join debug scrinium-bib

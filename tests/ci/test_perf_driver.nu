@@ -8,7 +8,24 @@ def main []: nothing -> nothing {
             assert ($arg in $command)
         }
     }
-    assert equal (components L01 L02 L03 | get name) ['Desktop (debug)' 'Desktop QA (debug)']
+    $env.CARGO_BUILD_TARGET = 'x86_64-unknown-linux-gnu'
+    assert equal (components L01 L02 L03 | get name) ['Desktop dependencies' 'Desktop (debug)' 'Desktop QA (debug)']
+    for cases in [
+        [Q01]
+        [Q02]
+        [L01 Q01 M01-docx]
+    ] {
+        let groups = components ...$cases
+        let dependencies = $groups | where name == 'Desktop dependencies'
+        assert equal ($dependencies | length) 1
+        assert equal (
+            $groups
+            | first
+            | get args
+            | str join ' '
+        ) 'metadata --locked --format-version 1 --features scrinium-bib/library --filter-platform x86_64-unknown-linux-gnu'
+    }
+    assert ('Desktop dependencies' not-in (components S01 S02 S03 A01 | get name))
     for case in [
         Q02
         M01-docx
