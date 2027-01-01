@@ -632,7 +632,9 @@ fn repeated_copies_skip_formatting_only_for_the_same_confirmed_publication() -> 
     let first = store.publish("Paper", &[a, b])?;
     let count = manage::formats();
     assert_eq!(count, before + 1);
+    let checks = super::super::destination::checks();
     let next = store.publish("Paper", &[a, b, a])?;
+    assert_eq!(super::super::destination::checks() - checks, 1);
     assert_eq!(next.text, first.text);
     assert_eq!(next.added, 0);
     let other = store.publish_with("Paper", &[b], Some("p. 3"))?;

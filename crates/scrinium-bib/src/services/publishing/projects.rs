@@ -621,15 +621,15 @@ impl Store {
         {
             return Err("project-word-group-limit");
         }
-        before.verify_filter()?;
         if let Some(revision) = before.confirmed_revision(&file, ids)? {
-            self.check_inputs(before)?;
             let text = before.copy_text(&self.registry.db, ids, locator)?;
             if before.stamp(&self.registry.db)? == revision {
                 if self.catalog_path()? != file {
                     return Err(LIBRARY);
                 }
-                before.verify_output()?;
+                // A read-only copy has no staged write. Validate ownership and
+                // hash the destination once, after confirming the library stamp.
+                self.check_inputs(before)?;
                 return Ok(Published {
                     catalog,
                     text,

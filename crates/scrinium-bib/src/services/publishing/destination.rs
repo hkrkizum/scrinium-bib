@@ -102,8 +102,20 @@ pub(super) fn unchanged(path: &Path, expected: &str) -> Outcome<()> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn checks() -> usize {
+    CHECKS.with(std::cell::Cell::get)
+}
+
 // An offline destination is not evidence of a failed write.
 pub(super) fn file_digest(path: &Path) -> Outcome<String> {
+    #[cfg(test)]
+    CHECKS.with(|n| n.set(n.get() + 1));
     let meta = path.symlink_metadata().map_err(|_| EXTERNAL)?;
     if !meta.is_file() || path.canonicalize().map_err(|_| EXTERNAL)? != path {
         return Err(EXTERNAL);
