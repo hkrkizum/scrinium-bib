@@ -1,5 +1,6 @@
 //! Recover destinations from rendered links, never from the requested source keys.
-use super::{Document, Result, Titles, W};
+use crate::documents::{Document, Result, W};
+pub(super) type Titles = BTreeMap<String, String>;
 use quick_xml::{Reader, escape::resolve_predefined_entity, events::Event};
 use std::collections::BTreeMap;
 

@@ -76,6 +76,7 @@ allow = [
   "driver",
   "runner",
   "scenarios",
+  "root",
   "perf",
 ]
 dependency_mode = "opt-in"

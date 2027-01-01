@@ -2,7 +2,9 @@
 mod actions;
 mod fixture;
 mod soak;
-use self::actions::Screen;
+#[cfg(test)]
+use self::actions::Edit;
+use self::actions::{Screen, edits, sample};
 use super::{lifetime::Lifetime, session::Session};
 use crate::{driver::Desktop, environment::Result, fixtures::read_db};
 use serde_json::{Value, json};
@@ -14,21 +16,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-#[derive(PartialEq, Debug)]
-enum Edit {
-    Authors,
-    Import,
-}
-
-fn edits(case: &str) -> Result<&'static [Edit]> {
-    match case {
-        "M02" => Ok(&[Edit::Authors, Edit::Import]),
-        "M02-editor" => Ok(&[Edit::Authors]),
-        "M02-import" => Ok(&[Edit::Import]),
-        _ => Err("Unknown edit diagnostic".into()),
-    }
-}
 
 struct Plan<'a> {
     case: &'a str,
@@ -70,10 +57,6 @@ impl Plan<'_> {
             }
         }
     }
-}
-
-fn sample(session: &Mutex<Session>) -> Result<Value> {
-    session.lock().map_err(|_| "session lock")?.sample()
 }
 
 fn descendants(row: &Value) -> Result<u64> {

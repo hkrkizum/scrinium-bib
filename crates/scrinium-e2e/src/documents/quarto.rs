@@ -2,8 +2,10 @@
 #[path = "render.rs"]
 mod render;
 
-use self::render::{parse_docx, parse_html};
-use super::{BTreeMap, Document, MAIN, MIB, Package, Path, Result, W, fs, one};
+use self::render::{Titles, parse_docx, parse_html};
+#[cfg(test)]
+use super::W;
+use super::{MAIN, MIB, Package, Path, Result, fs, one};
 use crate::environment::{Owned, Profile};
 use serde_json::{Value, json};
 use std::{
@@ -14,7 +16,6 @@ use std::{
     time::Duration,
 };
 
-type Titles = BTreeMap<String, String>;
 const Q2: &str = "q266d8055c0b1dd795";
 const DIALECTS: [(&str, &str, &str); 3] = [
     ("csl_json", "json", "csljson"),

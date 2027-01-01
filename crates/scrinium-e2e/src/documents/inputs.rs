@@ -1,6 +1,10 @@
 //! Synthetic DOCX and ODT packages for desktop and command-line trials.
-use super::{MANIFEST, ODF, Package, Result};
-use crate::documents::{Parts, custom, package};
+use crate::documents::{Package, Parts, Result, custom, package};
+pub(super) const ODF: &str = "urn:oasis:names:tc:opendocument:xmlns:";
+pub(super) const MANIFEST: &str = "META-INF/manifest.xml";
+pub(super) const HEADER: &str = "\u{539f}\u{7a3f} & form [@somthing-comment]";
+pub(super) const TITLES: [&str; 2] = ["Alpha sample", "Beta sample"];
+
 use sha2::{Digest, Sha256};
 const BIB: &str = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
 fn source(n: usize, title: &str) -> String {

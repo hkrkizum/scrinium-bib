@@ -1,5 +1,5 @@
 //! T01 wall-clock observations remain independent of UI operation duration.
-use super::{actions::Screen, sample};
+use super::actions::{Screen, sample};
 use crate::{
     environment::Result,
     perf::{lifetime::phase, session::Session},

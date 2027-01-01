@@ -4,6 +4,7 @@ mod inputs;
 #[path = "protocol.rs"]
 mod protocol;
 pub(super) use self::inputs::native_variant;
+use self::inputs::{HEADER, MANIFEST, ODF, TITLES};
 pub use self::inputs::{draft, native, odt, pad_zip, revision};
 use self::protocol::verify_pdf;
 pub(crate) use self::protocol::worker;
@@ -15,11 +16,6 @@ use crate::environment::{Owned, Profile};
 #[cfg(test)]
 use serde_json::json;
 use std::{collections::BTreeMap, io::Read, path::Path, time::Duration};
-const ODF: &str = "urn:oasis:names:tc:opendocument:xmlns:";
-const MANIFEST: &str = "META-INF/manifest.xml";
-const HEADER: &str = "\u{539f}\u{7a3f} & form [@somthing-comment]";
-const TITLES: [&str; 2] = ["Alpha sample", "Beta sample"];
-
 pub(super) struct Fields {
     pub(super) lines: Vec<String>,
     pub(super) instructions: Vec<String>,

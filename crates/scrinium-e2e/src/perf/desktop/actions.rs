@@ -1,5 +1,24 @@
 //! Conditions sampled from the private XWD display. Every completed wait also samples ownership.
-use super::{Edit, edits, sample};
+use serde_json::Value;
+#[derive(PartialEq, Debug)]
+pub(super) enum Edit {
+    Authors,
+    Import,
+}
+
+pub(super) fn edits(case: &str) -> Result<&'static [Edit]> {
+    match case {
+        "M02" => Ok(&[Edit::Authors, Edit::Import]),
+        "M02-editor" => Ok(&[Edit::Authors]),
+        "M02-import" => Ok(&[Edit::Import]),
+        _ => Err("Unknown edit diagnostic".into()),
+    }
+}
+
+pub(super) fn sample(session: &Mutex<Session>) -> Result<Value> {
+    session.lock().map_err(|_| "session lock")?.sample()
+}
+
 use crate::{
     driver::Desktop,
     environment::Result,

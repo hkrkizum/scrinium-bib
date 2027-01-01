@@ -16,17 +16,7 @@ use self::{
 use crate::{documents::manuscripts as fixtures, driver::Desktop, environment::Result};
 use std::{fs, path::Path};
 
-fn copy_contains(d: &Desktop, label: &str, x: i32, y: i32, text: &str) -> Result {
-    d.copy("no selection")?;
-    d.wait(label, || {
-        if d.clipboard()?.contains(text) {
-            return Ok(true);
-        }
-        d.click(x, y)?;
-        d.key(&["ctrl+a", "ctrl+c"])?;
-        Ok(false)
-    })
-}
+use self::paper::{copy_contains, expect_text};
 
 /// Open the standalone comparison and check its actual title, even with several previews open.
 pub fn show_document(d: &Desktop, library: &str, path: &Path, title: &str) -> Result {
@@ -123,10 +113,6 @@ fn preview(
         body(d, &library)?;
         close(d, &library)
     })
-}
-
-fn expect_text(d: &Desktop, what: &str, text: &str) -> Result {
-    copy_contains(d, what, 920, 186, text)
 }
 
 fn replace(path: &Path, data: &[u8]) -> Result {

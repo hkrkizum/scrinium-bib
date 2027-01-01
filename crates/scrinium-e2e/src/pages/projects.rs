@@ -10,19 +10,8 @@ mod repair;
 pub use self::repair::repair;
 mod scan;
 
-fn ensure(valid: bool, error: &'static str) -> Result {
-    if valid { Ok(()) } else { Err(error.into()) }
-}
-
-fn replace(d: &Desktop, text: &str, submit: bool) -> Result {
-    d.copy(text)?;
-    if submit {
-        d.key(&["ctrl+a", "ctrl+v", "Return"])
-    } else {
-        d.key(&["ctrl+a", "ctrl+v"])
-    }
-}
-
+mod controls;
+use self::controls::{ensure, replace, restored};
 fn path_text(path: &Path) -> Result<&str> {
     path.to_str()
         .ok_or_else(|| "project path is not UTF-8".into())
@@ -34,13 +23,6 @@ fn first(d: &Desktop, key: &str) -> Result {
         d.key(&["ctrl+f", "Down", "Home", "ctrl+c"])?;
         Ok(d.clipboard()? == key)
     })
-}
-
-fn restored(d: &Desktop, toolbar: &[u8]) -> Result {
-    d.wait(
-        "dialog dismissed",
-        || Ok(d.toolbar_background()? == toolbar),
-    )
 }
 
 fn register(d: &Desktop, name: &str, target: &Path) -> Result {

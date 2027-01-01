@@ -1,5 +1,5 @@
 //! Read-only checks on citations, aliases and declared bibliography paths.
-use super::{ensure, replace, restored};
+use super::controls::{ensure, replace, restored};
 use crate::{driver::Desktop, environment::Result};
 use std::{
     fs,

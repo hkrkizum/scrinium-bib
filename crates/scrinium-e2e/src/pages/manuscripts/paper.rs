@@ -1,5 +1,20 @@
 //! Interactions with the rendered paper and compact side-by-side window.
-use super::{Desktop, Result, expect_text};
+use crate::{driver::Desktop, environment::Result};
+pub(super) fn copy_contains(d: &Desktop, label: &str, x: i32, y: i32, text: &str) -> Result {
+    d.copy("no selection")?;
+    d.wait(label, || {
+        if d.clipboard()?.contains(text) {
+            return Ok(true);
+        }
+        d.click(x, y)?;
+        d.key(&["ctrl+a", "ctrl+c"])?;
+        Ok(false)
+    })
+}
+
+pub(super) fn expect_text(d: &Desktop, what: &str, text: &str) -> Result {
+    copy_contains(d, what, 920, 186, text)
+}
 
 pub(super) fn paper_selection(rgb: &[u8]) -> bool {
     rgb.as_chunks::<3>()
