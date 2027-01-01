@@ -119,6 +119,15 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
     let latest = lib.research_observation(member, field)?;
     assert_eq!(latest.value, observed.value);
     assert!(latest.revision > observed.revision);
+    // Preparing and cancelling a replacement must preserve every quote.
+    let pages = db.evidence_pages(member, field)?;
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages.iter().map(|(_, p)| *p).collect::<Vec<_>>(), [5, 1]);
+    assert_eq!(lib.research_observation(member, field)?, latest);
+    assert!(
+        db.evidence_pages(member, &lib.research_fields(other.id)?[0])
+            .is_err()
+    );
     let after = lib.research_snapshot(trial.id)?;
     assert_eq!(before.cells, after.cells);
     assert_eq!(after.revisions[&(member.report, field.id)], latest.revision);

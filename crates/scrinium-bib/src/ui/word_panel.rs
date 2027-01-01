@@ -77,8 +77,7 @@ fn open(
         window_min_size: Some(size(px(400.), px(420.))),
         ..crate::ui::window_options()
     };
-    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-        window.set_window_title(label("title"));
+    let opening = crate::ui::dock::open(options, label("title"), cx, move |window, cx| {
         cx.new(|cx| Panel::new(preferred, locale, target, window, cx))
     });
     crate::ui::feedback::observe_window(
@@ -271,7 +270,7 @@ impl Panel {
             } else if this.tray != Tray::Closed && this.live.is_some() {
                 this.toggle(this.tray, window, cx);
             } else {
-                window.remove_window();
+                crate::ui::dock::close(window, cx);
             }
         });
         let path = cx.new(|cx| InputState::new(window, cx).placeholder(label("input")));
@@ -620,7 +619,9 @@ impl Panel {
                             _ if blocked => Notice::Key("unavailable"),
                             _ => Notice::Ready,
                         };
-                        if let Some(file) = this.source.as_ref().and_then(|p| p.file_name()) {
+                        if let Some(file) = this.source.as_ref().and_then(|p| p.file_name())
+                            && !crate::ui::dock::is_main(window, cx)
+                        {
                             window.set_window_title(&format!(
                                 "{} - {}",
                                 file.to_string_lossy(),

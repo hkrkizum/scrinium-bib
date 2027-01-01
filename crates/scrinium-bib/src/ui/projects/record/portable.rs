@@ -1,7 +1,5 @@
 //! Local IDs, file permissions and absolute paths never cross this boundary.
 use super::*;
-use reference_application::identifiers::{doi as normalized_doi, pmid as normalized_pmid};
-use reference_domain::Reference;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -21,49 +19,11 @@ pub(super) struct Style {
     pub(super) locale: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Entry {
-    pub(super) key: String,
-    pub(super) csl: Value,
-}
-
 impl Style {
     pub(super) fn valid(&self) -> bool {
         [&self.id, &self.revision, &self.locale]
             .iter()
             .all(|s| s.len() <= 2048 && !s.chars().any(char::is_control))
-    }
-}
-
-impl Entry {
-    pub(super) fn new(key: &str, work: &Reference) -> Outcome<Self> {
-        let output = quarto::prepare(std::slice::from_ref(work)).map_err(|_| BAD)?;
-        if !output.errors().is_empty() {
-            return Err(BAD);
-        }
-        let data: Vec<Value> = serde_json::from_str(output.json()).map_err(|_| BAD)?;
-        let csl = data.into_iter().next().ok_or(BAD)?;
-        Ok(Self {
-            key: key.to_owned(),
-            csl,
-        })
-    }
-
-    fn valid(&self) -> bool {
-        self.key.len() <= 8192
-            && quarto::valid_key(&self.key)
-            && self.csl["title"]
-                .as_str()
-                .is_some_and(|v| !v.trim().is_empty() && v.len() <= 16384)
-            && self.csl["id"].as_str().is_some_and(quarto::valid_key)
-            && ["DOI", "PMID"].iter().all(|k| {
-                self.csl.get(k).is_none_or(|v| {
-                    v.as_str().is_some_and(|s| {
-                        !s.trim().is_empty() && s.len() <= 16384 && !s.chars().any(char::is_control)
-                    })
-                })
-            })
     }
 }
 
@@ -393,55 +353,4 @@ fn json(path: &Path) -> bool {
         && path
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("json"))
-}
-
-// Never substitute another library's work for a public ID, even if DOI,
-// PMID and title all match. Only legacy entries lacking a public ID can
-// offer a unique candidate from a strong identifier and a matching title.
-pub(super) fn match_entries(db: &Path, entries: &[Entry]) -> Outcome<Vec<Candidate>> {
-    let mut by_id = HashMap::<&str, Vec<usize>>::new();
-    let mut by_title = HashMap::<&str, Vec<usize>>::new();
-    let mut matched = vec![None; entries.len()];
-    for (i, e) in entries.iter().enumerate() {
-        if e.csl.is_null() {
-            continue;
-        }
-        let title = e.csl["title"].as_str().ok_or(BAD)?.trim();
-        let native = e.csl["id"].as_str().ok_or(BAD)?;
-        if reference_domain::citation_token(&e.key).is_some() && e.key != native {
-            // A published public ID and the embedded CSL identity disagree.
-            continue;
-        }
-        if reference_domain::citation_token(native).is_some() {
-            by_id.entry(native).or_default().push(i);
-        } else if e.csl.get("DOI").is_some() || e.csl.get("PMID").is_some() {
-            by_title.entry(title).or_default().push(i);
-        }
-    }
-    SqliteStore::visit_identities(db, |id, key, title, doi, pmid| {
-        let indices = by_id.get(key).into_iter().chain(by_title.get(title.trim()));
-        for &i in indices.flatten() {
-            let data = &entries[i].csl;
-            if data["title"].as_str().map(str::trim) != Some(title.trim()) {
-                continue;
-            }
-            if let Some(expected) = data["DOI"].as_str()
-                && doi.map(normalized_doi) != Some(normalized_doi(expected))
-            {
-                continue;
-            }
-            if data["PMID"].as_str().is_some_and(|expected| {
-                Some(normalized_pmid(expected)) != pmid.map(normalized_pmid)
-            }) {
-                continue;
-            }
-            matched[i] = Some(if matched[i].is_some() { None } else { Some(id) });
-        }
-    })
-    .map_err(|_| "sync-library")?;
-    Ok(entries
-        .iter()
-        .zip(matched)
-        .map(|(e, id)| (e.key.clone(), id.flatten()))
-        .collect())
 }

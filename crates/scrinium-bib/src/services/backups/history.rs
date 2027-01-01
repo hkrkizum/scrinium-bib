@@ -19,7 +19,7 @@ const RECENT_CHANGES: usize = 3;
 type Result<T> = std::result::Result<T, StorageError>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Trigger {
+pub(crate) enum Trigger {
     Idle,
     Change,
     Restore,
@@ -39,16 +39,16 @@ struct Receipt {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub(super) enum Integrity {
+pub(crate) enum Integrity {
     Verified,
     Invalid,
     Unavailable,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
-pub(super) struct Verification {
-    pub(super) checked: i64,
-    pub(super) result: Integrity,
+pub(crate) struct Verification {
+    pub(crate) checked: i64,
+    pub(crate) result: Integrity,
 }
 
 impl Receipt {
@@ -77,19 +77,38 @@ impl Receipt {
 struct Ledger {
     full: Option<Receipt>,
     automatic: Vec<Receipt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending: Vec<Pending>,
 }
 
-pub(super) struct History {
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    receipt: Receipt,
+    seal: Option<String>,
+}
+
+impl Pending {
+    fn seal(receipt: &Receipt, library: &str) -> Result<String> {
+        SqliteStore::prepare_automatic_cleanup(
+            &receipt.path,
+            library,
+            receipt.created,
+            &receipt.fingerprint,
+        )
+    }
+}
+
+pub(crate) struct History {
     id: String,
     file: PathBuf,
     _guard: File,
 }
 
-pub(super) struct Generation {
-    pub(super) path: PathBuf,
-    pub(super) created: i64,
-    pub(super) database_bytes: u64,
-    pub(super) rotates: bool,
+pub(crate) struct Generation {
+    pub(crate) path: PathBuf,
+    pub(crate) created: i64,
+    pub(crate) database_bytes: u64,
+    pub(crate) rotates: bool,
 }
 
 fn retention(config: &BackupConfig, entries: impl Iterator<Item = (i64, bool)>) -> Vec<bool> {
@@ -107,7 +126,7 @@ fn retention(config: &BackupConfig, entries: impl Iterator<Item = (i64, bool)>) 
 }
 
 impl History {
-    pub(super) fn open(db: &Path, directory: &Path) -> Result<Self> {
+    pub(crate) fn open(db: &Path, directory: &Path) -> Result<Self> {
         let id = SqliteStore::retention_identity(db)?;
         fs::create_dir_all(directory)?;
         let guard = File::options()
@@ -140,7 +159,7 @@ impl History {
         Ok(())
     }
 
-    pub(super) fn record_full(&self, target: &Path, stats: &BackupStats) -> Result<()> {
+    pub(crate) fn record_full(&self, target: &Path, stats: &BackupStats) -> Result<()> {
         if stats.automatic || stats.partial || stats.missing != 0 || stats.library_id != self.id {
             return Err(Snapshot);
         }
@@ -149,7 +168,7 @@ impl History {
         self.save(&history)
     }
 
-    pub(super) fn verify_latest(&self, checked: i64) -> Result<Option<Verification>> {
+    pub(crate) fn verify_latest(&self, checked: i64) -> Result<Option<Verification>> {
         let mut history = self.read()?;
         let Some(receipt) = history.full.as_mut() else {
             return Ok(None);
@@ -169,7 +188,7 @@ impl History {
         Ok(Some(verification))
     }
 
-    pub(super) fn status(
+    pub(crate) fn status(
         &self,
         current: &BackupStats,
         config: Option<&BackupConfig>,
@@ -205,14 +224,14 @@ impl History {
     }
 
     /// The configured per-library directory, even before its first snapshot.
-    pub(super) fn automatic_root(&self, config: &BackupConfig) -> Option<PathBuf> {
+    pub(crate) fn automatic_root(&self, config: &BackupConfig) -> Option<PathBuf> {
         (!config.directory.as_os_str().is_empty())
             .then(|| config.directory.join(format!("Scrinium-{}", self.id)))
     }
 
     /// Estimate the next distinct pre-change snapshot from receipts only.
     /// Never use this estimate to authorize a deletion or a restore.
-    pub(super) fn forecast(&self, config: &BackupConfig, now: i64) -> Result<Vec<Generation>> {
+    pub(crate) fn forecast(&self, config: &BackupConfig, now: i64) -> Result<Vec<Generation>> {
         let Some(root) = self.automatic_root(config) else {
             return Ok(Vec::new());
         };
@@ -237,7 +256,7 @@ impl History {
             .collect())
     }
 
-    pub(super) fn automatic(
+    pub(crate) fn automatic(
         &self,
         store: &SqliteStore,
         config: &BackupConfig,
@@ -257,18 +276,27 @@ impl History {
         // manual copy, even with an automatic-looking name, has no receipt.
         // Preserve the receipts for other roots and unavailable copies. They
         // are never candidates for promotion or pruning until verified again.
-        let (mut candidates, inactive): (Vec<_>, Vec<_>) =
-            history.automatic.into_iter().partition(|receipt| {
+        let (mut candidates, inactive): (Vec<_>, Vec<_>) = std::mem::take(&mut history.automatic)
+            .into_iter()
+            .partition(|receipt| {
                 owns(&root, &receipt.path)
                     && SqliteStore::verify_backup(&receipt.path)
                         .is_ok_and(|s| receipt.matches(&self.id, true, &s))
             });
         // The ledger is newest operation first. A future-dated receipt
         // must not overshadow the snapshot made after a clock adjustment.
+        let retry = trigger != Trigger::Restore
+            && !candidates.is_empty()
+            && candidates.iter().all(|r| r.created <= now);
         let latest = candidates.first();
         if trigger == Trigger::Idle
             && latest.is_some_and(|r| r.created.div_euclid(86400) == now.div_euclid(86400))
         {
+            if retry {
+                history.automatic = candidates;
+                history.automatic.extend(inactive);
+                self.retry_cleanup(&root, &mut history)?;
+            }
             return Ok(None);
         }
         let current = store.backup_preflight()?;
@@ -287,6 +315,12 @@ impl History {
                 history.automatic = candidates;
                 history.automatic.extend(inactive);
                 self.save(&history)?;
+            } else {
+                history.automatic = candidates;
+                history.automatic.extend(inactive);
+            }
+            if retry {
+                self.retry_cleanup(&root, &mut history)?;
             }
             return Ok(None);
         }
@@ -326,39 +360,63 @@ impl History {
             .enumerate()
             .partition(|(i, _)| backward || trigger == Trigger::Restore || retain[*i]);
         history.automatic = kept.into_iter().map(|(_, r)| r).chain(inactive).collect();
+        // Persist the generation and every cleanup authorization together.
+        // A failure to recheck a candidate must not orphan the new backup.
+        history
+            .pending
+            .extend(stale.into_iter().map(|(_, receipt)| Pending {
+                receipt,
+                seal: None,
+            }));
         self.save(&history)?;
-        for (_, receipt) in stale {
-            self.prune(&root, &receipt)?;
+        if !backward && trigger != Trigger::Restore {
+            self.retry_cleanup(&root, &mut history)?;
         }
         Ok(Some(target))
     }
 
-    fn prune(&self, root: &Path, receipt: &Receipt) -> Result<()> {
-        SqliteStore::check_backup_parent(root)?;
-        let path = &receipt.path;
-        if !owns(root, path)
-            || !SqliteStore::verify_backup(path)
-                .is_ok_and(|stats| receipt.matches(&self.id, true, &stats))
-        {
-            return Ok(());
-        }
-        // A verified automatic archive is flat. Never recursively remove
-        // anything or follow a path supplied by the archive.
-        for file in [
-            "library.toml",
-            "library.sqlite3.editor-settings",
-            "library.sqlite3.list-settings",
-            "README.html",
-            "library.sqlite3",
-            "manifest.json",
-        ] {
-            match fs::remove_file(path.join(file)) {
-                Ok(()) => {}
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                Err(err) => return Err(err.into()),
+    fn retry_cleanup(&self, root: &Path, history: &mut Ledger) -> Result<()> {
+        let before = history.pending.len();
+        // A pending entry without a seal cannot authorize file removal.
+        // Commit the seal before the first unlink so a partially removed
+        // directory can still be authenticated after a crash.
+        let mut changed = false;
+        for job in &mut history.pending {
+            if job.seal.is_none()
+                && owns(root, &job.receipt.path)
+                && let Ok(seal) = Pending::seal(&job.receipt, &self.id)
+            {
+                job.seal = Some(seal);
+                changed = true;
             }
         }
-        fs::remove_dir(path)?;
+        if changed {
+            self.save(history)
+                .map_err(|_| StorageError::PendingBackupCleanup)?;
+        }
+        let mut failed = false;
+        history.pending.retain(|job| {
+            let path = &job.receipt.path;
+            if !owns(root, path) {
+                return true;
+            }
+            if history.automatic.iter().any(|r| r.path == *path)
+                || job.seal.as_ref().is_none_or(|seal| {
+                    SqliteStore::resume_automatic_cleanup(root, path, &self.id, seal).is_err()
+                })
+            {
+                failed = true;
+                return true;
+            }
+            false
+        });
+        if before != history.pending.len() {
+            self.save(history)
+                .map_err(|_| StorageError::PendingBackupCleanup)?;
+        }
+        if failed {
+            return Err(StorageError::PendingBackupCleanup);
+        }
         Ok(())
     }
 }
@@ -372,20 +430,20 @@ fn owns(root: &Path, path: &Path) -> bool {
             .is_some_and(|stamp| !stamp.is_empty() && stamp.bytes().all(|c| c.is_ascii_digit()))
 }
 
-pub(super) struct Coverage {
-    pub(super) checkpoints: usize,
-    pub(super) checkpoint_bytes: u64,
-    pub(super) count: u64,
-    pub(super) bytes: u64,
-    pub(super) last_full: Option<i64>,
-    pub(super) full_path: Option<PathBuf>,
-    pub(super) last_auto: Option<i64>,
-    pub(super) last_check: Option<Verification>,
-    pub(super) available: bool,
+pub(crate) struct Coverage {
+    pub(crate) checkpoints: usize,
+    pub(crate) checkpoint_bytes: u64,
+    pub(crate) count: u64,
+    pub(crate) bytes: u64,
+    pub(crate) last_full: Option<i64>,
+    pub(crate) full_path: Option<PathBuf>,
+    pub(crate) last_auto: Option<i64>,
+    pub(crate) last_check: Option<Verification>,
+    pub(crate) available: bool,
 }
 
 impl Coverage {
-    pub(super) fn between(current: &BackupStats, full: Option<&BackupStats>) -> Self {
+    pub(crate) fn between(current: &BackupStats, full: Option<&BackupStats>) -> Self {
         let full = full.filter(|s| !s.partial && !s.automatic);
         let hashes = full
             .into_iter()
@@ -413,12 +471,66 @@ impl Coverage {
         }
     }
 
-    pub(super) fn remind(&self, prefs: &BackupConfig, now: i64) -> bool {
+    pub(crate) fn remind(&self, prefs: &BackupConfig, now: i64) -> bool {
         !self.available
             || self.count >= prefs.unprotected_pdf_count
             || self.bytes >= prefs.unprotected_size_mb.saturating_mul(1_048_576)
             || self.last_full.is_none_or(|t| {
                 now.saturating_sub(t) >= prefs.days_since_full_backup.saturating_mul(86400) as i64
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_after_saved_ledger_retries_only_safe_generations()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let store = SqliteStore::open(&db)?;
+        let config = BackupConfig {
+            directory: dir.path().to_owned(),
+            ..Default::default()
+        };
+        let history = dir.path().join("history");
+        let log = History::open(&db, &history)?;
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let kept = log
+            .automatic(&store, &config, Trigger::Idle, now)?
+            .ok_or("kept")?;
+        let stale = kept.with_file_name("auto-123");
+        store.automatic_backup(&stale)?;
+        let stats = SqliteStore::verify_backup(&stale)?;
+        let mut data = log.read()?;
+        let receipt = Receipt::new(&stale, &stats);
+        let seal = Some(Pending::seal(&receipt, &log.id)?);
+        data.pending.push(Pending { receipt, seal });
+        log.save(&data)?;
+        drop(log);
+        // A crash after writing the queue and deleting a single file. A
+        // foreign file prevents deletion until the owner removes it.
+        fs::remove_file(stale.join("README.html"))?;
+        let extra = stale.join("personal");
+        fs::write(&extra, "notes")?;
+        let log = History::open(&db, &history)?;
+        let time = stats.created;
+        assert!(matches!(
+            log.automatic(&store, &config, Trigger::Idle, time),
+            Err(StorageError::PendingBackupCleanup)
+        ));
+        assert_eq!(log.read()?.pending.len(), 1);
+        assert_eq!(fs::read_to_string(&extra)?, "notes");
+        fs::remove_file(extra)?;
+        log.automatic(&store, &config, Trigger::Restore, time)?;
+        log.automatic(&store, &config, Trigger::Idle, time - 86400)?;
+        assert!(stale.exists());
+        assert_eq!(log.automatic(&store, &config, Trigger::Idle, time)?, None);
+        assert!(!stale.exists());
+        assert!(log.read()?.pending.is_empty());
+        assert!(SqliteStore::verify_backup(&kept)?.automatic);
+        Ok(())
     }
 }

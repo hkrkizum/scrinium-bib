@@ -354,6 +354,7 @@ def run(binary, suite):
     from test_word_drafts import exercise_draft_panel, exercise_drafts
     from test_word_find import exercise_find
     from test_word_scroll import exercise_scroll
+    from test_workspace_e2e import exercise_workspace
     from test_writing_e2e import exercise_writing
 
     desktop = Desktop(binary)
@@ -374,6 +375,7 @@ def run(binary, suite):
         if suite == "library":
             # Keep the saved view, export registration and restore in one DB.
             ridge, forest = exercise(desktop)
+            exercise_workspace(desktop)
             exercise_research(desktop)
             exercise_discovery(desktop)
             exercise_analysis(desktop)

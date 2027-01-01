@@ -26,3 +26,4 @@ idle-restore	Leave the restore tab to resume backup checks and rotation.
 idle-running	Checking backups.
 idle-retry	Backup check failed. Next retry around
 nested	Choose a separate folder alongside the existing backup, not inside it.
+cleanup-retry	The backup is safe. Old copies could not be removed. Cleanup will retry when idle.

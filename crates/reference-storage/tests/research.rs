@@ -279,3 +279,62 @@ fn a_hundred_reports_page_once_and_survive_both_backup_modes() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn project_reference_picker_searches_beyond_one_hundred_without_leaking_other_projects()
+-> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("search");
+    let mut lib = Library::new(SqliteStore::open(&path)?);
+    let other = lib.create_research_project(project("Other")?)?.id;
+    let project = lib.create_research_project(project("Review")?)?.id;
+    let db = Connection::open(&path)?;
+    db.execute_batch("BEGIN;
+      WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<106)
+        INSERT INTO works(citation_key,kind,title) SELECT 'key'||x,'report','Study '||x FROM n;
+      INSERT INTO research_events(project_id,token,action,note)
+        SELECT research_projects.id,citation_ids.token,'join','' FROM research_projects CROSS JOIN citation_ids;
+      COMMIT;")?;
+    let rows = lib.research_rows(project, None, 200)?;
+    let current = &rows[0].latest;
+    let target = &rows[105];
+    db.execute(
+        "INSERT INTO authors(work_id,position,family,given_name) VALUES (?1,0,'Diaz','Rosa')",
+        [target.work.0],
+    )?;
+    db.execute(
+        "INSERT INTO authors(work_id,position,organization) VALUES (?1,1,'Study Group')",
+        [target.work.0],
+    )?;
+    let reader = SqliteStore::reader(&path)?;
+    let all = reader.reference_targets(current, "")?;
+    assert_eq!(all.len(), 105);
+    assert!(!all.contains(&current.report));
+    assert_eq!(all[104], target.latest.report);
+    for query in [
+        "dIAz",
+        "rosa STUDY",
+        "group",
+        &target.latest.report.citation_id(),
+    ] {
+        assert_eq!(
+            reader.reference_targets(current, query)?,
+            [target.latest.report]
+        );
+    }
+    assert!(
+        reader
+            .reference_targets(current, &target.title)?
+            .contains(&target.latest.report)
+    );
+    lib.remove_report(&target.latest)?;
+    assert!(reader.reference_targets(current, "diaz")?.is_empty());
+    let foreign = lib.research_rows(other, None, 1)?;
+    assert_eq!(
+        reader.reference_targets(&foreign[0].latest, "diaz")?,
+        [target.latest.report]
+    );
+    lib.remove_report(current)?;
+    assert!(reader.reference_targets(current, "").is_err());
+    Ok(())
+}

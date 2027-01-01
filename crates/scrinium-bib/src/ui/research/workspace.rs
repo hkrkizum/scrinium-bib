@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 
 pub(super) fn verdict(action: &ResearchAction) -> &'static str {
     t(match action {
@@ -30,52 +31,99 @@ impl Desk {
         }
     }
 
-    fn sidebar(&self, cx: &Context<Self>) -> Div {
+    fn project_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let desk = cx.entity();
+        Button::new("research-projects")
+            .small()
+            .outline()
+            .label(t("title"))
+            .disabled(self.data.projects.is_empty())
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, cx| {
+                let view = desk.read(cx);
+                menu = menu
+                    .min_w(px(220.))
+                    .max_w(px(380.))
+                    .max_h(px(360.))
+                    .scrollable(true);
+                for project in &view.data.projects {
+                    let id = project.id;
+                    let owner = desk.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(project.spec.name().to_owned())
+                            .checked(view.project() == Some(id))
+                            .on_click(move |_, _, cx| {
+                                owner.update(cx, |d, cx| {
+                                    if !d.busy && matches!(d.mode, Mode::Browse) {
+                                        d.request(Some(id), Operation::Select, cx);
+                                    }
+                                })
+                            }),
+                    );
+                }
+                menu
+            })
+    }
+
+    fn navigation(&self, compact: bool, cx: &Context<Self>) -> Div {
         let locked = !matches!(self.mode, Mode::Browse);
-        let mut list = v_flex()
-            .w(px(205.))
-            .flex_shrink_0()
-            .h_full()
-            .gap_2()
-            .px_3()
-            .py_4()
-            .border_r_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(HOVER))
-            .child(heading(t("title")))
-            .child(
-                button("create", t("new"), cx, |d, w, cx| d.prepare(true, w, cx))
-                    .primary()
-                    .disabled(locked),
-            )
-            .child(button("refresh", t("refresh"), cx, |d, _, cx| d.refresh(cx)).disabled(locked))
-            .child(muted(format!("{}  {}", t("chosen"), self.choices.len())));
-        let mut entries = v_flex()
-            .id("projects")
-            .flex_1()
-            .min_h_0()
-            .gap_1()
-            .overflow_y_scroll();
-        for (i, p) in self.data.projects.iter().enumerate() {
-            let id = p.id;
-            entries = entries.child(
-                button(
-                    ("project", i),
-                    p.spec.name().to_owned(),
-                    cx,
-                    move |d, _, cx| d.request(Some(id), Operation::Select, cx),
-                )
-                .ghost()
+        let mut list = if compact {
+            h_flex()
                 .w_full()
-                .flex_shrink_0()
-                .disabled(locked)
-                .when(self.project() == Some(id), |b| {
-                    b.bg(rgb(TINT)).text_color(rgb(ACCENT))
-                }),
-            );
+                .flex_wrap()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .child(self.project_menu(cx))
+        } else {
+            v_flex()
+                .w(px(205.))
+                .h_full()
+                .gap_2()
+                .px_3()
+                .py_4()
+                .border_r_1()
+                .child(heading(t("title")))
+        }
+        .flex_shrink_0()
+        .border_color(rgb(LINE))
+        .bg(rgb(HOVER))
+        .child(
+            button("create", t("new"), cx, |d, w, cx| d.prepare(true, w, cx))
+                .primary()
+                .disabled(locked),
+        )
+        .child(button("refresh", t("refresh"), cx, |d, _, cx| d.refresh(cx)).disabled(locked))
+        .child(muted(format!("{}  {}", t("chosen"), self.choices.len())));
+        if !compact {
+            let mut entries = v_flex()
+                .id("projects")
+                .flex_1()
+                .min_h_0()
+                .gap_1()
+                .overflow_y_scroll();
+            for (i, p) in self.data.projects.iter().enumerate() {
+                let id = p.id;
+                entries = entries.child(
+                    button(
+                        ("project", i),
+                        p.spec.name().to_owned(),
+                        cx,
+                        move |d, _, cx| d.request(Some(id), Operation::Select, cx),
+                    )
+                    .ghost()
+                    .w_full()
+                    .flex_shrink_0()
+                    .disabled(locked)
+                    .when(self.project() == Some(id), |b| {
+                        b.bg(rgb(TINT)).text_color(rgb(ACCENT))
+                    }),
+                );
+            }
+            list = list.child(entries);
         }
         list = list
-            .child(entries)
             .child(
                 button("atlas-open", t("atlas-open"), cx, |d, _, cx| {
                     d.switch_analysis(Some(ViewKind::Gallery), cx)
@@ -83,8 +131,13 @@ impl Desk {
                 .disabled(locked || self.project().is_none()),
             )
             .child(button("find", t("find"), cx, |d, w, cx| d.lookup(w, cx)).disabled(locked))
-            .child(muted(t("separate")));
-        list.child(button("close", t("close"), cx, |_, w, _| w.remove_window()).disabled(locked))
+            .when(!compact, |list| list.child(muted(t("separate"))));
+        list.child(
+            button("close", t("close"), cx, |_, w, cx| {
+                crate::ui::dock::close(w, cx)
+            })
+            .disabled(locked),
+        )
     }
 
     fn enrollment(&self, new: bool, cx: &Context<Self>) -> Div {
@@ -164,6 +217,7 @@ impl Desk {
         }
         form.child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .child(
                     button(
@@ -299,7 +353,7 @@ pub(super) fn tools(cx: &Context<Desk>) -> Div {
 
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut frame = h_flex()
+        let frame = h_flex()
             .size_full()
             .bg(rgb(0xffffff))
             .text_color(rgb(INK))
@@ -307,11 +361,17 @@ impl Render for Desk {
         if self.busy {
             return frame.justify_center().child(t("busy"));
         }
+        let (origin, width) = crate::ui::dock::pane_bounds(w, cx.entity_id(), cx);
+        let pane = ResearchPane {
+            origin: origin.into(),
+            width: width.into(),
+        };
         if let Some(reading) = &self.reading {
-            return frame.child(reading.render(self, w, cx));
+            return frame.child(reading.render(self, pane, cx));
         }
         let body = v_flex()
             .size_full()
+            .min_h_0()
             .min_w_0()
             .flex_1()
             .p_4()
@@ -339,7 +399,12 @@ impl Render for Desk {
                         .child(self.data.message.clone()),
                 )
             });
-        frame = frame.child(self.sidebar(cx)).child(body);
         frame
+            .when(pane.compact(), |frame| frame.flex_col())
+            .when(
+                !pane.compact() || matches!(self.mode, Mode::Browse),
+                |frame| frame.child(self.navigation(pane.compact(), cx)),
+            )
+            .child(body)
     }
 }

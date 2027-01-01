@@ -256,7 +256,7 @@ impl LibraryView {
             && !key.modifiers.modified()
             && self.inspector.edit_visible(
                 !self.inspector_visible(window),
-                Self::narrow(window),
+                self.narrow(window),
                 self.show_editor,
             )
             && !self.editor.saving
@@ -267,7 +267,7 @@ impl LibraryView {
             self.cancel_edit(window, cx);
             return true;
         }
-        if !self.results.ready || self.results.ids.is_empty() {
+        if !self.list_visible(window) || !self.results.ready || self.results.ids.is_empty() {
             return false;
         }
         if (self.search.read(cx).focus_handle(cx).is_focused(window)

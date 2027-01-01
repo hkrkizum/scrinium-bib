@@ -33,6 +33,7 @@ use crate::ui::{
 
 use crate::ui::theme::{ACCENT, ERROR, HOVER, INK, LINE, MUTED, TINT};
 const PAPER: u32 = 0xffffff;
+const COMPACT_TOOLBAR: f32 = 930.;
 
 fn heading(text: &'static str) -> Div {
     div()
@@ -64,25 +65,36 @@ fn header(
     cx: &Context<LibraryView>,
 ) -> impl IntoElement + use<> {
     use crate::ui::layout::Side;
+    let width = view.available_width(window);
+    let compact = width < px(COMPACT_TOOLBAR);
+    let icons = width < px(670.);
     let separator = || div().w(px(1.)).h(px(22.)).flex_shrink_0().bg(rgb(LINE));
     h_flex()
         .id("main-toolbar")
         .role(gpui::Role::Toolbar)
         .aria_label(label("toolbar-main"))
-        .h(px(64.))
+        .w_full()
         .flex_shrink_0()
         .px_2()
-        .gap_3()
+        .map(|bar| {
+            if compact {
+                bar.h(px(40.)).gap_1()
+            } else {
+                bar.h(px(64.)).gap_3()
+            }
+        })
         .bg(rgb(PAPER))
         .border_b_1()
         .border_color(rgb(LINE))
         .child(view.pane_toggle(Side::Left, window, cx))
-        .child(
-            gpui::img(crate::ui::brand_image())
-                .size(px(34.))
-                .flex_shrink_0(),
-        )
-        .when(!LibraryView::narrow(window), |bar| {
+        .when(!compact, |bar| {
+            bar.child(
+                gpui::img(crate::ui::brand_image())
+                    .size(px(34.))
+                    .flex_shrink_0(),
+            )
+        })
+        .when(!view.narrow(window), |bar| {
             bar.child(
                 div()
                     .font_weight(FontWeight::BOLD)
@@ -90,17 +102,19 @@ fn header(
                     .child("Scrinium"),
             )
         })
-        .child(separator())
+        .when(!compact, |bar| bar.child(separator()))
         .child(
             h_flex()
                 .gap_1()
-                .child(view.library_menu(cx))
+                .child(view.library_menu(icons, cx))
                 .child(
                     Button::new("import-open")
                         .ghost()
                         .small()
                         .icon(IconName::FolderOpen)
-                        .label(label("import-open"))
+                        .when(!compact, |b| b.label(label("import-open")))
+                        .tooltip(label("import-open"))
+                        .accessibility_label(label("import-open"))
                         .disabled(view.unavailable || view.editor.saving)
                         .on_click(cx.listener(|this, _, window, cx| {
                             crate::ui::imports::open_import(this.database.clone(), window, cx)
@@ -111,7 +125,7 @@ fn header(
                         .ghost()
                         .small()
                         .icon(IconName::HardDrive)
-                        .when(!LibraryView::narrow(window), |button| {
+                        .when(!view.narrow(window), |button| {
                             button.label(crate::i18n::file_text("backup"))
                         })
                         .tooltip(crate::i18n::file_text("backup-title"))
@@ -125,26 +139,28 @@ fn header(
                 .flex_1()
                 .min_w_0()
                 .justify_center()
-                .child(view.project_menu(window, cx)),
+                .child(view.project_menu(window, icons, cx)),
         )
         .child(
             h_flex()
                 .gap_1()
                 .when(!view.query.in_trash(), |bar| {
-                    bar.child(view.style_menu(None, cx))
+                    bar.child(view.style_menu(None, icons, cx))
                 })
                 .child(
                     Button::new("styles-header")
                         .small()
                         .ghost()
                         .icon(IconName::BookMarked)
-                        .label(label("styles-header"))
+                        .when(!compact, |b| b.label(label("styles-header")))
+                        .tooltip(label("styles-header"))
+                        .accessibility_label(label("styles-header"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.open_style_manager(window, cx)),
                         ),
                 ),
         )
-        .child(separator())
+        .when(!compact, |bar| bar.child(separator()))
         .child(
             h_flex()
                 .gap_1()
@@ -154,9 +170,7 @@ fn header(
                         .small()
                         .ghost()
                         .icon(IconName::Settings)
-                        .when(!LibraryView::narrow(window), |b| {
-                            b.label(label("prefs-heading"))
-                        })
+                        .when(!view.narrow(window), |b| b.label(label("prefs-heading")))
                         .tooltip(label("prefs-heading"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.open_settings(window, cx)),
@@ -170,15 +184,16 @@ fn header(
 }
 
 impl LibraryView {
-    fn library_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn library_menu(&self, icons: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let owner = cx.entity();
         Button::new("library-tools")
             .small()
             .ghost()
             .icon(IconName::Library)
-            .label(label("toolbar-library"))
+            .when(!icons, |b| b.label(label("toolbar-library")))
+            .accessibility_label(label("toolbar-library"))
             .tooltip(self.database.to_string_lossy().into_owned())
-            .dropdown_caret(true)
+            .dropdown_caret(!icons)
             .dropdown_menu(move |menu, _, cx| {
                 let view = owner.read(cx);
                 let manager = owner.clone();
@@ -653,7 +668,7 @@ impl LibraryView {
             })
     }
 
-    fn tools(&self, cx: &Context<Self>) -> Div {
+    fn tools(&self, compact: bool, cx: &Context<Self>) -> Div {
         let scope = self
             .classification
             .labels
@@ -661,7 +676,13 @@ impl LibraryView {
             .find(|item| Scope::Label(item.id) == self.query.scope);
         let count = self.results.picks.ids().len();
         v_flex()
-            .gap_5()
+            .map(|tools| {
+                if compact {
+                    tools.gap_2()
+                } else {
+                    tools.gap_5()
+                }
+            })
             .child(
                 h_flex()
                     .gap_2()
@@ -720,13 +741,23 @@ impl LibraryView {
                     .child(
                         Button::new("search")
                             .primary()
-                            .label(label("search"))
+                            .when(!compact, |b| b.label(label("search")))
+                            .when(compact, |b| {
+                                b.icon(IconName::Search)
+                                    .tooltip(label("search"))
+                                    .accessibility_label(label("search"))
+                            })
                             .on_click(cx.listener(|this, _, _, cx| this.search(cx))),
                     )
                     .child(
                         Button::new("detailed-search")
                             .outline()
-                            .label(label("detailed-search"))
+                            .when(!compact, |b| b.label(label("detailed-search")))
+                            .when(compact, |b| {
+                                b.icon(IconName::Settings)
+                                    .tooltip(label("detailed-search"))
+                                    .accessibility_label(label("detailed-search"))
+                            })
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open_search(window, cx)),
                             ),
@@ -740,6 +771,7 @@ impl LibraryView {
         let disabled =
             count == 0 || panel.busy() || self.unavailable || self.results.current().is_none();
         let bar = h_flex()
+            .flex_wrap()
             .flex_shrink_0()
             .gap_3()
             .px_4()
@@ -1028,8 +1060,14 @@ impl SearchField {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::ui::layout::Side;
+        let width = self.available_width(window);
+        self.layout.fit_group(f32::from(width));
+        let show_list = self.list_visible(window);
+        let compact = width < px(COMPACT_TOOLBAR);
         self.track_resize(v_flex(), cx)
             .size_full()
+            .min_w_0()
+            .overflow_hidden()
             .capture_key_down(cx.listener(Self::shortcut))
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -1048,22 +1086,31 @@ impl Render for LibraryView {
                     .flex_1()
                     .min_h_0()
                     .items_start()
+                    .min_w_0()
+                    .w_full()
                     .child(self.sidebar(window, cx))
-                    .when(self.sidebar_visible(window), |body| {
-                        body.child(self.divider(Side::Left, cx))
-                    })
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .p_6()
-                            .gap_3()
-                            .child(self.tools(cx))
-                            .child(self.list(window, cx)),
-                    )
-                    .when(self.inspector_visible(window), |body| {
-                        body.child(self.divider(Side::Right, cx))
+                    .when(show_list, |body| {
+                        body.when(self.sidebar_visible(window), |body| {
+                            body.child(self.divider(Side::Left, cx))
+                        })
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .map(|col| {
+                                    if compact {
+                                        col.p_2().gap_2()
+                                    } else {
+                                        col.p_6().gap_3()
+                                    }
+                                })
+                                .child(self.tools(compact, cx))
+                                .child(self.list(window, cx)),
+                        )
+                        .when(self.inspector_visible(window), |body| {
+                            body.child(self.divider(Side::Right, cx))
+                        })
                     })
                     .when(!self.query.in_trash(), |body| {
                         body.child(self.right_panel(window, cx))

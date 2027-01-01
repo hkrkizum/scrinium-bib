@@ -7,11 +7,11 @@ mod receipts;
 mod tests;
 mod view;
 
-#[cfg(test)]
-use self::portable::match_entries;
-use self::portable::{Entry, Position, Snapshot, Style, VERSION};
+use self::portable::{Position, Snapshot, Style, VERSION};
+use super::store::references::{Entry, match_entries};
 use super::{LibraryView, Path, PathBuf, ReferenceId, label, store};
 use reference_citation::{catalog::Catalog, quarto};
+#[cfg(test)]
 use reference_storage::SqliteStore;
 use reference_word_docx::draft::{Draft, Syntax};
 use serde::{Deserialize, Serialize};
@@ -159,7 +159,7 @@ fn collect(
     if !allow_missing && !evidence.missing.is_empty() {
         return Err("record-unresolved");
     }
-    let mut works = SqliteStore::read_available(db, &p.ids).map_err(|_| "sync-library")?;
+    let mut works = p.verified_references(db)?;
     if p.is_manuscript() {
         crate::ui::styles::journals::apply_at(&crate::ui::styles::journals::path(), &mut works)
             .map_err(|_| BAD)?;
@@ -172,7 +172,7 @@ fn collect(
     let mut entries = Vec::new();
     for (id, key) in p.ids.iter().zip(&p.keys) {
         match works.get(id) {
-            Some(work) if work.citation_key.publication() == p.source_key(key) => {
+            Some(work) => {
                 // The Word/Writer resolver considers every URL, while CSL can
                 // describe only one. Fingerprint the exact public work the
                 // renderer uses after applying the journal dictionary.

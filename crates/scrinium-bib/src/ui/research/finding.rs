@@ -1,17 +1,26 @@
-//! Resolve the complete library query before indexing. An empty filter must
-//! never widen the selected scope to the whole database.
+//! Capture the form and adapt typed search progress and evidence for the viewer.
 use super::*;
-use crate::contracts::Query;
-use crate::services::semantic::{self, Corpus};
+use crate::services::{
+    research::{
+        finding::{
+            Area, Error as SearchError, Input as SearchInput, Matches, Notice, Progress, Reason,
+            Request, Target,
+        },
+        notes::NoteSource,
+    },
+    semantic::{self, PdfHit, PdfState},
+};
 use reference_domain::discovery::Method;
-use reference_domain::project::ProjectScope;
-use reference_domain::review::SearchSpec;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::{Scope, SearchField};
+    use crate::contracts::{Query, Scope, SearchField};
     use crate::services::semantic::literal::paper_match;
+    use crate::services::{
+        research::{ScopeStamp, notes::find as notes},
+        semantic::literal::resolve,
+    };
     use reference_application::{PdfFilter, SearchSort};
 
     #[test]
@@ -27,7 +36,7 @@ mod tests {
             quote: quote.into(),
             excerpt: quote.into(),
         };
-        let search = |other: usize| {
+        let search = |other: usize, quote: &str| {
             let mut out = Matches::default();
             out.ranked(
                 Method::Hybrid,
@@ -43,7 +52,7 @@ mod tests {
                             terms: vec!["sleep".into()],
                         }),
                         semantic: Some(semantic::Evidence {
-                            page: Some(make(other, "other topic")),
+                            page: Some(make(other, quote)),
                             score: 1.,
                             terms: vec![],
                         }),
@@ -57,17 +66,25 @@ mod tests {
             );
             out
         };
-        let out = search(2);
+        let out = search(2, "other topic");
         assert_eq!(out.ranked_work, BTreeSet::from([ReferenceId(9)]));
         assert_eq!(out.hits.len(), 2);
         assert_eq!(out.hits[0].page, 1);
-        assert!(out.reasons[0].contains("sleep"));
+        assert!(reason_text(&out.reasons[0]).contains("sleep"));
         assert_eq!(out.hits[1].page, 2);
-        assert!(out.reasons[1].contains("cos"));
-        assert!(!out.reasons[1].contains("sleep"));
-        let same = search(1);
+        assert!(reason_text(&out.reasons[1]).contains("cos"));
+        assert!(!reason_text(&out.reasons[1]).contains("sleep"));
+        let separate = search(1, "other topic");
+        assert_eq!(separate.ranked_work.len(), 1);
+        assert_eq!(separate.hits.len(), 2);
+        assert_eq!(separate.hits[1].quote, "other topic");
+        assert!(reason_text(&separate.reasons[1]).contains("cos"));
+        let same = search(1, "sleep");
         assert_eq!(same.hits.len(), 1);
-        assert!(same.reasons[0].contains("sleep") && same.reasons[0].contains("cos"));
+        assert!(
+            reason_text(&same.reasons[0]).contains("sleep")
+                && reason_text(&same.reasons[0]).contains("cos")
+        );
     }
 
     #[test]
@@ -120,26 +137,31 @@ mod tests {
             generation: 0,
         };
         let ids = resolve(&path, &query, None, false)?;
-        let request = Request {
-            snapshot: None,
-            path,
-            term: "sample".to_owned(),
+        let request = SearchInput {
+            path: &path,
+            area: Area::Checked,
             target: Target::Paper,
             query,
-            selection: Some(ids[..1].to_vec()),
+            checked: ids[..1].to_vec(),
             filtered: true,
-            project: None,
+            book: None,
+            view: None,
             force: false,
             method: Some(Method::Hybrid),
-            seeds: vec![],
-            outside: vec![],
-        };
-        let out = request.run(&AtomicBool::new(false), async_channel::bounded(1).0)?;
+            similar: None,
+            suggest: false,
+        }
+        .request("sample".into(), "2026-01-01".into(), "Seed")?;
+        let out = run(
+            request,
+            &AtomicBool::new(false),
+            async_channel::bounded(1).0,
+        )?;
         assert_eq!(out.records.len(), 1);
         assert_eq!(out.records[0].work, ids[0]);
         assert_eq!(out.log.method, "BM25 (hybrid fallback)");
         assert_eq!(out.log.model, "None");
-        assert!(!out.notice.is_empty());
+        assert!(matches!(out.notice, Some(Notice::Fallback(_))));
         Ok(())
     }
 
@@ -199,8 +221,8 @@ mod tests {
         )?
         .book
         .ok_or("note")?;
-        assert_eq!(notes(&b, "local", &[paper.id]).len(), 1);
-        assert!(notes(&b, "local", &[]).is_empty());
+        assert_eq!(notes(&b, "local", &[paper.id], 1000).len(), 1);
+        assert!(notes(&b, "local", &[], 1000).is_empty());
         use reference_domain::review::{FullAssessment, FullDecision};
         let assessment = Assessment::new(Decision::Include, "").ok_or("primary")?;
         let b = execute(
@@ -223,9 +245,9 @@ mod tests {
         )?
         .book
         .ok_or("full")?;
-        assert_eq!(notes(&b, "dropout", &[paper.id]).len(), 1);
-        assert_eq!(notes(&b, "crossover", &[paper.id]).len(), 1);
-        assert!(notes(&b, "crossover", &[]).is_empty());
+        assert_eq!(notes(&b, "dropout", &[paper.id], 1000).len(), 1);
+        assert_eq!(notes(&b, "crossover", &[paper.id], 1000).len(), 1);
+        assert!(notes(&b, "crossover", &[], 1000).is_empty());
         let b = execute(
             &db,
             project,
@@ -233,71 +255,16 @@ mod tests {
         )?
         .book
         .ok_or("rescreened")?;
-        assert!(notes(&b, "dropout", &[paper.id]).is_empty());
+        assert!(notes(&b, "dropout", &[paper.id], 1000).is_empty());
         Ok(())
     }
 }
 
-use crate::services::semantic::literal::resolve;
-use std::collections::HashSet;
-
-struct Record {
-    work: ReferenceId,
-    title: String,
-    detail: String,
-    field: Option<FieldId>,
-}
-
-fn notes(
-    book: &reference_domain::project::ResearchSnapshot,
-    needle: &str,
-    ids: &[ReferenceId],
-) -> Vec<Record> {
-    use crate::services::research::notes::{self, NoteSource};
-    notes::find(book, needle, ids, MAX + 1)
-        .into_iter()
-        .map(|row| {
-            let text = row.text;
-            let (detail, field) = match row.source {
-                NoteSource::Screening => (text, None),
-                NoteSource::Full => (format!("{}    {text}", t("s-full")), None),
-                NoteSource::Field(id, name) => (format!("{name}   {text}"), Some(id)),
-            };
-            Record {
-                work: row.work,
-                title: row.title,
-                detail,
-                field,
-            }
-        })
-        .collect()
-}
-
-use crate::services::semantic::{PdfHit, PdfSource, PdfState};
 use gpui_kit::component::input::InputEvent;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Area {
-    #[default]
-    Library,
-    Checked,
-    Project,
-    Visible,
-    Included,
-    Final,
-}
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Target {
-    #[default]
-    Pdf,
-    Paper,
-    Abstract,
-    Notes,
-}
 
 struct Warmup(Arc<AtomicBool>);
 impl Drop for Warmup {
@@ -322,19 +289,6 @@ pub(super) struct Search {
     page: usize,
     files: bool,
 }
-#[derive(Default)]
-struct Matches {
-    log: SearchSpec,
-    notice: String,
-    reasons: Vec<String>,
-    ranked_work: BTreeSet<ReferenceId>,
-    records: Vec<Record>,
-    hits: Vec<PdfHit>,
-    files: Vec<PdfSource>,
-    truncated: bool,
-    term: String,
-}
-const MAX: usize = 1000;
 const PAGE: usize = 35;
 
 impl Search {
@@ -361,227 +315,72 @@ impl Search {
     }
 }
 
-use crate::services::research::ScopeStamp;
-
-struct Request {
-    snapshot: Option<ScopeStamp>,
-    path: PathBuf,
-    term: String,
-    target: Target,
-    query: Query,
-    filtered: bool,
-    selection: Option<Vec<ReferenceId>>,
-    project: Option<ProjectId>,
-    force: bool,
-    method: Option<Method>,
-    seeds: Vec<ReferenceId>,
-    outside: Vec<ReferenceId>,
-}
-
-impl Request {
-    fn run(
-        mut self,
-        stop: &AtomicBool,
-        tx: async_channel::Sender<String>,
-    ) -> Result<Matches, String> {
-        let stamp = self.snapshot.take();
-        let path = self.path.clone();
-        crate::services::research::scoped(&path, stamp.as_ref(), data::explain, || {
-            self.search(stop, tx)
-        })
-    }
-
-    fn search(
-        self,
-        stop: &AtomicBool,
-        tx: async_channel::Sender<String>,
-    ) -> Result<Matches, String> {
-        let mut out = Matches {
-            term: self.term,
-            ..Default::default()
-        };
-        let mut ids = resolve(
-            &self.path,
-            &self.query,
-            self.selection.as_deref(),
-            self.filtered,
-        )
-        .map_err(indexing::explain)?;
-        if !self.outside.is_empty() {
-            let enrolled: HashSet<_> = self.outside.into_iter().collect();
-            ids.retain(|id| !enrolled.contains(id));
-        }
-        if self.target == Target::Pdf {
-            indexing::refresh(&self.path, &ids, self.force, stop, &tx)?;
-            if self.method.is_none() && out.term.is_empty() {
-                let _ = tx.try_send(t("prepare-pdf").into());
-                match semantic::precompute_pages(&self.path, &ids, stop, |n| {
-                    let _ = tx.try_send(format!("{}  {n}", t("prepare-pdf")));
-                }) {
-                    Ok(prepared) => {
-                        out.files = prepared.files;
-                        out.notice = format!(
-                            "{} {}   {} {}",
-                            t("pdf-fragments"),
-                            prepared.total,
-                            t("pdf-reused"),
-                            prepared.reused
-                        );
-                        return Ok(out);
-                    }
-                    Err(semantic::Failure::Database) => out.notice = t("pdf-no-cache").into(),
-                    Err(error) => return Err(indexing::explain(error)),
-                }
-            }
-        }
-        if let Some(method) = self.method {
-            let source = match self.target {
-                Target::Pdf => Corpus::Pages,
-                Target::Abstract => Corpus::Brief,
-                Target::Paper => Corpus::Metadata,
-                Target::Notes => return Err(t("literal-only").into()),
-            };
-            let plan = semantic::Plan {
-                method,
-                term: out.term.clone(),
-                source,
-                seeds: self.seeds,
-            };
-            let data = semantic::run(&self.path, &plan, &ids, stop, |done, total| {
-                // Skip obsolete progress when the previous frame is still queued.
-                let _ = tx.try_send(indexing::progress(done, total));
-            })
-            .map_err(indexing::explain)?;
-            out.ranked(method, data);
-            return Ok(out);
-        }
-        let needle = out.term.to_lowercase();
-        match self.target {
-            Target::Pdf => {
-                let result = semantic::pdf::literal(&self.path, &ids, &out.term, MAX + 1, stop)
-                    .map_err(indexing::explain)?;
-                out.files = result.files;
-                out.hits = result.hits;
-            }
-            Target::Notes => {
-                let book = crate::services::research::snapshot(
-                    &self.path,
-                    self.project.ok_or(t("stale"))?,
-                )
-                .map_err(data::explain)?;
-                out.records = notes(&book, &needle, &ids);
-            }
-            Target::Paper | Target::Abstract => {
-                let rows = semantic::literal::papers(
-                    &self.path,
-                    &ids,
-                    &needle,
-                    self.target == Target::Abstract,
-                    MAX + 1,
-                    stop,
-                )
-                .map_err(indexing::explain)?;
-                out.records.extend(rows.into_iter().map(|row| Record {
-                    work: row.work,
-                    title: row.title,
-                    detail: row.detail,
-                    field: None,
-                }));
-            }
-        }
-        out.truncated = out.hits.len() > MAX || out.records.len() > MAX;
-        out.hits.truncate(MAX);
-        out.records.truncate(MAX);
-        Ok(out)
+fn explain(error: SearchError) -> String {
+    match error {
+        SearchError::Project(e) => data::explain(e),
+        SearchError::Search(e) => indexing::explain(e),
+        SearchError::NoSeeds => t("need-included").into(),
+        SearchError::LiteralOnly => t("literal-only").into(),
     }
 }
 
-impl Matches {
-    fn ranked(&mut self, method: Method, data: semantic::Output) {
-        self.log.method = match method {
-            Method::Keywords => "BM25",
-            Method::Semantic => "Cosine",
-            Method::Hybrid if data.fallback.is_some() => "BM25 (hybrid fallback)",
-            Method::Hybrid => "BM25 + cosine (RRF k=60)",
-        }
-        .into();
-        self.log.model = data.model.unwrap_or_else(|| "None".into());
-        self.notice = if let Some(reason) = data.fallback {
-            let why = indexing::explain(reason);
-            format!("{}  {why}", t("fallback"))
-        } else if method == Method::Keywords {
-            String::new()
-        } else {
-            format!(
-                "{}  {} / {}   {}",
-                t("reuse"),
-                data.reused,
-                data.total,
-                self.log.model.split(" / ").next().unwrap_or_default()
-            )
+fn run(
+    job: Request,
+    stop: &AtomicBool,
+    tx: async_channel::Sender<String>,
+) -> Result<Matches, String> {
+    job.run(stop, crate::ui::decode_index, |event| {
+        let text = match event {
+            Progress::File(n, total, name) => return indexing::notify(&tx, n, total, name),
+            Progress::Prepare(None) => t("prepare-pdf").into(),
+            Progress::Prepare(Some(n)) => format!("{}  {n}", t("prepare-pdf")),
+            Progress::Vectors(done, total) => indexing::progress(done, total),
         };
-        self.files = data.files;
-        self.truncated = data.rows.len() > MAX;
-        for result in data.rows.into_iter().take(MAX) {
-            self.ranked_work.insert(result.work);
-            let mut labels = Vec::new();
-            if result.direct {
-                labels.push(t("exact-id").into());
-            }
-            let mut page = None;
-            if let Some(evidence) = result.lexical {
-                let terms = evidence
-                    .terms
-                    .into_iter()
-                    .take(6)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                labels.push(format!("BM25 {:.2} ({terms})", evidence.score));
-                page = evidence.page;
-            }
-            if let Some(evidence) = result.semantic {
-                if let Some(hit) = evidence.page {
-                    if let Some(previous) = page.take() {
-                        if previous.attachment_id == hit.attachment_id
-                            && previous.sha256 == hit.sha256
-                            && previous.page == hit.page
-                        {
-                            page = Some(previous);
-                        } else {
-                            self.hits.push(previous);
-                            self.reasons.push(labels.join("   "));
-                            labels.clear();
-                            page = Some(hit);
-                        }
-                    } else {
-                        page = Some(hit);
-                    }
-                }
-                labels.push(format!("cos {:.3}", evidence.score));
-            }
-            self.reasons.push(labels.join("   "));
-            if let Some(hit) = page {
-                self.hits.push(hit);
-            } else {
-                self.records.push(Record {
-                    work: result.work,
-                    title: result.title,
-                    detail: result.text,
-                    field: None,
-                });
-            }
-        }
-    }
+        // Never stall a search for an older frame still in the channel.
+        let _ = tx.try_send(text);
+    })
+    .map_err(explain)
+}
 
-    fn coverage(&self) -> (usize, usize) {
-        (
-            self.files
-                .iter()
-                .filter(|f| f.state == PdfState::Ready)
-                .count(),
-            self.files.len(),
-        )
+fn notice_text(notice: &Notice, model: &str) -> String {
+    match notice {
+        Notice::Prepared(total, reused) => format!(
+            "{} {}   {} {}",
+            t("pdf-fragments"),
+            total,
+            t("pdf-reused"),
+            reused
+        ),
+        Notice::NoCache => t("pdf-no-cache").into(),
+        Notice::Fallback(reason) => format!("{}  {}", t("fallback"), indexing::describe(reason)),
+        Notice::Reused(reused, total) => format!(
+            "{}  {} / {}   {}",
+            t("reuse"),
+            reused,
+            total,
+            model.split(" / ").next().unwrap_or_default()
+        ),
     }
+}
+
+fn reason_text(reason: &Reason) -> String {
+    let mut labels = Vec::new();
+    if reason.direct {
+        labels.push(t("exact-id").into());
+    }
+    if let Some((score, terms)) = &reason.terms {
+        let terms = terms
+            .iter()
+            .take(6)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        labels.push(format!("BM25 {score:.2} ({terms})"));
+    }
+    if let Some(score) = reason.cosine {
+        labels.push(format!("cos {score:.3}"));
+    }
+    labels.join("   ")
 }
 
 impl Desk {
@@ -623,54 +422,6 @@ impl Desk {
         self.search_now(false, cx);
     }
 
-    // Snapshot filters at execution, never when a user later opens the log.
-    fn search_spec(&self, query: &Query, cx: &App) -> SearchSpec {
-        let target = match self.search.target {
-            Target::Pdf => "PDF",
-            Target::Abstract => "Title + Abstract",
-            Target::Paper => "Bibliography",
-            Target::Notes => "Research notes + fields",
-        };
-        let area = match self.search.area {
-            Area::Library => "Library",
-            Area::Project => "Project",
-            Area::Visible => "View",
-            Area::Checked => "Selection",
-            Area::Included => "Title/abstract included",
-            Area::Final => "Full-text included",
-        };
-        let mut scope = format!("{target} / {area}");
-        if self.search.area == Area::Visible
-            && let Some(view) = self.active_view()
-        {
-            scope.push_str(&format!(" ({}, {})", view.spec.name, view.spec.filter));
-            if let Some(condition) = view.spec.condition {
-                scope.push_str(&format!(" / {condition:?}"));
-            }
-        }
-        if self.search.filtered {
-            scope.push_str(&format!(
-                " / {:?} / PDF {:?} / {:?} = {}",
-                query.scope, query.pdf, query.field, query.term
-            ));
-        }
-        let pdf = self.search.target == Target::Pdf;
-        SearchSpec {
-            source: "Scrinium Bib".into(),
-            query: self.value(0, cx),
-            date: time::OffsetDateTime::now_utc().date().to_string(),
-            target: scope,
-            method: if pdf { "Normalized literal" } else { "Literal" }.into(),
-            model: "None".into(),
-            index_version: if pdf {
-                format!("PDF v{}", semantic::PDF_INDEX_REVISION)
-            } else {
-                String::from("Live")
-            },
-            ..Default::default()
-        }
-    }
-
     fn search_now(&mut self, force: bool, cx: &mut Context<Self>) {
         self.submit_search(force, false, cx)
     }
@@ -686,98 +437,44 @@ impl Desk {
             return;
         };
         let query = owner.read(cx).query.clone();
-        let select = |scope: ProjectScope| {
-            self.data.book.as_ref().map(|book| {
-                book.select(scope, None)
-                    .into_iter()
-                    .map(|r| r.work)
-                    .collect()
-            })
-        };
-        let selection = match self.search.area {
-            Area::Library => None,
-            Area::Checked => Some(ids),
-            Area::Visible => select(
-                self.active_view()
-                    .map_or(ProjectScope::All, |v| ProjectScope::Visible(&v.spec)),
-            ),
-            Area::Included => select(ProjectScope::Included),
-            Area::Final => select(ProjectScope::Final),
-            Area::Project => select(ProjectScope::All),
-        };
-        if self.search.area != Area::Library && selection.is_none() {
-            return self.fail(t("stale"), cx);
-        }
-        let mut log = self.search_spec(&query, cx);
-        let mut seeds = Vec::new();
-        let mut outside = Vec::new();
-        if let Some(work) = self.search.similar {
-            seeds.push(work);
-            log.target.push_str(" / similar papers");
-        } else if self.search.suggest {
-            let Some(book) = &self.data.book else {
-                return;
-            };
-            outside.extend(book.rows.iter().map(|r| r.work));
-            seeds.extend(
-                book.select(ProjectScope::Final, None)
-                    .into_iter()
-                    .map(|r| r.work),
-            );
-            if seeds.is_empty() {
-                return self.fail(t("need-included"), cx);
-            }
-            log.target.push_str(" / outside project");
-        }
-        if !seeds.is_empty() {
-            log.query = format!(
-                "{}: {}",
-                t("seed"),
-                seeds
-                    .iter()
-                    .map(|id| id.0.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-        }
-        let scoped =
-            self.search.suggest || !matches!(self.search.area, Area::Library | Area::Checked);
-        if prepare_only {
-            log.query.clear();
-        }
-        let job = Request {
-            snapshot: self.data.book.as_ref().filter(|_| scoped).map(|book| {
-                ScopeStamp::capture(
-                    book,
-                    self.search.area == Area::Visible || self.search.target == Target::Notes,
-                )
-            }),
-            path: self.path.clone(),
-            term: log.query.clone(),
+        let input = SearchInput {
+            path: &self.path,
+            area: self.search.area,
+            target: self.search.target,
+            checked: ids,
+            query,
+            filtered: self.search.filtered,
+            book: self.data.book.as_deref(),
+            view: self.active_view().map(|v| &v.spec),
+            force,
             method: if prepare_only {
                 None
             } else {
                 self.search.method
             },
-            seeds,
-            outside,
-            target: self.search.target,
-            query,
-            selection,
-            filtered: self.search.filtered,
-            project: self.project(),
-            force,
+            similar: self.search.similar,
+            suggest: self.search.suggest,
         };
-        if job.term.is_empty() && (job.target != Target::Pdf || job.method.is_some()) {
-            return self.fail(t("enter-text"), cx);
-        }
+        let term = if prepare_only {
+            String::new()
+        } else {
+            self.value(0, cx)
+        };
+        let job = match input.request(
+            term,
+            time::OffsetDateTime::now_utc().date().to_string(),
+            t("seed"),
+        ) {
+            Ok(request) => request,
+            Err(error) => return self.fail(&explain(error), cx),
+        };
         self.error.clear();
         self.search.reset();
         self.search.progress = t("busy").into();
         let stop = Arc::new(AtomicBool::new(false));
         self.search.stop = Some(stop.clone());
         let (tx, rx) = async_channel::bounded(1);
-        let task = cx.background_spawn(async move { job.run(&stop, tx) });
+        let task = cx.background_spawn(async move { run(job, &stop, tx) });
         cx.spawn(async move |desk, cx| {
             while let Ok(progress) = rx.recv().await {
                 if desk
@@ -804,18 +501,8 @@ impl Desk {
                     d.error = t("library-changed").into();
                 } else {
                     match result {
-                        Ok(mut out) => {
-                            if !out.log.method.is_empty() {
-                                log.method = out.log.method;
-                                log.model = out.log.model;
-                                log.index_version.push_str(" / search v1");
-                            }
-                            out.log = log;
-                            if !out.files.is_empty() {
-                                let (ready, n) = out.coverage();
-                                out.log.target.push_str(&format!("   PDF {ready}/{n}"));
-                            }
-                            d.search.files = out.term.is_empty();
+                        Ok(out) => {
+                            d.search.files = out.log.query.is_empty();
                             d.search.output = Some(out);
                         }
                         Err(e) => d.error = e,
@@ -1044,7 +731,7 @@ impl Desk {
                     } else {
                         "hits"
                     }),
-                    out.term
+                    out.log.query
                 ),
                 cx,
                 |d, _, cx| {
@@ -1054,7 +741,7 @@ impl Desk {
                 },
             )
             .when(!search.files, |b| b.primary())
-            .disabled(out.term.is_empty()),
+            .disabled(out.log.query.is_empty()),
         );
         if search.target == Target::Pdf {
             let (ready, n) = out.coverage();
@@ -1104,26 +791,18 @@ impl Desk {
                     .disabled((page + 1) * PAGE >= total),
                 );
         }
-        if self.project().is_some() && !out.term.is_empty() && !out.truncated {
+        if self.project().is_some() && !out.log.query.is_empty() && !out.truncated {
             summary = summary.child(button("log-result", t("log-result"), cx, |d, w, cx| {
                 if let Some(out) = &d.search.output {
-                    let works = if d.search.method.is_some() {
-                        out.ranked_work.clone()
-                    } else {
-                        out.hits
-                            .iter()
-                            .map(|h| h.work_id)
-                            .chain(out.records.iter().map(|r| r.work))
-                            .collect()
-                    };
+                    let works = out.works();
                     d.start_log(Some((out.log.clone(), works)), w, cx);
                 }
             }));
         }
         head = head
             .child(summary)
-            .when(!out.notice.is_empty(), |d| {
-                d.child(muted(out.notice.clone()))
+            .when_some(out.notice.as_ref(), |d, notice| {
+                d.child(muted(notice_text(notice, &out.log.model)))
             })
             .when(!search.files && out.truncated, |d| {
                 d.child(muted(t("limited")))
@@ -1161,17 +840,19 @@ impl Desk {
                 )
             } else {
                 let row = &out.records[i];
-                (
-                    row.work,
-                    &row.title,
-                    row.detail.clone(),
-                    Place::paper(row.work, row.field),
-                )
+                let (detail, field) = match &row.note {
+                    Some(NoteSource::Full) => (format!("{}    {}", t("s-full"), row.detail), None),
+                    Some(NoteSource::Field(id, name)) => {
+                        (format!("{name}   {}", row.detail), Some(*id))
+                    }
+                    _ => (row.detail.clone(), None),
+                };
+                (row.work, &row.title, detail, Place::paper(row.work, field))
             };
             let detail = if !search.files
                 && let Some(reason) = out.reasons.get(i)
             {
-                format!("{reason}    {detail}")
+                format!("{}    {detail}", reason_text(reason))
             } else {
                 detail
             };

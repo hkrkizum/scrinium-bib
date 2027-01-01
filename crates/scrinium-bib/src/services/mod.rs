@@ -1,6 +1,8 @@
 //! Background work and manuscript processing without UI dependencies.
 
+pub(crate) mod backups;
 pub(crate) mod batch;
+pub(crate) mod imports;
 pub(crate) mod papers;
 pub(crate) mod publishing;
 pub(crate) mod research;

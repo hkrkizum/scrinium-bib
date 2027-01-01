@@ -254,13 +254,35 @@ impl Desk {
         if r.pending.is_some() && source.is_none() {
             return self.fail(t("stale"), cx);
         }
+        self.review_cell(
+            edit.request(),
+            value,
+            w,
+            cx,
+            move |d, edit, value, w, cx| {
+                d.write_source(edit, value, source, w, cx);
+            },
+        );
+    }
+
+    fn write_source(
+        &mut self,
+        edit: Box<data::CellEdit>,
+        value: Cell,
+        source: Option<Evidence>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = self.path.clone();
         self.busy = true;
         self.error.clear();
         let key = (edit.event.report, edit.field.id);
         let project = edit.event.project;
-        let action = Operation::Cell(edit.request(), value, source.map(Box::new));
-        let job = cx.background_spawn(async move { execute(&path, Some(project), action) });
+        let action = Operation::Cell(edit, value, source.map(Box::new));
+        let writer = self.data.writer.take();
+        let job = cx.background_spawn(async move {
+            data::execute_with_writer(&path, Some(project), action, writer)
+        });
         cx.spawn_in(w, async move |this, cx| {
             let result = job.await;
             // Closing the application does not undo a completed transaction.
@@ -582,7 +604,7 @@ impl Reading {
         )
     }
 
-    pub(super) fn render(&self, d: &Desk, w: &Window, cx: &Context<Desk>) -> Div {
+    pub(super) fn render(&self, d: &Desk, pane: ResearchPane, cx: &Context<Desk>) -> Div {
         let mut header = h_flex().gap_1().flex_wrap().flex_shrink_0().px_2();
         for (i, file) in self.material.sources.iter().enumerate() {
             let id = file.id;
@@ -600,7 +622,13 @@ impl Reading {
                 .disabled(file.missing),
             );
         }
-        let mut left = v_flex().flex_1().min_w_0().h_full().child(header);
+        let mut left = v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .size_full()
+            .overflow_hidden()
+            .child(header);
         if let Some(reader) = &self.reader {
             left = left.child(div().w_full().flex_1().min_h_0().child(reader.clone()));
         } else {
@@ -614,7 +642,8 @@ impl Reading {
             );
         }
         let split = div()
-            .w(px(7.))
+            .w(px(ResearchPane::DIVIDER))
+            .flex_shrink_0()
             .h_full()
             .bg(rgb(LINE))
             .cursor_col_resize()
@@ -628,13 +657,9 @@ impl Reading {
                     cx.notify();
                 }),
             );
-        let width = d
-            .panel_width
-            .clamp(245., (f32::from(w.viewport_size().width) - 492.).max(245.));
         let right = v_flex()
-            .h_full()
-            .w(px(width))
-            .flex_shrink_0()
+            .min_h_0()
+            .min_w_0()
             .when(!d.error.is_empty(), |v| {
                 v.child(div().p_2().text_color(rgb(ERROR)).child(d.error.clone()))
             })
@@ -656,18 +681,20 @@ impl Reading {
                     .overflow_y_scroll()
                     .child(self.form(d, cx)),
             );
+        let panels = if let Some(width) = pane.fields(d.panel_width) {
+            h_flex()
+                .child(left)
+                .child(split)
+                .child(right.h_full().w(px(width)).flex_shrink_0())
+        } else {
+            v_flex()
+                .child(left)
+                .child(right.flex_1().w_full().border_t_1().border_color(rgb(LINE)))
+        };
         let mut body = v_flex()
             .size_full()
-            .child(self.nav(d, cx))
-            .child(
-                h_flex()
-                    .min_h_0()
-                    .flex_1()
-                    .w_full()
-                    .child(left)
-                    .child(split)
-                    .child(right),
-            )
+            .child(self.nav(d, cx).when(pane.compact(), |nav| nav.flex_wrap()))
+            .child(panels.min_h_0().flex_1().w_full())
             .capture_any_mouse_up(cx.listener(|d, e: &MouseUpEvent, _, cx| {
                 if d.resizing && e.button == MouseButton::Left {
                     d.resizing = false;
@@ -675,9 +702,11 @@ impl Reading {
                 }
             }));
         if d.resizing {
-            let update = cx.listener(|d, e: &MouseMoveEvent, w, cx| {
-                if e.dragging() {
-                    d.panel_width = f32::from(w.viewport_size().width - e.position.x);
+            let update = cx.listener(move |d, e: &MouseMoveEvent, _, cx| {
+                if e.dragging()
+                    && let Some(width) = pane.drag(e.position.x.into())
+                {
+                    d.panel_width = width;
                 } else {
                     d.resizing = false;
                 }

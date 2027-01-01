@@ -41,6 +41,10 @@
 
 たとえば，引用順を変える操作は画面から[選択順の規則](../crates/scrinium-bib/src/domain/picks.rs)に渡します。選択した文献のキーが決まったら，[Quarto の出力処理](../crates/reference-citation/src/quarto.rs)が引用文字列を作ります。登録済みファイルへの書き込み許可と外部編集の確認は，端末の設定を参照できる[出力サービス](../crates/scrinium-bib/src/services/publishing.rs)の役割です。
 
+### 作業画面とウィンドウの寿命
+
+[作業画面](../crates/scrinium-bib/src/ui/dock.rs)は先頭の文献一覧と，各ウィンドウが作成した GPUI のエンティティを保持します。[選択規則](../crates/scrinium-bib/src/ui/dock/tabs.rs)が表示対象と操作対象を決めます。左右のグループはそれぞれタブバーと表示範囲を持ち，分割線を引いた位置から各ビューの幅を求めます。文献一覧はグループの幅に合わせて両端を折りたたみます。固定幅のフォームはその内側でスクロールします。移動時にフォームや検索処理を作り直さず，表示先だけを変えます。分割中の Esc は操作中の画面にだけ渡します。確認の必要な処理は，タブの × とウィンドウを閉じる操作の両方で同じ検査を通します。親の終了とライブラリ切替は作業タブが残っている間は保留します。
+
 ## ライブラリの登録と編集で使う依存性の逆転
 
 実行時にはアプリケーションから保存処理を呼びます。コード上では，**操作を定義する側が必要な契約をトレイトで定め，保存側が実装します。** この関係が依存性の逆転です。
@@ -65,6 +69,8 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 **添付の取込**では，[取込処理](../crates/reference-storage/src/transfer.rs)が承認済みのハッシュ，前回のコピーの記録，対象 DB を再確認する関数を[添付処理](../crates/reference-storage/src/attachments.rs)に渡します。コピー前後の照合を保ち，再実行時に別のファイルや別のライブラリを誤って使うのを防ぎます。
 
+[取込サービス](../crates/scrinium-bib/src/services/imports.rs)が登録前の確認とバックアップを調整し，[バックアップサービス](../crates/scrinium-bib/src/services/backups.rs)が保存台帳と世代整理を進めます。整理候補は先に記録し，削除の直前にも保存物の所有関係と内容を確かめます。[執筆プロジェクト](../crates/scrinium-bib/src/services/publishing/projects/references.rs)は記録と修復で同じ公開 ID の照合を使います。これらの画面から保存クレートへの直接依存を [cargo-bylaw](../bylaw-desktop.toml) で検査します。
+
 ## 研究プロジェクトの判定と共有文献
 
 [研究のドメイン](../crates/reference-domain/src/research.rs)で研究の目的と一次判定を検証します。`ReportId` は登録済みの文献が持つ固定の引用 ID を表します。研究内で表示する判定は研究 ID と文献 ID の組で決まります。同じ研究を報告する複数の論文は個別の文献として扱います。
@@ -72,6 +78,10 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 [研究プロジェクトの読取モデル](../crates/reference-domain/src/project.rs)は，研究，参加中の報告，採否，独自項目，観測値の版，ビューを関連づけ，所有者と ID の一致を検査します。範囲は全体，表示中，一次採用，全文採用から選び，必要に応じて指定 ID との共通部分を取ります。空の指定は 0 件です。[読取契約](../crates/reference-application/src/snapshot.rs)には登録操作がなく，[SQLite 実装](../crates/reference-storage/src/snapshot.rs)は一つの読取トランザクションを完了してから結果を返します。推論中はトランザクションを保持しません。
 
 [Library と ResearchStore](../crates/reference-application/src/research.rs) は研究の作成，参加，判定，取り外し，履歴の参照を担当します。執筆先やファイルを渡す操作はありません。[SQLite 実装](../crates/reference-storage/src/research.rs) は[スキーマ 10](../crates/reference-storage/src/research.sql)で操作を追記します。書誌と PDF は複製せず，閲覧時に現行の文献を参照します。書込時には同じトランザクションで文献の有効性と直前に表示した判定の版を確認します。ごみ箱の文献は一覧から隠し，復元時には元の判定を表示します。
+
+[セルの編集セッション](../crates/reference-application/src/snapshot.rs)は，保存済みの観測値を投影に反映します。編集の間に読取トランザクションを保持しません。同じ接続で読んだ SQLite の data_version を比較し，他接続の変更を検出したら全件を取得します。接続を再利用するときは[ファイル識別情報](../crates/scrinium-bib/src/services/research/commands.rs)も確認します。
+
+[研究検索](../crates/scrinium-bib/src/services/research/finding.rs)は指定範囲の解決，検索の実行，根拠の集約と履歴を一緒に扱います。画面は入力，進捗，表示文言と PDF デコーダーを渡します。同じページでも抽出範囲が異なる根拠を別々に保持し，報告単位の件数は重複させません。
 
 [独自項目と表示条件](../crates/reference-domain/src/worksheet.rs)は型と値，変換，並べ替えを定義します。[WorksheetStore](../crates/reference-application/src/worksheet.rs) はプロジェクトの初期設定，項目定義，セル，名前付きビューの保存を担当します。[スキーマ 11](../crates/reference-storage/src/worksheet.sql) ではビューは列の ID と表示条件を持ち，値を複製しません。[SQLite 実装](../crates/reference-storage/src/worksheet.rs) が版と研究の所属を確認し，型変更では取り外した文献の値も同じトランザクションで検査します。[研究ウィンドウ](../crates/scrinium-bib/src/ui/research.rs)はライブラリの選択候補を取得し，[操作の契約](../crates/scrinium-bib/src/contracts/research.rs)に従って[研究サービス](../crates/scrinium-bib/src/services/research/commands.rs)に処理を依頼します。保存後の再読込だけが失敗した場合には，画面で再送を促さないようにします。
 

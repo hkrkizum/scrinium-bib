@@ -19,6 +19,7 @@ pub(crate) struct Probe {
     pub bytes: u64,
     pub peak: u64,
     pub millis: u128,
+    pub retained: Option<(u64, u64)>,
 }
 pub(crate) struct Stats {
     pub total: usize,
@@ -26,7 +27,71 @@ pub(crate) struct Stats {
 }
 
 fn selection(path: &Path) -> Result<(Option<String>, Option<Model>), String> {
-    match Cache::probe(path).map_err(|e| e.to_string())? {
+    parse(Cache::probe(path).map_err(|e| e.to_string())?)
+}
+
+/// Aggregate payload and background status for the settings panel.
+pub(crate) struct Usage {
+    pub active: u64,
+    pub active_bytes: u64,
+    pub retained: u64,
+    pub retained_bytes: u64,
+    pub pending: bool,
+    pub failure: String,
+}
+
+/// A preview can travel through the UI, but only this service can authorize
+/// deletion. A count and a byte total alone cannot identify the reviewed set.
+pub(crate) struct Cleanup {
+    receipt: reference_storage::vectors::Cleanup,
+}
+
+impl Cleanup {
+    pub(crate) fn count(&self) -> usize {
+        self.receipt.count()
+    }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        self.receipt.bytes()
+    }
+
+    fn approves(&self, candidate: &reference_storage::vectors::Cleanup) -> bool {
+        &self.receipt == candidate
+    }
+}
+
+pub(crate) struct Settings {
+    pub model: Option<Model>,
+    pub usage: Usage,
+    revision: reference_storage::vectors::Revision,
+}
+
+pub(crate) fn settings(path: &Path) -> Result<Settings, Failure> {
+    let (status, revision) = Cache::review(path)?;
+    let model = parse(status)?.1;
+    let mut usage = Cache::usage(path, &revision)?;
+    if model.as_ref().is_some_and(|m| m.automatic)
+        && let Some(reason) = super::jobs::last_failure(path)
+    {
+        usage.pending = true;
+        usage.failure = reason.to_owned();
+    }
+    Ok(Settings {
+        model,
+        revision,
+        usage: Usage {
+            active: usage.active,
+            active_bytes: usage.active_bytes,
+            retained: usage.retained,
+            retained_bytes: usage.retained_bytes,
+            pending: usage.pending,
+            failure: usage.failure,
+        },
+    })
+}
+
+pub(super) fn parse(status: Status) -> Result<(Option<String>, Option<Model>), String> {
+    match status {
         Status::Absent => Ok((None, None)),
         Status::Disabled { marker } => Ok((marker, None)),
         Status::Active {
@@ -101,9 +166,12 @@ pub(crate) enum Change {
     Discard(String),
 }
 
-pub(crate) fn change(path: &Path, change: Change) -> Result<(), Failure> {
-    super::pool::clear();
+pub(crate) fn change(path: &Path, shown: &Settings, change: Change) -> Result<(), Failure> {
     let mut cache = Cache::open(path)?;
+    if !cache.matches(&shown.revision) {
+        return Err(Failure::Stale);
+    }
+    super::pool::clear();
     match change {
         Change::Disable => cache.disable()?,
         Change::Clear => cache.clear()?,
@@ -115,6 +183,40 @@ pub(crate) fn change(path: &Path, change: Change) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+// No worker or model files needed. Check all sources even when automatic
+// PDF indexing is off, as explicit searches and recommendations may use them.
+// On confirmation rescan the inputs and compare the exact set, not its size.
+pub(crate) fn inspect(
+    path: &Path,
+    shown: &Settings,
+    ids: &[ReferenceId],
+    stop: &AtomicBool,
+    approved: Option<&Cleanup>,
+) -> Result<Cleanup, Failure> {
+    let model = shown.model.as_ref().ok_or(Failure::NoModel)?;
+    let mut cache = Cache::open(path)?;
+    if !cache.matches(&shown.revision) {
+        return Err(Failure::Stale);
+    }
+    let mut live = Vec::new();
+    batches(path, model, ids, true, stop, |items| {
+        live.extend(fingerprints(&items, false));
+        live.extend(fingerprints(&items, true));
+        Ok(())
+    })?;
+    let plan = cache.inspect(&live)?;
+    if stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
+    if let Some(previous) = approved {
+        if !previous.approves(&plan) {
+            return Err(Failure::Stale);
+        }
+        cache.prune(&plan)?;
+    }
+    Ok(Cleanup { receipt: plan })
 }
 
 pub(super) fn batches(
@@ -173,11 +275,15 @@ pub(crate) fn prepare(
     }
     let count = ids.len() + pages;
     let bytes = cost(m.dimension, count);
+    // Re-read after an interruption even if the form has remained open.
+    let (_, revision) = Cache::review(path)?;
+    let retained = Cache::usage(path, &revision)?.retained_generation(&m.generation()?);
     let start = Instant::now();
     let worker = super::pool::Lease::acquire(path, m, stop)?;
     let peak = worker.peak();
     worker.park();
     Ok(Probe {
+        retained,
         count,
         pages,
         bytes,
@@ -315,6 +421,7 @@ impl<'a> Session<'a> {
 
 pub(crate) fn install(
     path: &Path,
+    shown: &Settings,
     m: &Model,
     ids: &[ReferenceId],
     pdf: bool,
@@ -322,6 +429,9 @@ pub(crate) fn install(
     mut progress: impl FnMut(usize, Option<usize>),
 ) -> Result<Stats, Failure> {
     let mut session = Session::open(path, m, stop)?;
+    if !session.cache.matches(&shown.revision) {
+        return Err(Failure::Stale);
+    }
     let mut expected = Vec::new();
     let mut reused = 0;
     batches(path, m, ids, pdf, stop, |items| {
@@ -365,6 +475,46 @@ pub(crate) fn install(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reopened_cache_must_still_match_the_displayed_settings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Cache, Change, Failure, change, settings};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library");
+        reference_storage::SqliteStore::open(&path)?;
+        let first = settings(&path)?;
+        Cache::open(&path)?.activate("other", "updated", &[])?;
+        assert!(matches!(
+            change(&path, &first, Change::Clear),
+            Err(Failure::Stale)
+        ));
+        assert_eq!(Cache::open(&path)?.active()?.as_deref(), Some("updated"));
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_approval_matches_keys_even_when_counts_and_bytes_are_equal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Cache, Cleanup};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library");
+        reference_storage::SqliteStore::open(&path)?;
+        let mut cache = Cache::open(&path)?;
+        cache.activate("current", "profile", &[])?;
+        cache.put("current", "a", "1", &[1.])?;
+        cache.put("current", "b", "1", &[1.])?;
+        let inspect = |cache: &mut Cache, key: &str| cache.inspect(&[(key.to_owned(), "1".into())]);
+        let shown = Cleanup {
+            receipt: inspect(&mut cache, "a")?,
+        };
+        let other = inspect(&mut cache, "b")?;
+        assert_eq!(shown.count(), other.count());
+        assert_eq!(shown.bytes(), other.bytes());
+        assert!(!shown.approves(&other));
+        assert!(shown.approves(&inspect(&mut cache, "a")?));
+        Ok(())
+    }
+
     #[test]
     fn check_free_space_before_writing_or_switching() {
         assert!(super::capacity(super::cost(384, 1000), 1000).is_err());

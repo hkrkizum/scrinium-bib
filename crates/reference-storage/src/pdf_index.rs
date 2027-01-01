@@ -365,17 +365,44 @@ impl SqliteStore {
         limit: usize,
         stop: &AtomicBool,
     ) -> Result<Option<PdfMatches>> {
+        self.search_pdf_with_refresh(query, ids, limit, stop, |_, _, _| Ok(false))
+    }
+
+    /// Verify each file once for a warm literal search. The callback runs
+    /// outside a transaction and returns true after refreshing a projection.
+    /// If any extraction ran, recheck the scope before reporting matches:
+    /// other links may have changed while the decoder was busy.
+    pub fn search_pdf_with_refresh<E: From<StorageError>>(
+        &self,
+        query: &str,
+        ids: &[ReferenceId],
+        limit: usize,
+        stop: &AtomicBool,
+        mut prepare: impl FnMut(usize, usize, &PdfSource) -> std::result::Result<bool, E>,
+    ) -> std::result::Result<Option<PdfMatches>, E> {
         let mut files = Vec::new();
+        let mut refreshed = false;
         if !ids.is_empty() && !stop.load(Ordering::Acquire) {
-            for file in self.pdf_attachments(Some(ids))? {
+            let attachments = self.pdf_attachments(Some(ids))?;
+            let total = attachments.len();
+            for (i, file) in attachments.into_iter().enumerate() {
                 if stop.load(Ordering::Acquire) {
                     return Ok(None);
                 }
-                files.push(verified(&self.db, file)?);
+                let source = verified(&self.db, file)?;
+                if stop.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                refreshed |= prepare(i + 1, total, &source)?;
+                files.push(source);
             }
         }
         if stop.load(Ordering::Acquire) {
             return Ok(None);
+        }
+        if refreshed {
+            // The read-only variant never requests another refresh.
+            return Ok(self.search_pdf_with_coverage(query, ids, limit, stop)?);
         }
         let ready = files
             .iter()

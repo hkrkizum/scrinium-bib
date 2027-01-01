@@ -52,7 +52,7 @@ def check_review(d, db):
     d.click(351, 388)
     d.wait(
         "full-text exclusion must have a reason",
-        lambda: d.error_visible(220, 830, 226, 53),
+        lambda: d.error_visible(220, 801, 226, 53),
     )
     if decisions():
         raise AssertionError("Missing exclusion reason was accepted")
@@ -112,7 +112,7 @@ def check_review(d, db):
     d.wait("restored study ID", lambda: d.clipboard() == "Study-01")
     d.key("Escape")
     visible("return to project", 227, 228)
-    d.click(90, 773)
+    d.click(90, 744)
     visible("search scopes", 366, 58)
     d.click(327, 64)
     d.click(305, 155)

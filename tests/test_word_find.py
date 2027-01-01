@@ -85,7 +85,7 @@ def exercise_bar(desktop, path):
     desktop.key("Escape")
     desktop.wait("bar hidden", lambda: not ink(12, 72, 160))
     saved_revision(path)
-    desktop.wait("follow last edit", lambda: ink(700, 775, 100, 38))
+    desktop.wait("follow last edit", lambda: ink(700, 746, 100, 38))
     desktop.key("ctrl+f")
     desktop.wait("reopened find bar", lambda: ink(12, 72, 160))
     desktop.click(1550, 85)

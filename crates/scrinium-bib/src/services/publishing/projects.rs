@@ -19,6 +19,7 @@ use std::{
 mod filter;
 mod lifecycle;
 mod manage;
+pub(crate) mod references;
 mod repair;
 pub(crate) use self::repair::{Repairs, fingerprint};
 mod seed;

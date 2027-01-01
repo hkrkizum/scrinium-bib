@@ -11,7 +11,11 @@ use std::{
 use tempfile::NamedTempFile;
 
 const ID: i32 = i32::from_be_bytes(*b"SVEC");
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
+const CONTROL: &str = "CREATE TABLE control (
+    owner TEXT PRIMARY KEY, revision TEXT NOT NULL,
+    pending TEXT NOT NULL DEFAULT '', failure TEXT NOT NULL DEFAULT ''
+) STRICT, WITHOUT ROWID";
 const TABLES: [(&str, &str); 3] = [
     ("selection", "CREATE TABLE selection (
         owner TEXT PRIMARY KEY, generation TEXT NOT NULL, profile TEXT NOT NULL
@@ -47,6 +51,7 @@ fn initialize(path: &Path) -> Result<()> {
         db.pragma_update(None, "auto_vacuum", "FULL")?;
         db.pragma_update(None, "application_id", ID)?;
         db.pragma_update(None, "user_version", VERSION)?;
+        db.execute_batch(CONTROL)?;
         for (_, sql) in TABLES {
             db.execute_batch(sql)?;
         }
@@ -65,10 +70,15 @@ fn connect(path: &Path, mode: OpenFlags) -> Result<Connection> {
     let db = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
     db.pragma_update(None, "trusted_schema", false)?;
     db.pragma_update(None, "foreign_keys", true)?;
-    let id: i32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    let tx = db.unchecked_transaction()?;
+    let id: i32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let objects: i64 = db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))?;
-    if id != ID || version != VERSION || objects != TABLES.len() as i64 {
+    if id != ID
+        || !matches!(version, 1 | VERSION)
+        || objects != TABLES.len() as i64 + i64::from(version == VERSION)
+        || (version == VERSION && !schema::optional_table(&db, "control", CONTROL, invalid())?)
+    {
         return Err(invalid());
     }
     for (name, sql) in TABLES {
@@ -76,6 +86,13 @@ fn connect(path: &Path, mode: OpenFlags) -> Result<Connection> {
             return Err(invalid());
         }
     }
+    // Upgrade only after validating the complete v1 schema. Read-only probes
+    // must work without writing to a library opened for the first time.
+    if version == 1 && mode.contains(OpenFlags::SQLITE_OPEN_READ_WRITE) {
+        tx.execute_batch(CONTROL)?;
+        tx.pragma_update(None, "user_version", VERSION)?;
+    }
+    tx.commit()?;
     Ok(db)
 }
 
@@ -121,29 +138,70 @@ fn read(
 
 type Selection = Option<(String, String)>;
 
-fn selection(db: &Connection, owner: &str) -> Result<Selection> {
-    Ok(db
-        .query_row(
-            "SELECT generation,profile FROM selection WHERE owner=?1",
+/// Opaque library-bound settings receipt. A new random revision is issued
+/// for every settings write, even when a user switches A -> B -> A.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Revision {
+    owner: String,
+    selected: Selection,
+    serial: Option<String>,
+}
+
+impl Revision {
+    fn enabled(&self) -> Result<&str> {
+        self.selected
+            .as_ref()
+            .filter(|(_, p)| !p.is_empty())
+            .map(|(generation, _)| generation.as_str())
+            .ok_or_else(invalid)
+    }
+
+    fn read(db: &Connection, owner: &str) -> Result<Self> {
+        let selected = db
+            .query_row(
+                "SELECT generation,profile FROM selection WHERE owner=?1",
+                [owner],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let serial = if version == 1 {
+            None
+        } else {
+            db.query_row(
+                "SELECT revision FROM control WHERE owner=?1",
+                [owner],
+                |r| r.get(0),
+            )
+            .optional()?
+        };
+        Ok(Self {
+            owner: owner.to_owned(),
+            selected,
+            serial,
+        })
+    }
+
+    fn replace(db: &Connection, owner: &str) -> Result<Self> {
+        db.execute(
+            "INSERT INTO control(owner,revision) VALUES(?1,hex(randomblob(16)))
+                    ON CONFLICT(owner) DO UPDATE SET revision=excluded.revision",
             [owner],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?)
+        )?;
+        Self::read(db, owner)
+    }
 }
 
-// Always leave a fresh marker even when a first build has no active model
-// yet. An empty profile cannot be activated and contains no model paths.
-fn disable(db: &Connection, owner: &str) -> Result<Selection> {
-    let id = db.query_row(
-        "INSERT OR REPLACE INTO selection VALUES(?1,hex(randomblob(16)),'') RETURNING generation",
+fn disable(db: &Connection, owner: &str) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO selection VALUES(?1,hex(randomblob(16)),'')",
         [owner],
-        |r| r.get(0),
     )?;
-    Ok(Some((id, String::new())))
+    Ok(())
 }
 
-fn require_selection(db: &Connection, owner: &str, expected: &Selection) -> Result<()> {
-    if &selection(db, owner)? != expected {
+fn require_selection(db: &Connection, owner: &str, expected: &Revision) -> Result<()> {
+    if &Revision::read(db, owner)? != expected {
         return Err(StorageError::InvalidField(
             "model selection changed. Reload and resume",
         ));
@@ -174,20 +232,36 @@ pub enum Status {
 pub struct Cache {
     db: Connection,
     owner: String,
-    observed: Selection,
+    observed: Revision,
 }
 
 impl Cache {
     /// Read the selection without creating a cache. An unrecognized, unreadable
     /// or linked file is an error and must not be treated as an absent cache.
     pub fn probe(library: &Path) -> Result<Status> {
+        Self::review(library).map(|(status, _)| status)
+    }
+
+    /// Read the current choice and its authorization receipt at the same
+    /// snapshot. An absent sidecar is still bound to this library.
+    pub fn review(library: &Path) -> Result<(Status, Revision)> {
+        let owner = SqliteStore::retention_identity(library)?;
         let path = path_for(library)?;
         if local_entry(&path)?.is_none() {
-            return Ok(Status::Absent);
+            return Ok((
+                Status::Absent,
+                Revision {
+                    owner,
+                    selected: None,
+                    serial: None,
+                },
+            ));
         }
-        let db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let owner = SqliteStore::retention_identity(library)?;
-        Ok(match selection(&db, &owner)? {
+        let mut db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let tx = db.transaction()?;
+        let receipt = Revision::read(&tx, &owner)?;
+        tx.commit()?;
+        let status = match receipt.selected.clone() {
             None => Status::Disabled { marker: None },
             Some((generation, profile)) if profile.is_empty() => Status::Disabled {
                 marker: Some(generation),
@@ -196,7 +270,14 @@ impl Cache {
                 generation,
                 profile,
             },
-        })
+        };
+        Ok((status, receipt))
+    }
+
+    /// Check the receipt shown in a settings form before starting a job.
+    /// The write itself will check this same receipt again under lock.
+    pub fn matches(&self, review: &Revision) -> bool {
+        &self.observed == review
     }
 
     /// Open a cache beside an initialized library. Never write to the library.
@@ -206,8 +287,10 @@ impl Cache {
         if local_entry(&path)?.is_none() {
             initialize(&path)?;
         }
-        let db = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        let observed = selection(&db, &owner)?;
+        let mut db = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let tx = db.transaction()?;
+        let observed = Revision::read(&tx, &owner)?;
+        tx.commit()?;
         Ok(Self {
             db,
             owner,
@@ -383,15 +466,19 @@ impl Cache {
              ON CONFLICT DO UPDATE SET generation=excluded.generation,profile=excluded.profile",
             (&self.owner, generation, profile),
         )?;
+        let observed = Revision::replace(&tx, &self.owner)?;
+        tx.execute(
+            "UPDATE control SET pending='', failure='' WHERE owner=?1",
+            [&self.owner],
+        )?;
         tx.commit()?;
-        self.observed = Some((generation.into(), profile.into()));
+        self.observed = observed;
         Ok(())
     }
 
     /// Stop using a model without losing any cached work.
     pub fn disable(&mut self) -> Result<()> {
-        self.observed = disable(&self.db, &self.owner)?;
-        Ok(())
+        self.stop(false)
     }
 
     /// Forget a cancelled build. Never discard the current serving generation.
@@ -399,6 +486,7 @@ impl Cache {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_selection(&tx, &self.owner, &self.observed)?;
         if tx
             .prepare("SELECT 1 FROM selection WHERE owner=?1 AND generation=?2")?
             .exists((&self.owner, generation))?
@@ -409,20 +497,258 @@ impl Cache {
             "DELETE FROM spaces WHERE owner=?1 AND generation=?2",
             (&self.owner, generation),
         )?;
+        let observed = Revision::replace(&tx, &self.owner)?;
         tx.commit()?;
+        self.observed = observed;
         Ok(())
     }
 
     /// Remove this library's cached generations and selection together.
     pub fn clear(&mut self) -> Result<()> {
+        self.stop(true)
+    }
+
+    fn stop(&mut self, clear: bool) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let observed = disable(&tx, &self.owner)?;
-        tx.execute("DELETE FROM spaces WHERE owner=?1", [&self.owner])?;
+        require_selection(&tx, &self.owner, &self.observed)?;
+        disable(&tx, &self.owner)?;
+        tx.execute(
+            "UPDATE control SET pending='', failure='' WHERE owner=?1",
+            [&self.owner],
+        )?;
+        if clear {
+            tx.execute("DELETE FROM spaces WHERE owner=?1", [&self.owner])?;
+        }
+        let observed = Revision::replace(&tx, &self.owner)?;
         tx.commit()?;
         self.observed = observed;
         Ok(())
+    }
+}
+
+/// The current library's vector payload, excluding SQLite overhead and indexes.
+#[derive(Default)]
+pub struct Usage {
+    /// Vectors in the selected generation, including obsolete revisions.
+    pub active: u64,
+    /// Encoded values stored for the selected generation.
+    pub active_bytes: u64,
+    /// Vectors in other, potentially resumable generations.
+    pub retained: u64,
+    /// Encoded values kept for other generations.
+    pub retained_bytes: u64,
+    /// A background sweep or update has yet to finish successfully.
+    pub pending: bool,
+    /// Last background error category, never the user's text or paths.
+    pub failure: String,
+    generations: std::collections::BTreeMap<String, (u64, u64)>,
+}
+
+impl Usage {
+    /// Vector count and payload size for the trial generation if retained.
+    pub fn retained_generation(&self, generation: &str) -> Option<(u64, u64)> {
+        self.generations.get(generation).copied()
+    }
+}
+
+/// The exact keys reviewed for deletion. Inactive builds are outside the plan.
+#[derive(PartialEq, Eq)]
+pub struct Cleanup {
+    revision: Revision,
+    keys: Vec<(String, String)>,
+    bytes: u64,
+}
+
+impl Cleanup {
+    /// Number of obsolete rows, excluding inactive generations.
+    pub fn count(&self) -> usize {
+        self.keys.len()
+    }
+    /// Number of bytes taken up by obsolete vectors.
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+}
+
+/// Only the worker that last claimed an update can acknowledge it.
+pub struct Ticket {
+    token: String,
+    resume: bool,
+}
+
+impl Ticket {
+    /// An unfinished earlier batch requires a sweep, including when another
+    /// process acquired it between our initial check and the write lock.
+    pub fn resume_required(&self) -> bool {
+        self.resume
+    }
+}
+
+impl Cache {
+    /// Read a settings snapshot's footprint without creating a sidecar.
+    pub fn usage(library: &Path, revision: &Revision) -> Result<Usage> {
+        let path = path_for(library)?;
+        let owner = SqliteStore::retention_identity(library)?;
+        if local_entry(&path)?.is_none() {
+            if revision.owner != owner || revision.selected.is_some() || revision.serial.is_some() {
+                return Err(invalid());
+            }
+            return Ok(Usage::default());
+        }
+        let mut db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let tx = db.transaction()?;
+        require_selection(&tx, &owner, revision)?;
+        let mut usage = Usage::default();
+        let active = revision
+            .selected
+            .as_ref()
+            .filter(|(_, p)| !p.is_empty())
+            .map(|(generation, _)| generation);
+        {
+            let mut query = tx.prepare(
+                "SELECT generation, count(*), sum(length(data))
+                FROM vectors WHERE owner=?1 GROUP BY generation",
+            )?;
+            let mut rows = query.query([&owner])?;
+            while let Some(row) = rows.next()? {
+                let generation = row.get::<_, String>(0)?;
+                let n = row.get::<_, i64>(1)?.unsigned_abs();
+                let bytes = row.get::<_, i64>(2)?.unsigned_abs();
+                if Some(&generation) == active {
+                    usage.active = n;
+                    usage.active_bytes = bytes;
+                } else {
+                    usage.generations.insert(generation, (n, bytes));
+                    usage.retained += n;
+                    usage.retained_bytes += bytes;
+                }
+            }
+        }
+        if revision.serial.is_some() {
+            (usage.pending, usage.failure) = tx.query_row(
+                "SELECT pending<>'',failure FROM control WHERE owner=?1",
+                [&owner],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        }
+        tx.commit()?;
+        Ok(usage)
+    }
+
+    /// Match a complete, freshly resolved set of active input keys. No other
+    /// generation can be selected by the caller or included in the result.
+    pub fn inspect(&mut self, current: &[(String, String)]) -> Result<Cleanup> {
+        let generation = self.observed.enabled()?;
+        let keep: HashSet<_> = current.iter().collect();
+        let tx = self.db.transaction()?;
+        require_selection(&tx, &self.owner, &self.observed)?;
+        let mut plan = Cleanup {
+            revision: self.observed.clone(),
+            keys: Vec::new(),
+            bytes: 0,
+        };
+        {
+            let mut query = tx.prepare(
+                "SELECT item,fingerprint,length(data) FROM vectors
+                    WHERE owner=?1 AND generation=?2 ORDER BY item,fingerprint",
+            )?;
+            let mut rows = query.query((&self.owner, generation))?;
+            while let Some(row) = rows.next()? {
+                let key = (row.get(0)?, row.get(1)?);
+                if !keep.contains(&key) {
+                    plan.keys.push(key);
+                    plan.bytes += row.get::<_, i64>(2)?.unsigned_abs();
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// Remove only the reviewed versions. Another window's changes invalidate
+    /// the receipt, and rows inserted since the preview are never swept up.
+    pub fn prune(&mut self, plan: &Cleanup) -> Result<()> {
+        if !self.matches(&plan.revision) {
+            return Err(invalid());
+        }
+        let generation = plan.revision.enabled()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_selection(&tx, &self.owner, &self.observed)?;
+        {
+            let mut delete = tx.prepare(
+                "DELETE FROM vectors WHERE owner=?1 AND generation=?2
+                     AND item=?3 AND fingerprint=?4",
+            )?;
+            for (key, stamp) in &plan.keys {
+                if delete.execute((&self.owner, generation, key, stamp))? != 1 {
+                    return Err(invalid());
+                }
+            }
+        }
+        let observed = Revision::replace(&tx, &self.owner)?;
+        tx.commit()?;
+        self.observed = observed;
+        Ok(())
+    }
+
+    /// Check one library's restart marker without scanning its vectors.
+    pub fn needs_update(&self) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare("SELECT 1 FROM control WHERE owner=?1 AND pending<>''")?
+            .exists([&self.owner])?)
+    }
+
+    /// Mark a background batch before its idle delay. A crash leaves a
+    /// restart marker; user metadata and model settings are not modified.
+    pub fn begin_update(&mut self) -> Result<Ticket> {
+        self.observed.enabled()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_selection(&tx, &self.owner, &self.observed)?;
+        let resume = tx
+            .prepare("SELECT 1 FROM control WHERE owner=?1 AND pending<>''")?
+            .exists([&self.owner])?;
+        let token = tx.query_row(
+            "INSERT INTO control(owner,revision,pending) VALUES(?1,hex(randomblob(16)),hex(randomblob(16)))
+             ON CONFLICT(owner) DO UPDATE SET pending=excluded.pending RETURNING pending",
+             [&self.owner], |row| row.get(0))?;
+        let observed = Revision::read(&tx, &self.owner)?;
+        tx.commit()?;
+        self.observed = observed;
+        Ok(Ticket { token, resume })
+    }
+
+    /// Mark a successful batch complete, or keep its failure for the next
+    /// application start. Superseded workers cannot clear a newer marker.
+    pub fn end_update(&self, ticket: &Ticket, failure: Option<&str>) -> Result<()> {
+        self.db.execute(
+            "UPDATE control SET failure=?3, pending=CASE WHEN ?3='' THEN '' ELSE pending END
+             WHERE owner=?1 AND pending=?2",
+            (&self.owner, &ticket.token, failure.unwrap_or_default()),
+        )?;
+        Ok(())
+    }
+}
+
+impl SqliteStore {
+    /// Read live work ids in small, stable pages for idle reconciliation.
+    pub fn vector_page(&self, after: i64) -> Result<Vec<reference_domain::ReferenceId>> {
+        Ok(self
+            .db
+            .prepare(
+                "SELECT id FROM works WHERE id>?1 AND NOT EXISTS
+            (SELECT 1 FROM trash WHERE work_id=works.id) ORDER BY id LIMIT 64",
+            )?
+            .query_map([after], |row| {
+                Ok(reference_domain::ReferenceId(row.get(0)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
     }
 }
 

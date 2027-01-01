@@ -579,3 +579,29 @@ fn repair_never_reassigns_a_public_id_even_when_its_owner_is_missing() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn recording_and_repair_share_the_same_verified_public_ids() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let db = &store.registry.db;
+    store.create("Article", &dir.path().join("refs.json"), Format::CslJson)?;
+    let output = store.publish("Article", &[a, b])?;
+    let mut project = output.catalog.active().ok_or(KEY)?.clone();
+    project
+        .labels
+        .insert(project.keys[0].clone(), "\u{5c71}\u{7530}".into());
+    let rows = project.verified_references(db)?;
+    assert_eq!(rows.len(), 2);
+    let entry = references::Entry::new(&project.keys[0], &rows[0])?;
+    assert_eq!(
+        references::match_entries(db, &[entry])?,
+        [(project.keys[0].clone(), Some(a))]
+    );
+    project.ids.swap(0, 1);
+    assert!(project.verified_references(db)?.is_empty());
+    assert_eq!(project.stale_keys(db)?, project.keys);
+    project.keys.pop();
+    assert!(project.verified_references(db).is_err());
+    Ok(())
+}

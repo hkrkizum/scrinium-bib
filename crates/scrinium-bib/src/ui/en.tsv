@@ -24,7 +24,7 @@ trash-hint	Restoring also recovers tags and collections.
 empty-trash	Trash is empty
 delete-request	Delete permanently...
 delete-confirm	Delete permanently
-delete-warning	item(s) will be deleted permanently. This cannot be undone.
+delete-warning	item(s) and managed PDFs will be deleted permanently. Research history, values, quotes and search caches may remain. External PDFs and earlier backups are kept.
 moved	Moved to trash
 restored	References restored
 deleted	References permanently deleted
@@ -41,7 +41,7 @@ leave-more	Other drafts will be reviewed separately.
 leave-return	Resume
 leave-save	Save
 leave-discard	Discard
-leave-busy	Wait for operations to finish and close other windows first.
+leave-busy	Wait for operations to finish, then close all tabs and windows except the library.
 leave-ime	Finish or cancel text composition first.
 selection-conflict	Selection changed. Select the references again.
 collections	Collections
@@ -387,3 +387,12 @@ repair36-checked	Repair saved. Citations and bibliography checked for the select
 repair36-registration	Repair saved. Bibliography checked. Draft text still needs review.
 research	Research projects
 research-error	Cannot open research projects.
+dock-library	Library
+dock-pin	Move to tab
+dock-float	Move to window
+dock-split	Split side by side
+dock-single	Single pane
+dock-move	Move tab to the other group
+dock-resize	Resize groups (double-click to reset)
+dock-close	Close tab
+dock-restore	Move to dialog

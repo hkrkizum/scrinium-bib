@@ -39,9 +39,11 @@ pub(super) struct Panel {
     automatic: bool,
     pdf: bool,
     active: String,
+    shown: Option<Arc<semantic::Settings>>,
     loading: bool,
     unavailable: bool,
     preview: Option<Preview>,
+    cleanup: Option<Arc<semantic::Cleanup>>,
     confirm: bool,
     running: String,
 }
@@ -53,9 +55,11 @@ impl Default for Panel {
             automatic: false,
             pdf: false,
             active: String::new(),
+            shown: None,
             loading: false,
             unavailable: false,
             preview: None,
+            cleanup: None,
             confirm: false,
             running: String::new(),
         }
@@ -69,11 +73,21 @@ enum Step {
     Disable,
     Clear,
     Discard,
+    Inspect,
+    Prune,
+    Retry,
 }
 
 enum Update {
     Preview(Box<Preview>),
-    Done(String, Result<String, String>),
+    Cleanup(semantic::Cleanup),
+    Done(String, Result<Arc<semantic::Settings>, String>),
+}
+
+fn read_settings(path: &std::path::Path) -> Result<Arc<semantic::Settings>, String> {
+    semantic::settings(path)
+        .map(Arc::new)
+        .map_err(indexing::explain)
 }
 
 impl Desk {
@@ -94,8 +108,9 @@ impl Desk {
             let mut path_text = String::new();
             let mut threads = semantic::jobs::Budget::Balanced.current().to_string();
             let mut batch = "1".to_owned();
-            let current = semantic::active(&path);
-            if let Ok(Some(m)) = &current {
+            let current = read_settings(&path);
+            panel.shown = current.as_ref().ok().cloned();
+            if let Some(m) = panel.shown.as_ref().and_then(|s| s.model.as_ref()) {
                 panel.automatic = m.automatic;
                 panel.pdf = m.include_pdf;
                 panel.active = m.label();
@@ -180,6 +195,13 @@ impl Desk {
         let Mode::Models(panel) = &self.mode else {
             return;
         };
+        let Some(shown) = panel.shown.clone() else {
+            return self.fail(t("stale"), cx);
+        };
+        let cleanup = panel.cleanup.clone();
+        if step == Step::Prune && cleanup.is_none() {
+            return self.fail(t("stale"), cx);
+        }
         let selection = panel.inputs(self, cx);
         let checked = panel
             .preview
@@ -198,19 +220,34 @@ impl Desk {
             if step == Step::Try {
                 p.preview = None;
             }
+            p.cleanup = None;
             p.running = t("busy").into();
             p.confirm = false;
         }
         let (tx, rx) = async_channel::bounded(1);
         let task = cx.background_spawn(async move {
             let _priority = semantic::jobs::foreground();
-            let done = |message| {
-                Update::Done(
-                    message,
-                    semantic::active(&path).map(|m| m.map(|m| m.label()).unwrap_or_default()),
-                )
-            };
+            let done = |message| Update::Done(message, read_settings(&path));
             let change = match step {
+                Step::Retry => {
+                    crate::ui::schedule_index(&path, semantic::jobs::Change::Reconcile(0));
+                    return Ok(done(t("index-queued").into()));
+                }
+                Step::Inspect | Step::Prune => {
+                    let ids = semantic::literal::resolve(&path, &query, None, false)
+                        .map_err(indexing::explain)?;
+                    let approved = if step == Step::Prune {
+                        cleanup.as_deref()
+                    } else {
+                        None
+                    };
+                    let plan = semantic::inspect(&path, &shown, &ids, &stop, approved)
+                        .map_err(indexing::explain)?;
+                    if step == Step::Inspect {
+                        return Ok(Update::Cleanup(plan));
+                    }
+                    return Ok(done(format!("{}  {}", t("index-pruned"), plan.count())));
+                }
                 Step::Disable => semantic::Change::Disable,
                 Step::Clear => semantic::Change::Clear,
                 Step::Discard => {
@@ -232,12 +269,19 @@ impl Desk {
                     if checked.as_ref().ok_or(t("model-first"))?.generation()? != m.generation()? {
                         return Err(t("model-first").into());
                     }
-                    let stats =
-                        semantic::install(&path, &m, &ids, selection.pdf, &stop, |n, total| {
+                    let stats = semantic::install(
+                        &path,
+                        &shown,
+                        &m,
+                        &ids,
+                        selection.pdf,
+                        &stop,
+                        |n, total| {
                             // The renderer can skip progress updates between frames.
                             let _ = tx.try_send(indexing::progress(n, total));
-                        })
-                        .map_err(indexing::explain)?;
+                        },
+                    )
+                    .map_err(indexing::explain)?;
                     return Ok(done(format!(
                         "{}  {}  {} / {}",
                         t("saved"),
@@ -247,7 +291,7 @@ impl Desk {
                     )));
                 }
             };
-            semantic::change(&path, change).map_err(indexing::explain)?;
+            semantic::change(&path, &shown, change).map_err(indexing::explain)?;
             Ok::<_, String>(done(t("saved").into()))
         });
         cx.spawn(async move |desk, cx| {
@@ -278,14 +322,22 @@ impl Desk {
                 match result {
                     Err(_) if interrupted => d.error = t("model-stopped").into(),
                     Err(e) => d.error = e,
+                    Ok(Update::Cleanup(plan)) => panel.cleanup = Some(Arc::new(plan)),
                     Ok(Update::Preview(p)) => panel.preview = Some(*p),
                     Ok(Update::Done(msg, current)) => {
                         panel.preview = None;
                         d.data.message = msg;
                         panel.unavailable = current.is_err();
                         match current {
-                            Ok(label) => panel.active = label,
-                            Err(e) => d.error = e,
+                            Ok(next) => {
+                                panel.active =
+                                    next.model.as_ref().map(Model::label).unwrap_or_default();
+                                panel.shown = Some(next);
+                            }
+                            Err(e) => {
+                                panel.shown = None;
+                                d.error = e;
+                            }
                         }
                     }
                 }
@@ -510,6 +562,14 @@ impl Panel {
                     t("model-time"),
                     p.millis
                 )));
+            if let Some((count, bytes)) = p.retained {
+                panel = panel.child(muted(format!(
+                    "{}  {} ({:.2} MiB)",
+                    t("index-trial"),
+                    count,
+                    bytes as f64 / 1048576.
+                )));
+            }
         }
         panel
             .child(
@@ -544,6 +604,12 @@ impl Panel {
                 h_flex()
                     .gap_2()
                     .flex_wrap()
+                    .child(button(
+                        "reload-settings",
+                        t("model-reload"),
+                        cx,
+                        |d, w, cx| d.model_settings(w, cx),
+                    ))
                     .child(
                         button("discard", t("model-discard"), cx, |d, _, cx| {
                             d.change_model(Step::Discard, cx)
@@ -560,6 +626,65 @@ impl Panel {
                         .ghost(),
                     ),
             )
+            .when_some(self.shown.as_deref(), |panel, shown| {
+                let usage = &shown.usage;
+                let status = if !usage.pending {
+                    t("index-idle")
+                } else {
+                    match usage.failure.as_str() {
+                        "" => t("index-pending"),
+                        "model" => t("index-model-error"),
+                        "database" | "space" => t("index-storage-error"),
+                        _ => t("index-retry-error"),
+                    }
+                };
+                let mut details = v_flex().gap_1().child(muted(format!(
+                    "{}  {} ({:.2} MiB)  /  {}  {} ({:.2} MiB)",
+                    t("index-active"),
+                    usage.active,
+                    usage.active_bytes as f64 / 1048576.,
+                    t("index-retained"),
+                    usage.retained,
+                    usage.retained_bytes as f64 / 1048576.
+                )));
+                if shown.model.as_ref().is_some_and(|m| m.automatic) {
+                    details = details.child(muted(status));
+                }
+                let mut controls = h_flex().gap_2().flex_wrap();
+                if shown.model.is_some() {
+                    controls = controls.child(button(
+                        "inspect-index",
+                        t("index-check"),
+                        cx,
+                        |d, _, cx| {
+                            d.change_model(Step::Inspect, cx);
+                        },
+                    ));
+                }
+                if shown.model.as_ref().is_some_and(|m| m.automatic) {
+                    controls =
+                        controls.child(button("retry-index", t("index-retry"), cx, |d, _, cx| {
+                            d.change_model(Step::Retry, cx);
+                        }));
+                }
+                if let Some(plan) = &self.cleanup {
+                    details = details.child(muted(format!(
+                        "{}  {} ({:.2} MiB)",
+                        t("index-old"),
+                        plan.count(),
+                        plan.bytes() as f64 / 1048576.
+                    )));
+                    if plan.count() > 0 {
+                        controls = controls.child(
+                            button("prune-index", t("index-prune"), cx, |d, _, cx| {
+                                d.change_model(Step::Prune, cx);
+                            })
+                            .danger(),
+                        );
+                    }
+                }
+                panel.child(details.child(controls))
+            })
     }
 }
 #[cfg(test)]

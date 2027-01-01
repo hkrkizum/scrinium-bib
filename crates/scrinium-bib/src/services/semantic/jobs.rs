@@ -25,9 +25,12 @@ use super::{
     pdf,
 };
 use reference_domain::ReferenceId;
-use reference_storage::SqliteStore;
+use reference_storage::{
+    SqliteStore,
+    vectors::{Cache, Ticket},
+};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -38,6 +41,8 @@ use std::{
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Change {
+    Resume,
+    Reconcile(i64),
     Paper(ReferenceId),
     Attachment(ReferenceId),
     Import(i64, i64),
@@ -46,10 +51,23 @@ pub(crate) enum Change {
 pub(super) struct Pending(BTreeSet<(PathBuf, Change)>);
 impl Pending {
     pub(super) fn add(&mut self, path: &Path, change: Change) {
-        // Only an optimization. Explicit searches always fill missing vectors.
-        if self.0.len() < 1024 {
+        if self.0.contains(&(path.to_owned(), Change::Reconcile(0))) {
+            return;
+        }
+        if change == Change::Reconcile(0)
+            || (self.0.len() >= 1024 && self.0.iter().filter(|(p, _)| p == path).count() >= 1024)
+        {
+            self.remove(path);
+            self.0.insert((path.to_owned(), Change::Reconcile(0)));
+        } else {
             self.0.insert((path.to_owned(), change));
         }
+    }
+    fn remove(&mut self, path: &Path) {
+        self.0.retain(|(p, _)| p != path);
+    }
+    fn contains(&self, path: &Path) -> bool {
+        self.0.iter().any(|(p, _)| p == path)
     }
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
@@ -59,6 +77,7 @@ impl Pending {
 #[derive(Default)]
 struct State {
     pending: Pending,
+    failures: BTreeMap<PathBuf, &'static str>,
     running: bool,
     interactive: usize,
     touched: Option<Instant>,
@@ -91,15 +110,95 @@ pub(crate) fn enqueue(path: &Path, change: Change, decode: pdf::Decoder) {
             .name("index-updates".into())
             .spawn(move || drain(decode))
             .is_ok();
+        if !s.running {
+            s.failures.insert(path.to_owned(), "worker");
+        }
+    }
+}
+// Mirror failures in memory if the sidecar itself cannot be written.
+pub(super) fn last_failure(path: &Path) -> Option<&'static str> {
+    state().failures.get(path).copied()
+}
+
+fn category(error: &Failure) -> &'static str {
+    match error {
+        Failure::Database => "database",
+        Failure::Model(reason) if reason.contains("Insufficient free space") => "space",
+        Failure::NoModel | Failure::Model(_) => "model",
+        _ => "changed",
+    }
+}
+
+struct Batch {
+    cache: Cache,
+    ticket: Ticket,
+}
+impl Batch {
+    // Only an explicitly enabled automatic index can trigger startup work.
+    // Persist one marker per library burst before the debounce interval.
+    fn claim(path: &Path, startup: bool) -> Result<Option<(Self, bool)>, Failure> {
+        let (status, revision) = Cache::review(path)?;
+        if !super::index::parse(status)?.1.is_some_and(|m| m.automatic) {
+            return Ok(None);
+        }
+        let mut cache = Cache::open(path)?;
+        if !cache.matches(&revision) {
+            return Err(Failure::Stale);
+        }
+        if startup && !cache.needs_update()? {
+            return Ok(None);
+        }
+        let ticket = cache.begin_update()?;
+        let resume = ticket.resume_required();
+        Ok(Some((Self { cache, ticket }, resume)))
+    }
+
+    fn finish(self, path: &Path, error: Option<&'static str>) {
+        if self.cache.end_update(&self.ticket, error).is_err() {
+            state().failures.insert(path.to_owned(), "database");
+        } else {
+            state().failures.remove(path);
+        }
     }
 }
 fn drain(decode: pdf::Decoder) {
+    let mut batches = BTreeMap::new();
     loop {
         let (path, change) = {
             let mut s = state();
-            if s.pending.0.is_empty() {
+            let Some((path, change)) = s.pending.0.first().cloned() else {
                 s.running = false;
                 return;
+            };
+            // Mark every library before waiting for idle, even while a
+            // previous library still has a long reconciliation in progress.
+            if let Some((path, change)) = s
+                .pending
+                .0
+                .iter()
+                .find(|(p, _)| !batches.contains_key(p))
+                .cloned()
+            {
+                drop(s);
+                let claim = Batch::claim(&path, change == Change::Resume);
+                let mut s = state();
+                match claim {
+                    Ok(None) if change == Change::Resume => {
+                        s.pending.0.remove(&(path, change));
+                    }
+                    Ok(None) => s.pending.remove(&path),
+                    Ok(Some((batch, resume))) => {
+                        if resume {
+                            s.pending.add(&path, Change::Reconcile(0));
+                        }
+                        batches.insert(path, batch);
+                    }
+                    Err(error) => {
+                        s.pending.remove(&path);
+                        s.failures.insert(path, category(&error));
+                    }
+                }
+                continue;
             }
             if s.interactive != 0
                 || s.touched
@@ -110,19 +209,34 @@ fn drain(decode: pdf::Decoder) {
                 continue;
             }
             PAUSE.store(false, Ordering::Release);
-            let Some(job) = s.pending.0.pop_first() else {
-                continue;
-            };
-            job
+            s.pending.0.remove(&(path.clone(), change));
+            (path, change)
         };
         let next = update(&path, change, &PAUSE, decode);
         let mut s = state();
         if PAUSE.load(Ordering::Acquire) {
             s.pending.add(&path, change);
-        } else if let Ok(Some(more)) = next {
-            s.pending.add(&path, more);
+            continue;
         }
-        // Unavailable files and model errors are retried by the next explicit search.
+        let error = match next {
+            Ok(Some(more)) => {
+                s.pending.add(&path, more);
+                None
+            }
+            Ok(None) => None,
+            Err(reason) => {
+                // The durable marker restarts a full sweep, so a failed model
+                // should not be launched again for each item in this burst.
+                s.pending.remove(&path);
+                Some(category(&reason))
+            }
+        };
+        if !s.pending.contains(&path)
+            && let Some(batch) = batches.remove(&path)
+        {
+            drop(s);
+            batch.finish(&path, error);
+        }
     }
 }
 pub(super) fn update(
@@ -135,6 +249,15 @@ pub(super) fn update(
         return Ok(None);
     };
     let (ids, next) = match change {
+        Change::Resume | Change::Reconcile(_) => {
+            let after = match change {
+                Change::Reconcile(after) => after,
+                _ => 0,
+            };
+            let page = SqliteStore::reader(path)?.vector_page(after)?;
+            let next = page.last().map(|id| Change::Reconcile(id.0));
+            (page, next)
+        }
         Change::Paper(id) => (vec![id], None),
         Change::Attachment(_) if !model.include_pdf => return Ok(None),
         Change::Attachment(id) => (vec![id], None),
@@ -171,4 +294,50 @@ pub(super) fn update(
     })?;
     session.worker.park();
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_burst_is_coalesced_without_losing_the_last_change_or_other_libraries() {
+        let mut queue = Pending::default();
+        let a = Path::new("a");
+        let b = Path::new("b");
+        queue.add(b, Change::Import(1, 0));
+        for i in 1..=1025 {
+            queue.add(a, Change::Paper(ReferenceId(i)));
+        }
+        assert_eq!(queue.len(), 2);
+        assert!(queue.0.contains(&(a.to_owned(), Change::Reconcile(0))));
+        assert!(queue.0.contains(&(b.to_owned(), Change::Import(1, 0))));
+    }
+
+    #[test]
+    fn startup_resumes_only_incomplete_automatic_work() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library");
+        SqliteStore::open(&path)?;
+        assert!(Batch::claim(&path, true)?.is_none());
+        let mut model = super::super::Model::preset(0, dir.path())?;
+        model.automatic = true;
+        let mut cache = Cache::open(&path)?;
+        cache.activate(&model.generation()?, &serde_json::to_string(&model)?, &[])?;
+        assert!(Batch::claim(&path, true)?.is_none());
+        let (first, resume) = Batch::claim(&path, false)?.ok_or("new")?;
+        assert!(!resume);
+        drop(first);
+        let (again, resume) = Batch::claim(&path, true)?.ok_or("resume")?;
+        assert!(resume);
+        again.finish(&path, Some("model"));
+        let usage = super::super::settings(&path)?.usage;
+        assert!(usage.pending);
+        assert_eq!(usage.failure, "model");
+        let (last, resume) = Batch::claim(&path, true)?.ok_or("retry")?;
+        assert!(resume);
+        last.finish(&path, None);
+        assert!(Batch::claim(&path, true)?.is_none());
+        assert_eq!(super::super::settings(&path)?.usage.failure, "");
+        Ok(())
+    }
 }

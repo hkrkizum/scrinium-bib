@@ -12,6 +12,7 @@ mod commands;
 #[cfg(any(debug_assertions, test))]
 use crate::services::research::samples as document_samples;
 use scrinium_model::{form, pagination, selection};
+mod dock;
 mod duplicates;
 mod editor_settings;
 mod feedback;
@@ -300,6 +301,7 @@ struct LibraryView {
     verifying_index: bool,
     copying: usize,
     classification: Classification,
+    split: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     show_editor: bool,
     search: Entity<InputState>,
     page_input: Entity<InputState>,
@@ -381,6 +383,9 @@ impl LibraryView {
         let library_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, id| {
             if id != library_id {
+                if dock::moved(id, cx) {
+                    return;
+                }
                 view.update(cx, |this, cx| {
                     // The style manager never writes references or changes a search.
                     if this.style_session.closed(id) {
@@ -423,6 +428,7 @@ impl LibraryView {
             verifying_index: false,
             copying: 0,
             classification: Classification::default(),
+            split: Default::default(),
             show_editor: false,
             search,
             page_input,
@@ -565,8 +571,14 @@ impl LibraryView {
         }
     }
 
-    fn narrow(window: &Window) -> bool {
-        window.viewport_size().width < px(1110.)
+    fn available_width(&self, window: &Window) -> gpui::Pixels {
+        self.split
+            .get()
+            .unwrap_or_else(|| window.viewport_size().width)
+    }
+
+    fn narrow(&self, window: &Window) -> bool {
+        self.available_width(window) < px(1110.)
     }
 
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1085,7 +1097,8 @@ fn open_library(path: PathBuf, cx: &mut App) {
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(&format!("Scrinium Bib - {}", path.display()));
-        cx.new(|cx| LibraryView::new(path, worker, events, window, cx))
+        let library = cx.new(|cx| LibraryView::new(path, worker, events, window, cx));
+        dock::main(library, window, cx)
     });
     cx.spawn(async move |_| {
         if opening.await.is_err() {

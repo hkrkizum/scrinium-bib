@@ -92,6 +92,7 @@ use gpui::{
     App, Bounds, Context, Div, Entity, ListAlignment, ListOffset, ListState, RenderImage, Task,
     Window, WindowBounds, WindowOptions, div, img, list, prelude::*, px, size,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -379,7 +380,12 @@ pub(crate) fn open_pdf(path: PathBuf, cx: &mut App) {
         window_min_size: Some(size(px(740.), px(520.))),
         ..crate::ui::window_options()
     };
-    let open = gpui_kit::open_window(options, cx, move |window, cx| {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let open = crate::ui::dock::open(options, name, cx, move |window, cx| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         window.set_window_title(&format!("{name}  |  Scrinium Bib"));
         cx.new(|cx| Reader::new(Source::Local(path), window, cx))
@@ -407,7 +413,7 @@ impl Reader {
                 if this.selection.take().is_some() {
                     cx.notify();
                 } else {
-                    window.remove_window();
+                    crate::ui::dock::close(window, cx);
                 }
             });
         }
@@ -810,13 +816,46 @@ impl Failure {
     }
 }
 
+struct ReaderLayout {
+    page_width: f32,
+    text_width: f32,
+    compact: bool,
+}
+
+impl ReaderLayout {
+    fn new(width: f32, show_text: bool) -> Self {
+        let text_width = if show_text {
+            (width * 0.4).min(288.)
+        } else {
+            0.
+        };
+        Self {
+            page_width: (width - text_width - 28.).max(100.),
+            text_width,
+            compact: width < 740.,
+        }
+    }
+
+    fn action(&self, button: Button, key: &'static str, icon: IconName) -> Button {
+        if self.compact {
+            button
+                .icon(icon)
+                .tooltip(label(key))
+                .accessibility_label(label(key))
+        } else {
+            button.label(label(key))
+        }
+    }
+}
+
 impl Reader {
-    fn toolbar(&self, cx: &Context<Self>) -> Div {
+    fn toolbar(&self, layout: &ReaderLayout, cx: &Context<Self>) -> Div {
         let disabled = self.error.is_some() || self.count == 0;
         h_flex()
             .flex_none()
             .px_3()
             .gap_2()
+            .when(layout.compact, |row| row.px_2().gap_1())
             .h(px(50.))
             .bg(rgb(0xffffff))
             .child(
@@ -856,7 +895,16 @@ impl Reader {
                     Button::new(key)
                         .small()
                         .outline()
-                        .label(label(key))
+                        .map(|button| {
+                            layout.action(
+                                button,
+                                key,
+                                match mode {
+                                    Scale::Width => IconName::ArrowLeftRight,
+                                    _ => IconName::FileText,
+                                },
+                            )
+                        })
                         .disabled(disabled)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.scale = mode;
@@ -894,14 +942,14 @@ impl Reader {
                     Button::new("pdf-reload")
                         .small()
                         .ghost()
-                        .label(label("pdf-reload"))
+                        .map(|b| layout.action(b, "pdf-reload", IconName::RotateCcw))
                         .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
                 )
                 .child(
                     Button::new("pdf-external")
                         .small()
                         .outline()
-                        .label(label("pdf-external"))
+                        .map(|b| layout.action(b, "pdf-external", IconName::ExternalLink))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Source::Local(path) = &this.source {
                                 cx.open_with_system(path);
@@ -911,15 +959,16 @@ impl Reader {
             })
     }
 
-    fn search_bar(&self, cx: &Context<Self>) -> Div {
+    fn search_bar(&self, layout: &ReaderLayout, cx: &Context<Self>) -> Div {
         h_flex()
             .flex_none()
             .gap_2()
             .px_3()
+            .when(layout.compact, |row| row.px_2().gap_1())
             .h(px(46.))
             .bg(rgb(0xf9fbfb))
             .child(
-                div().max_w(px(320.)).flex_1().child(
+                div().min_w_0().max_w(px(320.)).flex_1().child(
                     Input::new(&self.search)
                         .small()
                         .cleanable(true)
@@ -930,11 +979,13 @@ impl Reader {
                 Button::new("pdf-find")
                     .small()
                     .primary()
-                    .label(label(if self.finding.is_some() {
-                        "cancel"
-                    } else {
-                        "pdf-find"
-                    }))
+                    .map(|b| {
+                        if self.finding.is_some() {
+                            layout.action(b, "cancel", IconName::X)
+                        } else {
+                            layout.action(b, "pdf-find", IconName::Search)
+                        }
+                    })
                     .disabled(self.count == 0 || self.error.is_some())
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.finding.is_some() {
@@ -945,13 +996,13 @@ impl Reader {
                     })),
             )
             .when_some(self.status, |row, status| row.child(label(status)))
-            .child(div().flex_1())
+            .when(!layout.compact, |row| row.child(div().flex_1()))
             .child(
                 Button::new("pdf-copy-selection")
                     .small()
                     .outline()
-                    .label(label("copy-selection"))
-                    .tooltip(label("pdf-copy-shortcut"))
+                    .map(|b| layout.action(b, "copy-selection", IconName::Copy))
+                    .when(!layout.compact, |b| b.tooltip(label("pdf-copy-shortcut")))
                     .disabled(!self.can_copy())
                     .on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))),
             )
@@ -960,11 +1011,17 @@ impl Reader {
                     Button::new("pdf-text")
                         .small()
                         .outline()
-                        .label(label(if self.show_text {
-                            "pdf-hide"
-                        } else {
-                            "pdf-text"
-                        }))
+                        .map(|b| {
+                            layout.action(
+                                b,
+                                if self.show_text {
+                                    "pdf-hide"
+                                } else {
+                                    "pdf-text"
+                                },
+                                IconName::FileText,
+                            )
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_text = !this.show_text;
                             cx.notify();
@@ -973,15 +1030,19 @@ impl Reader {
             })
     }
 
-    fn logical_width(&self, window: &Window) -> f32 {
-        let available = f32::from(
+    fn layout(&self, window: &Window) -> ReaderLayout {
+        let width = f32::from(
             self.viewport
                 .unwrap_or_else(|| window.viewport_size())
                 .width,
-        ) - if self.show_text { 316. } else { 28. };
+        );
+        ReaderLayout::new(width, self.show_text)
+    }
+
+    fn logical_width(&self, window: &Window) -> f32 {
         match self.scale {
             Scale::Zoom(width) => width,
-            _ => available.max(100.),
+            _ => self.layout(window).page_width,
         }
     }
 
@@ -1051,6 +1112,7 @@ impl Reader {
 
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layout = self.layout(window);
         let width = self.logical_width(window);
         let height = self.content_height(window);
         let target = self.scale.target(width, height, window.scale_factor());
@@ -1107,15 +1169,15 @@ impl Render for Reader {
             .text_size(px(14.))
             .text_color(rgb(0x243846))
             .bg(rgb(0xdce4e7))
-            .child(self.toolbar(cx))
-            .child(self.search_bar(cx))
+            .relative()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(self.measure(cx))
+            .child(self.toolbar(&layout, cx))
+            .child(self.search_bar(&layout, cx))
             .when(self.source.embedded(), |pane| {
-                pane.relative()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(self.measure(cx))
-                    .child(self.evidence_bar(cx))
+                pane.child(self.evidence_bar(cx))
             })
             .child(
                 h_flex()
@@ -1127,7 +1189,7 @@ impl Render for Reader {
                         area.child(
                             v_flex()
                                 .flex_none()
-                                .w(px(288.))
+                                .w(px(layout.text_width))
                                 .bg(rgb(0xffffff))
                                 .p_3()
                                 .gap_2()
@@ -1150,6 +1212,18 @@ impl Render for Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_width_and_extracted_text_share_the_reader_pane() {
+        for width in [440., 580., 1050.] {
+            let layout = ReaderLayout::new(width, true);
+            assert!(layout.page_width >= width / 2.);
+            assert_eq!(layout.page_width + layout.text_width + 28., width);
+            assert_eq!(layout.compact, width < 740.);
+        }
+        assert_eq!(ReaderLayout::new(1050., true).text_width, 288.);
+        assert_eq!(ReaderLayout::new(440., false).page_width, 412.);
+    }
 
     #[test]
     fn gallery_thumbnails_fit_portrait_and_landscape_without_tiles() {

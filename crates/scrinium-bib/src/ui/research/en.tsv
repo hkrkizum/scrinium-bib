@@ -109,7 +109,7 @@ conversion	Changes to types and choices are checked against existing values. Inc
 save	Save
 value	Value
 date-hint	Date (YYYY-MM-DD)
-ref-hint	Permanent citation ID or pick from the first 100 candidates below
+ref-hint	Permanent citation ID or choose a paper below
 url-hint	URL (https:// or http://)
 multi-hint	Toggle the options or enter a comma-separated list
 cell-conflict	The value or its evidence changed. Your draft is still here. Review the latest version before saving.
@@ -418,3 +418,21 @@ model-balanced	Balanced
 model-burst	Burst
 model-auto	Auto-update
 model-auto-help	When enabled, index new, edited and imported papers in the background. Include PDFs to index newly attached text too.
+model-reload	Reload settings
+replace-count	Evidence entries to remove
+replace-confirm	Remove evidence and save
+index-active	Selected generation
+index-retained	Other generations including paused builds
+index-idle	No automatic updates pending.
+index-pending	References saved. Index update queued or running.
+index-model-error	Index update paused. Check the model files and inference environment.
+index-storage-error	Index update paused. Check free space and write permissions.
+index-retry-error	Index update paused. Reload settings and retry.
+index-check	Check obsolete vectors
+index-retry	Retry automatic updates
+index-queued	Index update queued. Reload settings to check progress.
+index-old	Obsolete vectors eligible for cleanup
+index-prune	Delete reviewed versions only
+index-pruned	Obsolete vectors removed
+ref-search	Search this project by title, author or permanent ID
+index-trial	Stored vectors for this trial model

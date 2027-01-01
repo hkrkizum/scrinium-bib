@@ -130,6 +130,7 @@ impl LibraryView {
     pub(crate) fn can_switch(&self, cx: &App) -> bool {
         self.copying == 0
             && !backups::busy()
+            && !super::dock::has_tabs(cx)
             && self.drafts(cx).decide(Leave::Switch) == Decision::Finish
     }
 
@@ -158,7 +159,10 @@ impl LibraryView {
         let mut drafts = self.drafts(cx);
         let leaving = matches!(intent, Leave::Close | Leave::Switch);
         if leaving {
-            drafts.busy |= self.copying != 0 || backups::busy() || cx.windows().len() > 1;
+            drafts.busy |= self.copying != 0
+                || backups::busy()
+                || cx.windows().len() > 1
+                || super::dock::has_tabs(cx);
         }
         match drafts.decide(intent) {
             Decision::Finish => return true,

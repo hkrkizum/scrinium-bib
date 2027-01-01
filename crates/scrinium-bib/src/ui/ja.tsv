@@ -24,7 +24,7 @@ trash-hint	元に戻すと，タグとコレクションも復元されます。
 empty-trash	ごみ箱は空です
 delete-request	完全に削除…
 delete-confirm	完全に削除する
-delete-warning	件を完全に削除します。元に戻せません。
+delete-warning	件の文献と管理 PDF を完全に削除します。研究の履歴・値・抜粋と検索キャッシュが残る場合があります。外部 PDF と過去のバックアップは削除しません。
 moved	ごみ箱に移動しました
 restored	文献を元に戻しました
 deleted	文献を完全に削除しました
@@ -41,7 +41,7 @@ leave-more	ほかの下書きは，続けて個別に確認します。
 leave-return	入力に戻る
 leave-save	保存する
 leave-discard	破棄する
-leave-busy	処理が完了し，ほかのウィンドウを閉じてから操作してください。
+leave-busy	処理が完了し，文献一覧以外のタブとウィンドウを閉じてから操作してください。
 leave-ime	変換中の文字を確定または取り消してから操作してください。
 selection-conflict	対象が変更されました。選び直してください。
 collections	コレクション
@@ -387,3 +387,12 @@ repair36-checked	修復を保存し，選択した原稿の引用と書誌を再
 repair36-registration	修復を保存し，書誌の登録を再点検しました。本文は未確認です。
 research	研究プロジェクト
 research-error	研究プロジェクトを開けません。
+dock-library	文献一覧
+dock-pin	タブに移す
+dock-float	別ウィンドウに戻す
+dock-split	左右に分割
+dock-single	分割を解除
+dock-move	反対側のグループへ移動
+dock-resize	左右の幅を変更（ダブルクリックで等幅）
+dock-close	タブを閉じる
+dock-restore	ダイアログに戻す

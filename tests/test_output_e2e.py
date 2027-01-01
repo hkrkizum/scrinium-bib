@@ -23,7 +23,7 @@ def cancel_style_edit(desktop):
         return any(red > blue + 150 for red, blue in zip(rgb[::3], rgb[2::3]))
 
     desktop.click(1415, 26)
-    desktop.wait("style editor", lambda: max(desktop.pixels(26, 808, 4, 4)) < 155)
+    desktop.wait("style editor", lambda: max(desktop.pixels(26, 779, 4, 4)) < 155)
     desktop.click(86, 218)
     desktop.key("ctrl+a")
     desktop.type("draftprefix")
@@ -97,7 +97,8 @@ def exercise_output(desktop):
         desktop.open_style_manager()
         manager(desktop, main)
         cancel_style_edit(desktop)
-        desktop.click(55, 861)
+        desktop.click(55, 832)
+        # The menu is clamped to the window edge, below the content footer.
         desktop.wait("manage styles", lambda: dark(49, 769, 65, 11))
         desktop.click(98, 774)
         desktop.wait("duplicate style", lambda: dark(1460, 70, 10, 12))

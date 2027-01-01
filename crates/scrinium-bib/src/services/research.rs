@@ -3,7 +3,8 @@ pub(crate) mod catalog;
 mod commands;
 #[cfg(test)]
 pub(crate) use self::commands::candidates;
-pub(crate) use self::commands::execute;
+pub(crate) use self::commands::{CellWriter, execute};
+pub(crate) mod finding;
 pub(crate) mod notes;
 pub(crate) mod pages;
 #[cfg(any(debug_assertions, test))]
@@ -155,6 +156,23 @@ pub(crate) fn analyze(
             Ok((result, model))
         },
     )
+}
+
+pub(crate) fn replacement_pages(
+    path: &Path,
+    edit: &crate::contracts::research::CellEdit,
+) -> Result<Vec<(String, u32)>, Failure> {
+    let db = SqliteStore::reader(path).map_err(|_| Failure::Storage)?;
+    Ok(db.evidence_pages(&edit.event, &edit.field)?)
+}
+
+pub(crate) fn reference_targets(
+    path: &Path,
+    member: &ResearchEvent,
+    query: &str,
+) -> Result<Vec<reference_domain::research::ReportId>, Failure> {
+    let db = SqliteStore::reader(path).map_err(|_| Failure::Storage)?;
+    Ok(db.reference_targets(member, query)?)
 }
 
 #[cfg(test)]

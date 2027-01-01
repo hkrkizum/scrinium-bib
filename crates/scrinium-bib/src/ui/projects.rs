@@ -259,13 +259,14 @@ impl LibraryView {
     pub(super) fn project_menu(
         &self,
         window: &Window,
+        icons: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let owner = cx.entity();
         let writing = &self.writing;
-        let compact = window.viewport_size().width < px(1250.);
-        let wide = window.viewport_size().width >= px(1400.);
-        let narrow = Self::narrow(window);
+        let compact = self.available_width(window) < px(1250.);
+        let wide = self.available_width(window) >= px(1400.);
+        let narrow = self.narrow(window);
         let current = writing.catalog.active();
         let manuscript = current.is_some_and(store::Project::is_manuscript);
         let title = if writing.changing {
@@ -311,9 +312,15 @@ impl LibraryView {
             .small()
             .outline()
             .disabled(!enabled)
-            .label(caption)
+            .map(|b| {
+                if icons {
+                    b.icon(IconName::FileText).accessibility_label(caption)
+                } else {
+                    b.label(caption)
+                }
+            })
             .tooltip(hint)
-            .dropdown_caret(true)
+            .dropdown_caret(!icons)
             .dropdown_menu(move |mut menu, _, cx| {
                 let projects = &owner.read(cx).writing.catalog;
                 let off = owner.clone();

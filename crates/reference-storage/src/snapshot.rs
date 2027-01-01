@@ -14,6 +14,13 @@ use reference_domain::{
 impl ResearchSnapshotReader for SqliteStore {
     type Error = StorageError;
 
+    fn external_generation(&self) -> Result<Option<i64>> {
+        self.db
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+            .map(Some)
+            .map_err(storage)
+    }
+
     fn current(
         &self,
         id: ProjectId,
@@ -219,6 +226,141 @@ mod tests {
             verify_content(&reader.db, project, &before.content),
             Err(Error::Conflict)
         ));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod cell_refresh {
+    use super::*;
+    use reference_application::Library;
+    use reference_domain::{
+        research::ProjectSpec,
+        worksheet::{Cell, FieldKind, FieldSpec, Observation},
+    };
+    use std::{path::Path, time::Instant};
+    type Test<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn seed(path: &Path, count: usize, mode: &str) -> Test<ProjectId> {
+        let db = SqliteStore::open(path)?;
+        db.db.pragma_update(None, "journal_mode", mode)?;
+        let project = Library::new(db).start_research_project(
+            ProjectSpec::new("Demo", "Sample").ok_or("spec")?,
+            &[],
+            &[FieldSpec::new("Note", FieldKind::Text)],
+            &[],
+        )?;
+        let db = rusqlite::Connection::open(path)?;
+        db.execute_batch("PRAGMA foreign_keys=ON; BEGIN")?;
+        db.execute("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<?1) INSERT INTO works(citation_key,kind,title) SELECT 'key'||x,'report','Study '||x FROM n",[i64::try_from(count)?])?;
+        db.execute(
+            "INSERT INTO work_details(work_id,abstract_text) SELECT id,?1 FROM works",
+            ["research sample ".repeat(64)],
+        )?;
+        db.execute_batch("INSERT INTO research_events(project_id,token,action,note) SELECT research_projects.id,citation_ids.token,'join','' FROM research_projects CROSS JOIN citation_ids; COMMIT;")?;
+        Ok(project.id)
+    }
+
+    #[test]
+    #[ignore = "timing comparison on synthetic projects"]
+    fn benchmark_cell_refresh() -> Test {
+        for incremental in [false, true] {
+            for size in [1000, 10000] {
+                let dir = tempfile::tempdir()?;
+                let path = dir.path().join("research.sqlite3");
+                let id = seed(&path, size, "delete")?;
+                let mut lib = Library::new(SqliteStore::open_existing(&path)?);
+                let book = lib.research_snapshot(id)?;
+                let field = &book.fields[0];
+                let mut session = reference_application::WorksheetSession::new(
+                    SqliteStore::open_existing(&path)?,
+                );
+                let mut displayed = None;
+                let mut times = Vec::new();
+                for row in &book.rows[..21] {
+                    let value = Cell::Value("example note".to_owned());
+                    let t = Instant::now();
+                    let next = if incremental {
+                        session.save(
+                            &row.latest,
+                            field,
+                            &Observation::default(),
+                            value.clone(),
+                            None,
+                        )?;
+                        session.refresh()?
+                    } else {
+                        lib.set_research_cell(
+                            &row.latest,
+                            field,
+                            &Observation::default(),
+                            value.clone(),
+                        )?;
+                        std::sync::Arc::new(lib.research_snapshot(id)?)
+                    };
+                    let elapsed = t.elapsed().as_micros();
+                    assert_eq!(next.rows.len(), size);
+                    assert_eq!(next.cells[&(row.latest.report, field.id)], value);
+                    times.push(elapsed);
+                    displayed = Some(next);
+                }
+                assert_eq!(displayed.as_deref(), Some(&lib.research_snapshot(id)?));
+                let cold = times.remove(0);
+                times.sort_unstable();
+                println!(
+                    "cell refresh incremental={incremental} n={size} first={cold}us warm p50={}us p95={}us",
+                    times[9], times[18]
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cell_session_matches_full_reads_including_external_changes_and_clears() -> Test {
+        for mode in ["wal", "delete"] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("worksheet");
+            let project = seed(&path, 2, mode)?;
+            let mut session =
+                reference_application::WorksheetSession::new(SqliteStore::open_existing(&path)?);
+            let mut other = Library::new(SqliteStore::open_existing(&path)?);
+            let book = other.research_snapshot(project)?;
+            let row = &book.rows[0].latest;
+            let second = &book.rows[1].latest;
+            let field = &book.fields[0];
+            let mut previous = Observation::default();
+            for (i, value) in [
+                Cell::Missing,
+                Cell::Empty,
+                Cell::NotApplicable,
+                Cell::Missing,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if i == 2 {
+                    other.set_research_cell(
+                        second,
+                        field,
+                        &Observation::default(),
+                        Cell::Value("external".into()),
+                    )?;
+                }
+                if i == 3 {
+                    other.remove_report(second)?;
+                }
+                session.save(row, field, &previous, value, None)?;
+                let incremental = session.refresh()?;
+                assert_eq!(*incremental, other.research_snapshot(project)?);
+                previous = other.research_observation(row, field)?;
+            }
+            assert!(
+                session
+                    .save(row, field, &Observation::default(), Cell::Empty, None)
+                    .is_err()
+            );
+        }
         Ok(())
     }
 }

@@ -138,7 +138,7 @@ def _check(d, db):
     d.click(118, 405)
     d.wait("research window", lambda: d.window() != library)
     d.wait("project reports", lambda: min(d.pixels(227, 228, 48, 12)) < 100)
-    d.click(90, 741)
+    d.click(90, 712)
     d.wait("gallery PDF thumbnail", thumbnail)
 
     edges = export(NETWORK_X, "Relation\tFrom\tTo\tSource")

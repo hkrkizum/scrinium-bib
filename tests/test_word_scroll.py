@@ -87,7 +87,7 @@ def exercise_pages(desktop, path, original):
     close_preview()
     open_draft_preview(desktop, library)
     desktop.wait("remember page and zoom", third_at_actual_size)
-    desktop.click(1529, 873)
+    desktop.click(1529, 844)
     desktop.wait("fit width", third)
     saved = path.with_name("shorter.docx")
     saved.write_bytes(original)

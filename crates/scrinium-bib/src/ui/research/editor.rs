@@ -33,6 +33,9 @@ pub(super) struct Edit {
     pub field: Field,
     pub previous: Observation,
     title: String,
+    targets: Vec<ReportId>,
+    page: usize,
+    query: String,
 }
 
 impl Edit {
@@ -40,6 +43,9 @@ impl Edit {
         Self {
             event: row.latest.clone(),
             title: row.title.clone(),
+            targets: Vec::new(),
+            page: 0,
+            query: String::new(),
             field: field.clone(),
             previous: Observation::read(&book.cells, &book.revisions, row.latest.report, field.id),
         }
@@ -250,22 +256,208 @@ impl Desk {
             )
     }
 
-    pub(super) fn edit_cell(&mut self, edit: Edit, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit_cell(&mut self, mut edit: Edit, w: &mut Window, cx: &mut Context<Self>) {
         let raw = match &edit.previous.value {
             Cell::Value(s) => s.clone(),
             _ => String::new(),
         };
-        self.form(Mode::Value(Box::new(edit)), &[&raw], w, cx);
+        if edit.field.spec.kind == FieldKind::Reference {
+            let Some(book) = &self.data.book else {
+                return self.fail(t("stale"), cx);
+            };
+            edit.targets = book
+                .rows
+                .iter()
+                .map(|row| row.latest.report)
+                .filter(|report| *report != edit.event.report)
+                .collect();
+            self.form(Mode::Value(Box::new(edit)), &[&raw, ""], w, cx);
+        } else {
+            self.form(Mode::Value(Box::new(edit)), &[&raw], w, cx);
+        }
     }
 
-    fn commit_cell(&mut self, value: Cell, cx: &mut Context<Self>) {
+    fn find_targets(&mut self, cx: &mut Context<Self>) {
+        let Mode::Value(edit) = &self.mode else {
+            return;
+        };
+        if self.chosen_ids(cx).is_none() {
+            return self.fail(t("library-changed"), cx);
+        }
+        let event = edit.event.clone();
+        let query = self.value(1, cx);
+        let path = self.path.clone();
+        self.busy = true;
+        self.error.clear();
+        let task = cx.background_spawn(async move {
+            let result = crate::services::research::reference_targets(&path, &event, &query);
+            (event, query, result)
+        });
+        cx.spawn(async move |view, cx| {
+            let (event, query, result) = task.await;
+            let _ = view.update(cx, |d, cx| {
+                d.busy = false;
+                if let Mode::Value(edit) = &mut d.mode
+                    && edit.event == event
+                {
+                    match result {
+                        Ok(targets) => {
+                            edit.targets = targets;
+                            edit.page = 0;
+                            edit.query = query;
+                        }
+                        Err(reason) => d.error = data::explain(reason),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn target_picker(&self, edit: &Edit, book: &Book, cx: &Context<Self>) -> Div {
+        const LIMIT: usize = 20;
+        let total = edit.targets.len();
+        let pages = total.div_ceil(LIMIT);
+        let goto = |page| {
+            move |d: &mut Desk, _: &mut Window, cx: &mut Context<Desk>| {
+                if let Mode::Value(edit) = &mut d.mode {
+                    edit.page = page;
+                    cx.notify();
+                }
+            }
+        };
+        let mut area = v_flex().gap_2().child(self.input(1, "ref-search")).child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(button("find-ref", t("find-now"), cx, |d, _, cx| {
+                    d.find_targets(cx)
+                }))
+                .child(
+                    button("ref-prev", t("prev"), cx, goto(edit.page.saturating_sub(1)))
+                        .disabled(edit.page == 0),
+                )
+                .child(muted(if total == 0 {
+                    t("not-found").to_owned()
+                } else {
+                    format!("{} / {pages}  ({total})", edit.page + 1)
+                }))
+                .child(
+                    button("ref-next", t("next"), cx, goto(edit.page + 1))
+                        .disabled(edit.page + 1 >= pages),
+                ),
+        );
+        if !edit.query.is_empty() {
+            area = area.child(muted(format!("{}   {}", t("find-text"), edit.query)));
+        }
+        for (i, id) in edit
+            .targets
+            .iter()
+            .enumerate()
+            .skip(edit.page * LIMIT)
+            .take(LIMIT)
+        {
+            let Ok(at) = book.rows.binary_search_by_key(id, |r| r.latest.report) else {
+                area = area.child(muted(t("stale")));
+                continue;
+            };
+            let row = &book.rows[at];
+            let citation = id.citation_id();
+            let label = format!("{}   {}", row.title, citation);
+            area = area.child(
+                button(("ref", i), label, cx, move |d, w, cx| {
+                    d.inputs[0].update(cx, |input, cx| input.set_value(citation.clone(), w, cx));
+                    cx.notify();
+                })
+                .ghost()
+                .justify_start(),
+            );
+        }
+        area
+    }
+
+    fn commit_cell(&mut self, value: Cell, w: &mut Window, cx: &mut Context<Self>) {
         let Mode::Value(edit) = &self.mode else {
             return;
         };
         if !edit.field.spec.accepts(&value) {
             return self.fail(t("invalid"), cx);
         }
-        self.run(Operation::Cell(edit.request(), value, None), cx);
+        self.review_cell(edit.request(), value, w, cx, |d, edit, value, _, cx| {
+            d.run(Operation::Cell(edit, value, None), cx);
+        });
+    }
+
+    // Keep the original input and observed revision until the user authorizes
+    // this exact change. The writer still checks the revision in its transaction.
+    pub(super) fn review_cell(
+        &mut self,
+        edit: Box<data::CellEdit>,
+        value: Cell,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        save: impl FnOnce(&mut Self, Box<data::CellEdit>, Cell, &mut Window, &mut Context<Self>)
+        + 'static,
+    ) {
+        if self.chosen_ids(cx).is_none() {
+            return self.fail(t("library-changed"), cx);
+        }
+        if edit.previous.value == value || edit.previous.value == Cell::Empty {
+            save(self, edit, value, window, cx);
+            return;
+        }
+        let path = self.path.clone();
+        self.busy = true;
+        self.error.clear();
+        let task = cx.background_spawn(async move {
+            let pages = crate::services::research::replacement_pages(&path, &edit);
+            (pages, edit)
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let (pages, edit) = task.await;
+            let accepted = match pages {
+                Ok(pages) if pages.is_empty() => true,
+                Ok(pages) => {
+                    let message = replacement_message(&edit, &value, &pages);
+                    let Ok(answer) = view.update_in(cx, |_, w, cx| {
+                        w.prompt(
+                            gpui::PromptLevel::Warning,
+                            t("replace"),
+                            Some(&message),
+                            &[
+                                gpui::PromptButton::cancel(t("cancel")),
+                                gpui::PromptButton::new(t("replace-confirm")),
+                            ],
+                            cx,
+                        )
+                    }) else {
+                        return;
+                    };
+                    matches!(answer.await, Ok(1))
+                }
+                Err(error) => {
+                    let _ = view.update(cx, |d, cx| {
+                        d.busy = false;
+                        d.fail(&data::explain(error), cx);
+                    });
+                    return;
+                }
+            };
+            let _ = view.update_in(cx, |d, w, cx| {
+                d.busy = false;
+                if accepted {
+                    if d.chosen_ids(cx).is_none() {
+                        return d.fail(t("library-changed"), cx);
+                    }
+                    save(d, edit, value, w, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub(super) fn value_form(&self, edit: &Edit, cx: &Context<Self>) -> Div {
@@ -327,8 +519,8 @@ impl Desk {
                 .gap_2()
                 .flex_wrap()
                 .child(
-                    button("save-cell", t("save"), cx, |d, _, cx| {
-                        d.commit_cell(Cell::Value(d.value(0, cx)), cx)
+                    button("save-cell", t("save"), cx, |d, w, cx| {
+                        d.commit_cell(Cell::Value(d.value(0, cx)), w, cx)
                     })
                     .primary(),
                 )
@@ -339,8 +531,8 @@ impl Desk {
                         ("clear", Cell::Empty),
                     ]
                     .map(|(key, value)| {
-                        button(key, t(key), cx, move |d, _, cx| {
-                            d.commit_cell(value.clone(), cx)
+                        button(key, t(key), cx, move |d, w, cx| {
+                            d.commit_cell(value.clone(), w, cx)
                         })
                     }),
                 )
@@ -356,24 +548,33 @@ impl Desk {
         if spec.kind == FieldKind::Reference
             && let Some(book) = &self.data.book
         {
-            for (i, row) in book
-                .rows
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.latest.report != edit.event.report)
-                .take(100)
-            {
-                let citation = row.latest.report.citation_id();
-                area = area.child(
-                    button(("ref", i), row.title.clone(), cx, move |d, w, cx| {
-                        d.inputs[0]
-                            .update(cx, |input, cx| input.set_value(citation.clone(), w, cx));
-                    })
-                    .ghost()
-                    .justify_start(),
-                );
-            }
+            area = area.child(self.target_picker(edit, book, cx));
         }
         area
     }
+}
+
+fn replacement_message(edit: &data::CellEdit, value: &Cell, pages: &[(String, u32)]) -> String {
+    fn label(value: &Cell) -> &str {
+        match value {
+            Cell::Empty => t("empty"),
+            Cell::Missing => t("missing"),
+            Cell::NotApplicable => t("na"),
+            Cell::Value(raw) => raw,
+        }
+    }
+    let mut message = format!(
+        "{}   {}\n{}  ->  {}",
+        t("replace-count"),
+        pages.len(),
+        label(&edit.previous.value),
+        label(value)
+    );
+    for (name, page) in pages.iter().take(8) {
+        message.push_str(&format!("\n{name} p.{page}"));
+    }
+    if pages.len() > 8 {
+        message.push_str(" ...");
+    }
+    message
 }

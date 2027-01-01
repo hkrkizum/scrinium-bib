@@ -165,7 +165,7 @@ impl Manager {
                     .accessibility_label(label("style-close"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.allow_close(window, cx) {
-                            window.remove_window();
+                            crate::ui::dock::close(window, cx);
                         }
                     }))
                     .ghost()
@@ -178,7 +178,9 @@ impl Manager {
 
 impl Render for Manager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let layout = Layout::new(f32::from(window.viewport_size().width));
+        let layout = Layout::new(f32::from(
+            crate::ui::dock::pane_bounds(window, cx.entity_id(), cx).1,
+        ));
         if self.list_mode {
             return self.list_editor(layout, cx);
         }

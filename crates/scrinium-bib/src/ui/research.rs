@@ -110,6 +110,30 @@ struct Desk {
     scroll: gpui::ScrollHandle,
 }
 
+#[derive(Clone, Copy)]
+struct ResearchPane {
+    origin: f32,
+    width: f32,
+}
+
+impl ResearchPane {
+    const MIN_WIDTH: f32 = 760.;
+    const DIVIDER: f32 = 7.;
+
+    fn compact(self) -> bool {
+        self.width < Self::MIN_WIDTH
+    }
+
+    fn fields(self, requested: f32) -> Option<f32> {
+        // Keep 485 pixels for the embedded PDF reader and its toolbar.
+        (!self.compact()).then(|| requested.clamp(245., self.width - 485. - Self::DIVIDER))
+    }
+
+    fn drag(self, x: f32) -> Option<f32> {
+        self.fields(self.origin + self.width - x)
+    }
+}
+
 enum Entry {
     Projects,
     Settings,
@@ -139,14 +163,13 @@ impl LibraryView {
                 size(px(1150.), px(750.)),
                 cx,
             ))),
-            window_min_size: Some(size(px(760.), px(510.))),
+            window_min_size: Some(size(px(ResearchPane::MIN_WIDTH), px(510.))),
             ..crate::ui::window_options()
         };
-        let task = gpui_kit::open_window(options, cx, move |window, cx| {
-            window.set_window_title(t("title"));
+        let task = crate::ui::dock::open(options, t("title"), cx, move |window, cx| {
             cx.new(|cx: &mut Context<Desk>| {
                 let close = cx.entity();
-                window.on_window_should_close(cx, move |_, cx| {
+                crate::ui::dock::guard(cx, move |_, cx| {
                     close.update(cx, |desk, cx| {
                         if desk.busy {
                             return false;
@@ -174,7 +197,7 @@ impl LibraryView {
                         if matches!(desk.mode, Mode::Browse) && desk.atlas.quick.is_some() {
                             desk.switch_analysis(None, cx);
                         } else if matches!(desk.mode, Mode::Browse) {
-                            window.remove_window()
+                            crate::ui::dock::close(window, cx)
                         } else {
                             desk.cancel(cx)
                         }
@@ -273,7 +296,9 @@ impl Desk {
         self.error.clear();
         self.data.message.clear();
         let path = self.path.clone();
-        let task = cx.background_spawn(async move { execute(&path, id, op) });
+        let writer = self.data.writer.take();
+        let task =
+            cx.background_spawn(async move { data::execute_with_writer(&path, id, op, writer) });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |desk, cx| {

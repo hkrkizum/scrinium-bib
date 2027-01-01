@@ -222,8 +222,44 @@ name = "desktop-publishing"
 paths = ["src/services/publishing.rs", "src/services/publishing/**"]
 
 [[layers]]
+allow = ["desktop-config"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_storage",
+  "fs4",
+  "serde",
+  "serde_json",
+  "time",
+  "tempfile",
+  "sha2",
+  "reference_domain",
+  "reference_application",
+]
+external_mode = "opt-in"
+name = "desktop-backup"
+paths = ["src/services/backups.rs", "src/services/backups/**"]
+
+[[layers]]
+allow = ["desktop-config", "desktop-backup"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "reference_storage",
+  "reference_import",
+  "reference_domain",
+  "reference_application",
+  "reqwest",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-import"
+paths = ["src/services/imports.rs", "src/services/imports/**"]
+
+[[layers]]
 allow = [
   "desktop-widgets",
+  "desktop-backup",
+  "desktop-import",
   "desktop-config",
   "desktop-policy",
   "desktop-contracts",
@@ -282,6 +318,8 @@ paths = [
   "src/ui/classification.rs",
   "src/ui/commands/**",
   "src/ui/commands.rs",
+  "src/ui/dock/**",
+  "src/ui/dock.rs",
   "src/ui/duplicates/**",
   "src/ui/duplicates.rs",
   "src/ui/editor_settings.rs",

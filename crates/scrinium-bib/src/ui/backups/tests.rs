@@ -1,5 +1,5 @@
 use super::*;
-use reference_storage::BackupStats;
+use reference_storage::{BackupStats, StorageError};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

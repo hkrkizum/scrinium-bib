@@ -159,3 +159,34 @@ fn untouched_reports_precede_holds_and_a_saved_full_decision_leaves_the_queue() 
     assert!(screening::next(&rows[..2], &book, None, true).is_none());
     Ok(())
 }
+
+#[test]
+fn narrow_research_tabs_replace_the_sidebar_and_stack_extraction_fields() {
+    for width in [440., 640., 740.] {
+        let pane = ResearchPane {
+            origin: 810.,
+            width,
+        };
+        assert!(pane.compact());
+        assert_eq!(pane.fields(365.), None);
+    }
+}
+
+#[test]
+fn extraction_splitter_is_relative_to_its_own_tab_group() {
+    for origin in [0., 810.] {
+        let pane = ResearchPane {
+            origin,
+            width: 800.,
+        };
+        assert!(!pane.compact());
+        assert_eq!(pane.fields(365.), Some(308.));
+        assert_eq!(pane.drag(origin + 520.), Some(280.));
+        assert_eq!(pane.drag(origin + 805.), Some(245.));
+    }
+    let popup = ResearchPane {
+        origin: 0.,
+        width: 1150.,
+    };
+    assert_eq!(popup.fields(365.), Some(365.));
+}

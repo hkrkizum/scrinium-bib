@@ -1,5 +1,6 @@
 //! SQLite connection handle and error contract shared by storage operations.
 use rusqlite::Connection;
+use std::path::Path;
 use thiserror::Error;
 
 /// Reasons why a library operation could not complete.
@@ -37,6 +38,9 @@ pub enum StorageError {
     /// A snapshot is incomplete, inconsistent or has an unsafe target.
     #[error("invalid library snapshot or nonempty destination")]
     Snapshot,
+    /// Backup succeeded but one or more old copies need a cleanup retry.
+    #[error("automatic backup cleanup is pending")]
+    PendingBackupCleanup,
     /// Writing under an existing snapshot would invalidate its verified layout.
     #[error("choose a destination outside the existing backup")]
     NestedSnapshot,
@@ -73,4 +77,35 @@ pub(super) type Result<T> = std::result::Result<T, StorageError>;
 /// SQLite connection for a single library file.
 pub struct SqliteStore {
     pub(super) db: Connection,
+}
+
+/// Physical identity of a SQLite file. A copied backup can have the same
+/// canonical path, lineage and document IDs as the original library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryFile(FileId);
+
+impl LibraryFile {
+    /// Capture without interfering with SQLite's process-wide locks.
+    pub fn capture(path: &Path) -> std::io::Result<Self> {
+        file_id(path).map(Self)
+    }
+}
+
+#[cfg(unix)]
+type FileId = (u64, u64);
+#[cfg(windows)]
+type FileId = std::sync::Arc<same_file::Handle>;
+
+#[cfg(unix)]
+fn file_id(db: &Path) -> std::io::Result<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    // Do not open and close an extra descriptor: closing it could release
+    // SQLite's process-wide POSIX record locks on this file.
+    let m = db.metadata()?;
+    Ok((m.dev(), m.ino()))
+}
+
+#[cfg(windows)]
+fn file_id(db: &Path) -> std::io::Result<FileId> {
+    same_file::Handle::from_path(db).map(std::sync::Arc::new)
 }

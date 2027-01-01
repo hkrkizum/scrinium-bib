@@ -275,3 +275,118 @@ fn measure_vector_checkpoints() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn every_destructive_operation_rejects_older_connections_including_aba() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    SqliteStore::open(&path)?;
+    let mut settings = Cache::open(&path)?;
+    settings.activate("small", "one", &[])?;
+    let mut stale = Cache::open(&path)?;
+    settings.put("small", "paper", "stamp", &[1.])?;
+    settings.activate("large", "two", &[])?;
+    assert!(stale.disable().is_err());
+    assert!(stale.clear().is_err());
+    assert!(stale.discard("small").is_err());
+    assert_eq!(settings.active()?.as_deref(), Some("two"));
+    settings.activate("small", "one", &[])?;
+    assert!(stale.clear().is_err());
+    assert!(stale.activate("other", "three", &[]).is_err());
+    assert_eq!(settings.get("small", "paper", "stamp", 1)?, Some(vec![1.]));
+    Ok(())
+}
+
+#[test]
+fn settings_review_survives_v1_upgrade_but_never_a_switch_or_restored_library() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let other = dir.path().join("other");
+    SqliteStore::open(&path)?;
+    SqliteStore::open(&other)?;
+    let (_, initial) = Cache::review(&path)?;
+    assert!(!Cache::open(&other)?.matches(&initial));
+    let mut first = Cache::open(&path)?;
+    assert!(first.matches(&initial));
+    first.activate("small", "single", &[])?;
+    drop(first);
+    let legacy = Connection::open(sidecar(&path))?;
+    legacy.execute_batch("DROP TABLE control; PRAGMA user_version=1")?;
+    let (_, old) = Cache::review(&path)?;
+    assert_eq!(
+        legacy.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))?,
+        1
+    );
+    let mut handle = Cache::open(&path)?;
+    assert!(handle.matches(&old));
+    handle.activate("small", "same-space-updated-options", &[])?;
+    assert!(!Cache::open(&path)?.matches(&old));
+    assert!(!Cache::open(&path)?.matches(&initial));
+    Ok(())
+}
+
+#[test]
+fn maintenance_keeps_active_fingerprints_and_resumable_builds() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library");
+    SqliteStore::open(&file)?;
+    let mut cache = Cache::open(&file)?;
+    cache.activate("current", "active", &[])?;
+    for i in 0..100 {
+        cache.put("current", "search:paper:1", &i.to_string(), &[1., -0.5])?;
+    }
+    cache.put("staged", "search:paper:1", "1", &[1.])?;
+    let keys = [("search:paper:1".to_string(), "99".to_string())];
+    let usage = Cache::usage(&file, &Cache::review(&file)?.1)?;
+    assert_eq!((usage.active, usage.active_bytes), (100, 800));
+    assert_eq!((usage.retained, usage.retained_bytes), (1, 4));
+    assert_eq!(usage.retained_generation("staged"), Some((1, 4)));
+    assert_eq!(usage.retained_generation("current"), None);
+    let plan = cache.inspect(&keys)?;
+    assert_eq!((plan.count(), plan.bytes()), (99, 792));
+    let mut other = Cache::open(&file)?;
+    cache.prune(&plan)?;
+    assert!(other.prune(&plan).is_err());
+    assert_eq!(cache.inspect(&keys)?.count(), 0);
+    assert_eq!(
+        cache.get("current", "search:paper:1", "99", 2)?,
+        Some(vec![1., -0.5])
+    );
+    assert_eq!(
+        cache.get("staged", "search:paper:1", "1", 1)?,
+        Some(vec![1.])
+    );
+    cache.activate("staged", "next", &[])?;
+    assert!(cache.prune(&plan).is_err());
+    Ok(())
+}
+
+#[test]
+fn unfinished_work_survives_restart_and_an_older_worker_cannot_acknowledge_it() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library");
+    SqliteStore::open(&file)?;
+    let mut cache = Cache::open(&file)?;
+    cache.activate("current", "active", &[])?;
+    let first = cache.begin_update()?;
+    assert!(!first.resume_required());
+    drop(cache);
+    let usage = || Cache::usage(&file, &Cache::review(&file)?.1);
+    assert!(usage()?.pending);
+    let mut cache = Cache::open(&file)?;
+    let next = cache.begin_update()?;
+    assert!(next.resume_required());
+    cache.end_update(&first, None)?;
+    assert!(usage()?.pending);
+    cache.end_update(&next, Some("database"))?;
+    assert!(usage()?.pending);
+    assert_eq!(usage()?.failure, "database");
+    let final_attempt = cache.begin_update()?;
+    cache.end_update(&final_attempt, None)?;
+    assert!(!usage()?.pending);
+    assert_eq!(usage()?.failure, "");
+    cache.begin_update()?;
+    cache.disable()?;
+    assert!(!usage()?.pending);
+    Ok(())
+}

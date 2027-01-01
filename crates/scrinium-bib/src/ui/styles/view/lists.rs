@@ -55,7 +55,7 @@ impl Manager {
                     .disabled(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.allow_close(window, cx) {
-                            window.remove_window();
+                            crate::ui::dock::close(window, cx);
                         }
                     })),
             )

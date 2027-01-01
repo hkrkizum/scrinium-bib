@@ -65,9 +65,21 @@ fn python() -> Result<PathBuf, String> {
         .ok_or_else(|| "Python not found. Set SCRINIUM_EMBEDDING_PYTHON".into())
 }
 
+// Only the test harness may replace its own executable with a trusted build.
+#[cfg(test)]
+thread_local! {
+    pub(super) static CANDIDATE: std::cell::OnceCell<PathBuf> = const { std::cell::OnceCell::new() };
+}
+
 pub(super) fn command(m: &Model) -> Result<Command, String> {
     if m.candle || m.rten {
-        let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        let executable = CANDIDATE
+            .with(|cell| cell.get().cloned())
+            .filter(|_| m.rten)
+            .unwrap_or(executable);
+        let mut cmd = Command::new(executable);
         cmd.arg(if m.rten {
             "--rten-worker"
         } else {

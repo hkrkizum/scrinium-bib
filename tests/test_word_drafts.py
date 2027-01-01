@@ -192,9 +192,9 @@ def exercise_side_by_side(desktop, ink):
     desktop.wait("wheel zoom", lambda: ink(25, 132, 43, 9))
     desktop.key("ctrl+0")
     desktop.wait("actual size with line start visible", lambda: ink(70, 151, 48, 14))
-    desktop.click(508, 712)
+    desktop.click(508, 683)
     desktop.wait("whole page", lambda: ink(82, 107, 120, 12))
-    desktop.click(465, 712)
+    desktop.click(465, 683)
     desktop.wait("width restored", lambda: not ink(12, 52, 220))
 
     xdo("mousemove", "--window", preview, "140", "200")

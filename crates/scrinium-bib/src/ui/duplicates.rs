@@ -265,14 +265,13 @@ impl LibraryView {
             window_min_size: Some(size(px(770.), px(510.))),
             ..crate::ui::window_options()
         };
-        let task = gpui_kit::open_window(options, cx, move |window, cx| {
-            window.set_window_title(text("title"));
+        let task = crate::ui::dock::open_form(options, text("title"), cx, move |window, cx| {
             cx.new(|cx: &mut Context<Dialog>| {
                 let closing = cx.entity();
-                window.on_window_should_close(cx, move |_, cx| closing.read(cx).state.is_some());
-                crate::ui::dismiss::on_escape(window, cx, |this, window, _| {
+                crate::ui::dock::guard(cx, move |_, cx| closing.read(cx).state.is_some());
+                crate::ui::dismiss::on_escape(window, cx, |this, window, cx| {
                     if this.state.is_some() {
-                        window.remove_window();
+                        crate::ui::dock::close(window, cx);
                     }
                 });
                 let mut dialog = Dialog {
@@ -296,17 +295,24 @@ impl LibraryView {
 }
 
 impl Dialog {
-    fn repair(&mut self, name: &str, key: &str, cx: &mut Context<Self>) {
+    fn repair(&mut self, name: &str, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let owner = self.owner.clone();
         let path = &self.db;
-        let opened = self.main.update(cx, |_, window, cx| {
+        let open = |window: &mut Window, cx: &mut gpui::App| {
             owner
                 .update(cx, |library, cx| {
                     library.open_merge_repair(path, name, key, window, cx)
                 })
                 .unwrap_or(false)
-        });
-        if !matches!(opened, Ok(true)) {
+        };
+        let opened = if crate::ui::dock::is_main(window, cx) {
+            open(window, cx)
+        } else {
+            self.main
+                .update(cx, |_, w, cx| open(w, cx))
+                .unwrap_or(false)
+        };
+        if !opened {
             self.message = "repair-unavailable";
             cx.notify();
         }
@@ -512,9 +518,9 @@ impl Render for Dialog {
                             .small()
                             .outline()
                             .label(format!("{}   {name}   {key}", text("repair")))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.repair(&name, &key, cx)),
-                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.repair(&name, &key, window, cx)
+                            }))
                     })),
             );
         }

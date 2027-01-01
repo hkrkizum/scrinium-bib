@@ -232,6 +232,34 @@ pub(super) fn save(
     })
 }
 
+impl SqliteStore {
+    /// List the exact evidence rows a value change would remove. This preview
+    /// never opens a PDF. The eventual update still requires the observed
+    /// revision, including changes made after the preview.
+    pub fn evidence_pages(
+        &self,
+        member: &ResearchEvent,
+        field: &Field,
+    ) -> Result<Vec<(String, u32)>> {
+        if field.project != member.project {
+            return Err(Error::Conflict);
+        }
+        let mut sql = self
+            .db
+            .prepare_cached(
+                "SELECT name,page FROM research_evidence
+             WHERE project_id=?1 AND token=?2 AND field_id=?3 ORDER BY id",
+            )
+            .map_err(storage)?;
+        sql.query_map((member.project.0, member.report.0, field.id.0), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .map_err(storage)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(storage)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

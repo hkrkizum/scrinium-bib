@@ -352,17 +352,16 @@ impl Project {
     /// Collect missing, trashed and renamed references in publication order.
     /// Seeded keys belong to the author and have no local reference ID.
     pub(crate) fn stale_keys(&self, db: &Path) -> Outcome<Vec<String>> {
-        self.verify_identity(db)?;
-        let rows = SqliteStore::read_available(db, &self.ids).map_err(|_| SOURCE)?;
-        let current = rows
-            .iter()
-            .map(|work| (work.id, work.citation_key.publication()))
-            .collect::<HashMap<_, _>>();
+        let current = self
+            .verified_references(db)?
+            .into_iter()
+            .map(|row| row.id)
+            .collect::<HashSet<_>>();
         Ok(self
             .ids
             .iter()
             .zip(&self.keys)
-            .filter(|(id, key)| current.get(id).copied() != Some(self.source_key(key)))
+            .filter(|(id, _)| !current.contains(id))
             .map(|(_, key)| key.clone())
             .collect())
     }

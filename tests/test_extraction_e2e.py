@@ -205,7 +205,7 @@ def exercise_pdf(desktop, db, pdf):
 
     with desktop.start(path=desktop.db):
         library = project()
-        desktop.click(96, 775)
+        desktop.click(96, 746)
         visible("PDF search form", 367, 58)
         desktop.copy(PHRASE)
         desktop.key("ctrl+v", "Return")

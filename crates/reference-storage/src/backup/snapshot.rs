@@ -424,3 +424,99 @@ impl SqliteStore {
         }
     }
 }
+
+impl SqliteStore {
+    /// Seal the manifest of a verified, automatic generation before adding it
+    /// to the durable cleanup queue. Never authorize a manual or foreign copy.
+    pub fn prepare_automatic_cleanup(
+        path: &Path,
+        library: &str,
+        created: i64,
+        fingerprint: &str,
+    ) -> Result<String> {
+        super::real_directory(path)?;
+        let manifest = path.join(MANIFEST);
+        require_file(&manifest)?;
+        let seal = digest(&manifest)?;
+        let stats = Self::verify_backup(path)?;
+        if stats.library_id != library
+            || !stats.automatic
+            || stats.partial
+            || stats.created != created
+            || stats.fingerprint != fingerprint
+            || digest(&manifest)? != seal
+        {
+            return Err(Snapshot);
+        }
+        Ok(seal)
+    }
+
+    /// Resume a previously approved cleanup, even after partial removal.
+    /// The caller must hold the library's receipt lock. Never follow a link
+    /// or a filename from the archive. Keep the sealed manifest until last.
+    pub fn resume_automatic_cleanup(
+        root: &Path,
+        path: &Path,
+        library: &str,
+        seal: &str,
+    ) -> Result<()> {
+        Self::check_backup_parent(root)?;
+        if root.file_name().and_then(|n| n.to_str()) != Some(&format!("Scrinium-{library}"))
+            || path.parent() != Some(root)
+            || !path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix("auto-"))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+        {
+            return Err(Snapshot);
+        }
+        if local_entry(path)?.is_none() {
+            return Ok(());
+        }
+        super::real_directory(path)?;
+        if fs::read_dir(path)?.next().is_none() {
+            return Ok(fs::remove_dir(path)?);
+        }
+        let manifest = path.join(MANIFEST);
+        let Header::Current(archive) = header(path)? else {
+            return Err(Snapshot);
+        };
+        if !archive.stats.automatic
+            || archive.stats.partial
+            || archive.stats.library_id != library
+            || digest(&manifest)? != seal
+        {
+            return Err(Snapshot);
+        }
+        let mut remaining = Vec::new();
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_str().ok_or(Snapshot)?;
+            if name == MANIFEST {
+                continue;
+            }
+            if !matches!(
+                name,
+                DATABASE
+                    | README
+                    | "library.toml"
+                    | "library.sqlite3.editor-settings"
+                    | "library.sqlite3.list-settings"
+            ) {
+                return Err(Snapshot);
+            }
+            require_file(&entry.path())?;
+            if archive.files.get(name) != Some(&digest(&entry.path())?) {
+                return Err(Snapshot);
+            }
+            remaining.push(entry.path());
+        }
+        for file in remaining {
+            fs::remove_file(file)?;
+        }
+        fs::remove_file(manifest)?;
+        Ok(fs::remove_dir(path)?)
+    }
+}
