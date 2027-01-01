@@ -1,49 +1,8 @@
 //! Data exchanged with PDF readers, search services and attachment adapters.
 use reference_domain::ReferenceId;
-use std::{ops::Range, path::PathBuf};
+use std::ops::Range;
 
-/// Purpose of a PDF within a work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttachmentRole {
-    /// Main article.
-    Main,
-    /// Related appendix or data.
-    Supplement,
-    /// Other material.
-    Other,
-}
-
-/// Whether the library owns the copy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttachmentMode {
-    /// Copy into the library.
-    Managed,
-    /// Keep the original file in place.
-    External,
-}
-
-/// Metadata and current availability of one attachment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Attachment {
-    /// Stable identity, including after relinking.
-    pub id: i64,
-    /// Parent work.
-    pub work_id: ReferenceId,
-    /// User-facing filename.
-    pub name: String,
-    /// Filename at the time of attachment, before applying the naming rule.
-    pub original_name: String,
-    /// Publication role.
-    pub role: AttachmentRole,
-    /// Ownership.
-    pub mode: AttachmentMode,
-    /// Resolved local file, empty for an unresolved import.
-    pub path: PathBuf,
-    /// No usable local file is available.
-    pub missing: bool,
-    /// SHA-256 when last copied or linked, even after partial recovery.
-    pub sha256: Option<String>,
-}
+pub use reference_domain::attachment::{Attachment, AttachmentMode, AttachmentRole};
 
 /// Bump on changes to glyph ordering, page extraction or text normalization.
 pub const PDF_INDEX_REVISION: i64 = 1;

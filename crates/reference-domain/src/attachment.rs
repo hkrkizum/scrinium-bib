@@ -1,0 +1,111 @@
+//! Selection policy for local papers, independent of filesystem access.
+use crate::ReferenceId;
+use std::path::PathBuf;
+
+/// Purpose of a PDF within a work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentRole {
+    /// Main article.
+    Main,
+    /// Related appendix or data.
+    Supplement,
+    /// Other material.
+    Other,
+}
+
+/// Whether the library owns the copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentMode {
+    /// Copy into the library.
+    Managed,
+    /// Keep the original file in place.
+    External,
+}
+
+/// Metadata and current availability of one attachment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    /// Stable identity, including after relinking.
+    pub id: i64,
+    /// Parent work.
+    pub work_id: ReferenceId,
+    /// User-facing filename.
+    pub name: String,
+    /// Filename at the time of attachment, before applying the naming rule.
+    pub original_name: String,
+    /// Publication role.
+    pub role: AttachmentRole,
+    /// Ownership.
+    pub mode: AttachmentMode,
+    /// Resolved local file, empty for an unresolved import.
+    pub path: PathBuf,
+    /// No usable local file is available.
+    pub missing: bool,
+    /// SHA-256 when last copied or linked, even after partial recovery.
+    pub sha256: Option<String>,
+}
+
+/// Whether this snapshot describes an available PDF.
+pub fn can_open(file: &Attachment) -> bool {
+    !file.missing
+        && file
+            .path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+
+/// A single non-main attachment is unambiguous. Otherwise let the user
+/// choose the file in the manager unless there is exactly one main PDF.
+pub fn preferred_pdf(items: &[Attachment]) -> Option<&Attachment> {
+    let item = match items {
+        [only] => only,
+        _ => {
+            let mut mains = items
+                .iter()
+                .filter(|item| item.role == AttachmentRole::Main);
+            let main = mains.next()?;
+            if mains.next().is_some() {
+                return None;
+            }
+            main
+        }
+    };
+    can_open(item).then_some(item)
+}
+
+/// Assign the first PDF as primary, then append supplements.
+pub fn default_role(items: &[Attachment]) -> AttachmentRole {
+    if items.iter().any(|file| file.role == AttachmentRole::Main) {
+        AttachmentRole::Supplement
+    } else {
+        AttachmentRole::Main
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_substitute_a_supplement_for_an_unavailable_or_ambiguous_primary() {
+        let mut main = Attachment {
+            id: 1,
+            work_id: ReferenceId(1),
+            name: "paper.pdf".into(),
+            original_name: "paper.pdf".into(),
+            path: "paper.PDF".into(),
+            role: AttachmentRole::Main,
+            mode: AttachmentMode::Managed,
+            missing: false,
+            sha256: None,
+        };
+        let mut other = main.clone();
+        other.id = 2;
+        other.role = AttachmentRole::Supplement;
+        assert_eq!(preferred_pdf(std::slice::from_ref(&other)), Some(&other));
+        assert_eq!(preferred_pdf(&[other.clone(), main.clone()]), Some(&main));
+        assert!(preferred_pdf(&[main.clone(), main.clone()]).is_none());
+        main.missing = true;
+        assert!(preferred_pdf(&[other, main]).is_none());
+    }
+}

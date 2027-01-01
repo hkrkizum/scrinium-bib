@@ -2,6 +2,7 @@
 pub(crate) mod plan;
 use crate::i18n::{cleanup_warning, file_text as text};
 use reference_domain::ReferenceId;
+pub(crate) use reference_domain::attachment::{can_open, default_role, preferred_pdf};
 pub(crate) use reference_storage::{
     Attachment, AttachmentMatch as Match, AttachmentMode, AttachmentReview, AttachmentRole,
     RelinkReview, RestoreOptions, StorageError,
@@ -11,32 +12,6 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-pub(crate) fn can_open(file: &Attachment) -> bool {
-    !file.missing
-        && file
-            .path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-}
-
-// A single non-main attachment is unambiguous. Otherwise let the user
-// choose the file in the manager unless there is exactly one main PDF.
-pub(crate) fn preferred_pdf(items: &[Attachment]) -> Option<&Attachment> {
-    let item = match items {
-        [only] => only,
-        _ => {
-            let mut mains = items
-                .iter()
-                .filter(|item| item.role == AttachmentRole::Main);
-            let main = mains.next()?;
-            if mains.next().is_some() {
-                return None;
-            }
-            main
-        }
-    };
-    can_open(item).then_some(item)
-}
 
 pub(crate) fn pdf_target(file: &Attachment, system: bool) -> (PathBuf, bool) {
     let external = system || crate::config::app().is_ok_and(|app| app.external_viewer);
@@ -48,14 +23,6 @@ pub(crate) fn row_pdf(db: &Path, id: ReferenceId) -> Option<(PathBuf, bool)> {
     // Fall back to the manager on lookup failure. It reports the precise load error.
     let items = SqliteStore::preview_attachments(db, id).ok()?;
     Some(pdf_target(preferred_pdf(&items)?, false))
-}
-
-pub(crate) fn default_role(items: &[Attachment]) -> AttachmentRole {
-    if items.iter().any(|file| file.role == AttachmentRole::Main) {
-        AttachmentRole::Supplement
-    } else {
-        AttachmentRole::Main
-    }
 }
 
 pub(crate) enum Action {

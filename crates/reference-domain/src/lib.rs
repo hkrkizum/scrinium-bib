@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod appraisal;
+pub mod attachment;
 pub mod citation_sites;
 pub mod discovery;
 pub mod identity;
