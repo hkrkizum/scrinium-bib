@@ -12,6 +12,8 @@ mod pool;
 mod terms;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod worker_tests;
 
 use self::{
     corpus::Item,

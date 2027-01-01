@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates/scrinium-bib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "crates/scrinium-bib"))
 import notices
 
 
@@ -250,7 +250,7 @@ class Notices(unittest.TestCase):
 
     @patch.dict(os.environ, CARGO_CFG_TARGET_OS="windows")
     def test_bundled_notices_are_independent_of_the_cargo_graph(self):
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[2]
         self.assertEqual(
             dict(notices.bundled()),
             {

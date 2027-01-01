@@ -1,32 +1,14 @@
-"""Test the embedded, isolated model worker without requiring a download."""
+"""Private ONNX parser and vector contracts of the optional Python backend."""
 
 import hashlib
-import json
 import math
-import os
 import runpy
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-WORKER = Path(__file__).resolve().parents[1] / "crates/reference-runtime/embedding.py"
-
-
-def run_worker(*lines, isolated=False):
-    flags = ["-S"] if isolated else []
-    command = [sys.executable, "-I", *flags, "-c", WORKER.read_text("utf-8")]
-    result = subprocess.run(
-        command,
-        input="".join(json.dumps(item) + "\n" for item in lines),
-        text=True,
-        capture_output=True,
-        timeout=60,
-        check=True,
-    )
-    return [json.loads(line) for line in result.stdout.splitlines()]
+WORKER = Path(__file__).resolve().parents[2] / "crates/reference-runtime/embedding.py"
 
 
 def field(tag, data):
@@ -90,45 +72,6 @@ class WorkerTests(unittest.TestCase):
             path.write_bytes(b"mismatch")
             with self.assertRaises(ValueError):
                 self.worker.verified(path, digest)
-
-    def test_bad_requests_do_not_echo_paths_or_paper_text(self):
-        response = run_worker(
-            {"model": "/sensitive"}, {"texts": ["sensitive"]}, isolated=True
-        )
-        self.assertEqual(len(response), 1)
-        self.assertIn("error", response[0])
-        self.assertNotIn("sensitive", response[0]["error"])
-
-    @unittest.skipUnless(os.getenv("SCRINIUM_TEST_ONNX_DIR"), "requires local E5 files")
-    def test_offline_int8_session_handles_repeated_queries_and_different_lengths(self):
-        folder = Path(os.environ["SCRINIUM_TEST_ONNX_DIR"])
-        options = {
-            "model": str(folder / "model.onnx"),
-            "tokenizer": str(folder / "tokenizer.json"),
-            "dimension": 384,
-            "max_length": 512,
-            "pooling": "mean",
-            "threads": 1,
-            "batch": 2,
-            "precision": "int8",
-            "model_sha256": "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
-            "tokenizer_sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
-        }
-        texts = [
-            "query: \u7761\u7720\u3068\u8a18\u61b6",
-            "passage: effects of sleep quality on memory consolidation",
-        ]
-        first, a, b, error = run_worker(
-            options, {"texts": texts}, {"texts": texts}, {"texts": []}
-        )
-        self.assertTrue(first["ready"])
-        self.assertIn("peak_mib", first)
-        self.assertEqual(a, b)
-        self.assertEqual(len(a["vectors"]), 2)
-        for vector in a["vectors"]:
-            self.assertEqual(len(vector), 384)
-            self.assertAlmostEqual(math.hypot(*vector), 1)
-        self.assertIn("error", error)
 
 
 if __name__ == "__main__":
