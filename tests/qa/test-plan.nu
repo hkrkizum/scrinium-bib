@@ -27,6 +27,7 @@ def main []: nothing -> nothing {
         'pdf:check'
         'compare:check'
         'test:experiments'
+        'qa:without-docs'
         'lint:bylaw'
         'deny:local'
         audit

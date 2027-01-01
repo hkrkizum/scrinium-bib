@@ -59,6 +59,7 @@ mise run qa:full
 | full | `library:check` | linux | GUI，probe の Clippy，画面状態と DBus |
 | full | `compare:check` | linux | DOCX，PDF，推論の比較ツール |
 | full | `test:experiments` | linux | 実験ごとのオフライン試験とテンプレート |
+| full | `qa:without-docs` | linux | 文書を除外した一時ディレクトリで CLI と GUI をビルドし，配布計画を照合 |
 | full | `lint:bylaw` | linux | 独立 manifest と GUI 内部の依存 |
 | full | `deny:local` | linux | ライセンス，禁止依存と取得元 |
 | full | `audit` | linux | RustSec，撤回された版 |
