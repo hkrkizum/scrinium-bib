@@ -103,6 +103,7 @@ def main []: nothing -> nothing {
             'crates/reference-pdf'
             'crates/docx-compare'
             'crates/pdf-compare'
+            'crates/inference-compare'
             'crates/scrinium-bib'
         ] { assert ($item in $setup) $item }
         cd $tmp

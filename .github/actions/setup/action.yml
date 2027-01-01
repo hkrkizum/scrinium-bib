@@ -76,6 +76,8 @@ runs:
           'crates/docx-compare' || '' }}
           ${{ inputs.profile == 'desktop' &&
           'crates/pdf-compare' || '' }}
+          ${{ inputs.profile == 'desktop' &&
+          'crates/inference-compare' || '' }}
           crates/scrinium-bib
         cache-directories: >-
           ${{ inputs.lane == 'linux' && 'target/linux-downloads' || '' }}

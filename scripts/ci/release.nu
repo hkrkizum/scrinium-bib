@@ -1,6 +1,7 @@
 use evidence.nu [full-checks policy-digest]
 
 const REPO = 'hkrkizum/scrinium-bib'
+
 const JOBS = [
     changes
     checks
@@ -11,6 +12,7 @@ const JOBS = [
     windows
     'QA complete'
 ]
+
 const FILENAMES = [
     scrinium-bib-x86_64-unknown-linux-gnu.tar.gz
     scrinium-bib-x86_64-pc-windows-gnu.zip

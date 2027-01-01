@@ -107,6 +107,25 @@ export def aggregate [needs: record, context: record]: nothing -> record {
     }
 }
 
+def timing [observed: list<any>, needed: list<any>]: nothing -> string {
+    let cpu = try {
+        open --raw /proc/cpuinfo | lines | where $it starts-with 'model name' | first | str replace --regex '^.*?:\s*' ''
+    } catch {
+        'unknown'
+    }
+    let start = $env.SCRINIUM_QA_STARTED_UTC | into int
+    let preparation = $start - ($env.SCRINIUM_CI_STARTED_UTC | into int)
+    let elapsed = (date now | format date '%s' | into int) - $start
+    let missing = $needed | where {|id| $id not-in $observed }
+    [
+        '### Common checks'
+        $"Commit: ($env.GITHUB_SHA). CPU: ($cpu)"
+        $"Preparation: ($preparation) s. Checks: ($elapsed) s."
+        $"Recorded: ($observed | length)/($needed | length). Missing: ($missing | length) ($missing | str join ', ')"
+        ''
+    ] | str join (char nl)
+}
+
 def summarize [result: record]: nothing -> string {
     let url = $"($env.GITHUB_SERVER_URL)/($env.GITHUB_REPOSITORY)/actions/runs/($env.GITHUB_RUN_ID)"
     let header = $"### QA complete - ($url)\nCommit: ($env.GITHUB_SHA)\n"
@@ -121,13 +140,21 @@ def summarize [result: record]: nothing -> string {
 def main [action: string]: nothing -> nothing {
     try {
         let policy = open qa/policy.toml
+        if $action == start {
+            let path = $env.RUNNER_TEMP | path join checked-ids.txt
+            "" | save --raw $path
+            $"SCRINIUM_QA_EVIDENCE=($path)\nSCRINIUM_QA_STARTED_UTC=(date now | format date '%s')\n" | save --raw --append $env.GITHUB_ENV
+            return
+        }
         if $action == checks {
             let ids = open --raw $env.SCRINIUM_QA_EVIDENCE | lines
-            verify-ids $ids (required $policy $env.SCOPE)
+            let expected = required $policy $env.SCOPE
+            timing $ids $expected | save --raw --append $env.GITHUB_STEP_SUMMARY
+            verify-ids $ids $expected
             $"ids=($ids | to json --raw)\n" | save --raw --append $env.GITHUB_OUTPUT
             return
         }
-        if $action != complete { error make --unspanned 'Use checks or complete' }
+        if $action != complete { error make --unspanned 'Use start, checks or complete' }
         let result = aggregate ($env.NEEDS | from json) {
             event: $env.GITHUB_EVENT_NAME
             ref: $env.GITHUB_REF

@@ -10,6 +10,8 @@ def verify-cli [needs: record, ids: list<any>]: nothing -> nothing {
             GITHUB_RUN_ID: '31'
             GITHUB_RUN_ATTEMPT: '2'
             GITHUB_OUTPUT: ($tmp | path join out)
+            GITHUB_ENV: ($tmp | path join env)
+            SCRINIUM_CI_STARTED_UTC: (date now | format date "%s")
             GITHUB_SERVER_URL: 'https://github.com'
             GITHUB_STEP_SUMMARY: ($tmp | path join summary)
             GITHUB_REPOSITORY: 'hkrkizum/scrinium-bib'
@@ -21,14 +23,24 @@ def verify-cli [needs: record, ids: list<any>]: nothing -> nothing {
             RUNNER_TEMP: $tmp
         }
         let script = 'scripts/ci/evidence.nu'
-        touch $env.SCRINIUM_QA_EVIDENCE
+        nu --no-config-file $script start
+        load-env (
+            open --raw $env.GITHUB_ENV
+            | lines
+            | parse "{name}={value}"
+            | transpose --header-row --as-record
+        )
+        assert (($env.SCRINIUM_QA_EVIDENCE | path type) == file)
         assert ((nu --no-config-file $script checks | complete).exit_code != 0)
+        assert ("Missing" in (open --raw $env.GITHUB_STEP_SUMMARY))
         $ids | str join (char nl) | save --raw --force $env.SCRINIUM_QA_EVIDENCE
         nu --no-config-file $script checks
         nu --no-config-file $script complete
         let receipt = open ($tmp | path join qa-evidence.json)
         assert equal $receipt.scope full
         assert equal $receipt.artifacts [42 43]
+        assert ("CPU" in (open --raw $env.GITHUB_STEP_SUMMARY))
+        assert ("Preparation" in (open --raw $env.GITHUB_STEP_SUMMARY))
         assert ('Full passed' in (open --raw $env.GITHUB_STEP_SUMMARY))
         assert ('ids=42,43' in (open --raw $env.GITHUB_OUTPUT))
     } finally {
