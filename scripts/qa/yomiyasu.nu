@@ -15,7 +15,7 @@ def main [
     --details # Show individual findings even when they do not fail the check.
 ]: nothing -> nothing {
     let config = try {
-        cd ($env.FILE_PWD | path dirname)
+        cd ($env.FILE_PWD | path dirname --num-levels 2)
         open qa/yomiyasu.toml
     } catch {|err|
         error make --unspanned $"Cannot load qa/yomiyasu.toml: ($err.msg)"

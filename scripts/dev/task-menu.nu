@@ -2,8 +2,12 @@ def menu-items []: nothing -> table {
     let groups = {
         "Quality Assurance": [
             check
-            QA
-            QA-full
+            qa:plan
+            qa:fast
+            qa:test
+            qa:e2e
+            qa:full
+            qa:external
             QA-fix
             format
             fmt

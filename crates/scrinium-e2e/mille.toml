@@ -84,7 +84,7 @@ dependency_mode = "opt-in"
 external_allow = ["scrinium_e2e"]
 external_mode = "opt-in"
 name = "desktop-qa"
-paths = ["src/bin/**"]
+paths = ["src/bin/desktop-qa.rs"]
 
 [[layers]]
 allow           = ["environment"]
@@ -150,3 +150,11 @@ external_allow = [
 external_mode = "opt-in"
 name = "distribution"
 paths = ["src/distribution/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["serde_json", "zip"]
+external_mode   = "opt-in"
+name            = "fixture-worker"
+paths           = ["src/bin/fixture-worker.rs"]

@@ -15,8 +15,18 @@ def main []: nothing -> nothing {
     for path in [scripts/dev.nu scripts/git-hooks/prepare-commit-msg] {
         assert (git ls-files -s -- $path | str starts-with '100755 ')
     }
-    for path in [scripts/build/linux-runtime.nu scripts/release/dist.nu scripts/release/windows-installer.nsi tests/distribution/test-dist.nu tests/dev/test-create-pr.nu qa/yomiyasu.toml] {
+    for path in [
+        scripts/build/linux-runtime.nu
+        scripts/release/dist.nu
+        scripts/release/windows-installer.nsi
+        tests/distribution/test-dist.nu
+        tests/dev/test-create-pr.nu
+        qa/yomiyasu.toml
+    ] {
         assert (($path | path type) == file)
     }
-    assert ((open dist-workspace.toml | to json) | str contains 'scripts/release/dist.nu')
+    assert (
+        (open dist-workspace.toml | to json)
+        | str contains 'scripts/release/dist.nu'
+    )
 }

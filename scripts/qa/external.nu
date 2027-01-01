@@ -58,6 +58,7 @@ def "main rten" []: nothing -> nothing {
             | insert url $"($base)/($cfg.tokenizer.file)?download=true"
         ) ($weights | path join tokenizer.json)
         let manifest = "crates/scrinium-bib/Cargo.toml"
+        cargo build --locked --manifest-path $manifest --features library --bin scrinium-bib
         let output = cargo metadata --locked --no-deps --format-version 1 --manifest-path $manifest | from json | get target_directory
         let binary = $output | path join debug scrinium-bib
         with-env {SCRINIUM_TEST_RTEN: $weights SCRINIUM_RTEN_CANDIDATE: $binary} { mise run library:verify-model }

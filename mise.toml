@@ -10,24 +10,24 @@ description = "Choose a task"
 hide        = true
 quiet       = true
 raw         = true
-run         = "nu --no-config-file scripts/task-menu.nu"
+run         = "nu --no-config-file scripts/dev/task-menu.nu"
 
 [tasks.welcome]
 description = "Show the active development shell and library versions"
 hide        = true
 quiet       = true
 raw         = true
-run         = "nu --no-config-file scripts/welcome.nu"
+run         = "nu --no-config-file scripts/dev/welcome.nu"
 
 [tasks.setup]
 alias       = "setup:check"
 description = "Verify Rust, cargo-nextest, Python and SQLite FTS5 with a Japanese title"
-run         = "nu --no-config-file scripts/check-setup.nu"
+run         = "nu --no-config-file scripts/dev/check-setup.nu"
 
 [tasks."setup:desktop"]
 description = "Check native GPUI dependencies in the desktop shell"
 hide        = true
-run         = "nu --no-config-file scripts/check-setup.nu --desktop"
+run         = "nu --no-config-file scripts/dev/check-setup.nu --desktop"
 
 [tasks."setup:hooks"]
 description = "Install the Git hook for QA and main branch protection"
@@ -62,11 +62,11 @@ run         = "cargo build --locked --manifest-path crates/scrinium-bib/Cargo.to
 
 [tasks."library:build:linux"]
 description = "Build the Linux x64 desktop app with mold and dynamic graphics support"
-run         = "nu --no-config-file scripts/build.nu linux --library"
+run         = "nu --no-config-file scripts/build/build.nu linux --library"
 
 [tasks."library:build:windows"]
 description = "Cross-compile the Windows x64 desktop app and its D3D11 shaders"
-run         = "nu --no-config-file scripts/build.nu windows --library"
+run         = "nu --no-config-file scripts/build/build.nu windows --library"
 
 [tasks."perf:library"]
 description = "Measure search and paging on 100,000 synthetic references"
@@ -78,69 +78,51 @@ run         = "cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml
 
 [tasks."perf:quick"]
 description = "Verify four lifecycle cycles each on three private desktops"
-run         = "python3 -B tests/performance/run.py quick"
+run         = "nu --no-config-file scripts/qa/performance.nu quick"
 
 [tasks."perf:lifecycle"]
 description = "Check owned subscriptions, tasks and subprocesses after closing"
-run         = "python3 -B tests/performance/run.py lifecycle"
+run         = "nu --no-config-file scripts/qa/performance.nu lifecycle"
 
 [tasks."perf:manuscripts"]
-depends = ["library:build"]
-description = "Verify five simultaneous DOCX comparisons and their cleanup"
-run = '''
-let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
-python3 -B tests/bench_word_many.py ($dir | path join debug scrinium-bib)
-'''
+description = "Exercise five independent manuscripts and check the release of resources"
+run         = "nu --no-config-file scripts/qa/e2e.nu manuscripts"
 
 [tasks."perf:memory"]
 description = "Observe 16 close cycles and a final 60 second idle period per screen"
-run         = "python3 -B tests/performance/run.py memory"
+run         = "nu --no-config-file scripts/qa/performance.nu memory"
 
 [tasks."perf:standard"]
 description = "Run the memory suite, searches, projections and citations serially"
-run         = "python3 -B tests/performance/run.py standard"
+run         = "nu --no-config-file scripts/qa/performance.nu standard"
 
 [tasks."perf:allocation"]
 description = "Profile allocations in an isolated synthetic CLI workload"
-run         = "python3 -B tests/performance/run.py allocation"
+run         = "nu --no-config-file scripts/qa/performance.nu allocation"
 
 [tasks."perf:stress"]
 description = "Exercise interrupted imports, recovery and bounded workers"
-run         = "python3 -B tests/performance/run.py stress"
+run         = "nu --no-config-file scripts/qa/performance.nu stress"
 
 [tasks."perf:soak"]
 description = "Observe one desktop session continuously for two hours"
-run         = "python3 -B tests/performance/run.py soak"
+run         = "nu --no-config-file scripts/qa/performance.nu soak"
 
 [tasks."perf:weekly"]
 description = "Run stress, allocation and soak suites in order"
-run         = "python3 -B tests/performance/run.py weekly"
+run         = "nu --no-config-file scripts/qa/performance.nu weekly"
 
 [tasks."perf:diagnose"]
 description = "Compare idle and 32 cycles for SCRINIUM_PERF_CASE, then profile allocation"
-run         = "python3 -B tests/performance/run.py diagnose"
+run         = "nu --no-config-file scripts/qa/performance.nu diagnose"
 
 [tasks."perf:report"]
 description = "Validate and summarize the most recent local performance run"
-run         = "python3 -B tests/performance/run.py report"
-
-[tasks."qa:e2e:parity"]
-depends = ["library:build"]
-description = "Compare matched Python and Rust desktop operations without crediting suite IDs"
-run = '''
-cargo build --locked -p scrinium-e2e
-let dir = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
-let gui = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
-nu --no-config-file scripts/qa/parity.nu ($gui | path join debug scrinium-bib) ($dir | path join debug)
-'''
+run         = "nu --no-config-file scripts/qa/performance.nu report"
 
 [tasks."library:e2e"]
-depends = ["library:build"]
-description = "Exercise two private desktops (SCRINIUM_E2E_JOBS=1 for serial execution)"
-run = '''
-let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
-python3 tests/test_library_e2e.py ($dir | path join debug scrinium-bib)
-'''
+depends     = ["qa:e2e"]
+description = "Run isolated GUI and Pandoc checks"
 
 [tasks."library:verify-model"]
 description = "Verify a trusted application binary with the real local RTen model"
@@ -190,11 +172,10 @@ run = [
 ]
 
 [tasks."library:check"]
-depends = ["pdf:check", "clippy:desktop"]
+depends = ["clippy:desktop"]
 description = "Test, lint and audit the interactive library"
 run = [
   "cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --lib --bin scrinium-bib --example citation_performance --test architecture --test dbus --run-ignored all",
-  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
 
 [tasks."clippy:compare"]
@@ -211,7 +192,6 @@ description = "Check DOCX, PDF and inference benchmarks offline"
 run = [
   "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml",
   "cargo nextest run --locked --manifest-path crates/inference-compare/Cargo.toml",
-  "python3 -B -m unittest discover -s crates/docx-compare",
   "python3 -B -m unittest discover -s crates/pdf-compare",
 ]
 
@@ -243,24 +223,22 @@ run = [
 ]
 
 [tasks.check]
-depends     = ["setup", "QA", "test", "deny:local"]
+depends = [
+  "setup",
+  "qa:fast",
+  "qa:test:core",
+  "test:PR",
+  "test:experiments",
+  "deny:local",
+]
 description = "Check the environment, code, tests and dependency policy"
-
-[tasks.QA]
-depends     = ["format", "lint"]
-description = "Check formatting and run linters"
-
-[tasks.QA-full]
-alias       = "QA-ci"
-depends     = ["check", "deny", "architecture:check", "runtime:check"]
-description = "Run application checks, dependency audits and architecture checks"
 
 [tasks.QA-fix]
 depends = ["fix:*"]
 description = "Apply automatic fixes, format, then check QA"
 run = [
   { task = "fmt" },
-  { task = "QA" },
+  { task = "qa:fast" },
 ]
 
 # Formatting checks
@@ -298,14 +276,13 @@ run = [
 ]
 
 [tasks."fmt:nu"]
-dir  = "scripts"
 hide = true
-run  = "nufmt --dry-run ."
-
-[tasks."fmt:compare-nu"]
-dir  = "crates/pdf-compare"
-hide = true
-run  = "nufmt --dry-run ."
+run = [
+  "nufmt --dry-run scripts",
+  "nufmt --dry-run tests",
+  "nufmt --dry-run experiments",
+  "nufmt --dry-run crates/pdf-compare",
+]
 
 [tasks."fmt:toml"]
 env  = { RUST_LOG = "WARN" }
@@ -354,14 +331,13 @@ run = [
 ]
 
 [tasks."fmt-write:nu"]
-dir  = "scripts"
 hide = true
-run  = "nufmt ."
-
-[tasks."fmt-write:compare-nu"]
-dir  = "crates/pdf-compare"
-hide = true
-run  = "nufmt ."
+run = [
+  "nufmt scripts",
+  "nufmt tests",
+  "nufmt experiments",
+  "nufmt crates/pdf-compare",
+]
 
 [tasks."fmt-write:toml"]
 # Let all cargo fmt tasks read their manifests before Taplo rewrites them.
@@ -390,9 +366,7 @@ run  = "fd --hidden -t f -e nix -E .git -E .agents -E .codex --exec-batch nixfmt
 depends = [
   "clippy:core",
   "lint:actions",
-  "lint:architecture",
   "lint:ci",
-  "lint:coverage",
   "lint:dist",
   "lint:nix",
   "lint:nu",
@@ -409,32 +383,11 @@ hide = true
 alias       = "yomiyasu"
 description = "Check Japanese prose and Markdown with yomiyasu"
 hide        = true
-run         = "nu --no-config-file scripts/yomiyasu.nu"
+run         = "nu --no-config-file scripts/qa/yomiyasu.nu"
 
 [tasks."lint:rust-policy"]
-hide = true
-run  = "python3 -B tests/test_rust_policy.py"
-
-[tasks."lint:ci"]
-description = "Test CI scope selection, documentation links and sample files"
-hide = true
-run = [
-  "python3 -B tests/test_ci_scope.py",
-  "python3 -B tests/test_ci_performance.py",
-  "python3 -B tests/test_performance.py",
-  "python3 -B tests/test_perf_driver.py",
-  "python3 -B tests/test_perf_baseline.py",
-  "python3 -B tests/test_desktop_metrics.py",
-  "python3 -B tests/test_word_memory.py",
-  "python3 -B tests/test_windows_startup.py",
-  "python3 -B tests/test_ci_release.py",
-  "python3 -B tests/test_release_version.py",
-  "python3 -B tests/test_ui_catalogs.py",
-  "python3 -B tests/test_desktop_boundaries.py",
-  "python3 -B tests/test_e2e_runner.py",
-  "python3 -B tests/test_semantic_worker.py",
-  "nu --no-config-file tests/quality/test_documentation.nu",
-]
+alias = ["lint:architecture", "lint:coverage"]
+run   = "nu --no-config-file scripts/qa/architecture.nu fast"
 
 [tasks."lint:rust"]
 depends     = ["clippy:*"]
@@ -444,18 +397,14 @@ description = "Run Clippy on all workspaces in the desktop shell"
 hide = true
 run  = "cargo clippy --locked --workspace --all-targets -- -D warnings"
 
-[tasks."lint:coverage"]
-description = "Check Mille coverage and reconcile direct dependencies with Cargo"
-run         = "python3 -B tests/test_architecture.py"
-
-[tasks."lint:architecture"]
-depends = ["lint:coverage"]
-hide    = true
-run     = "python3 -B tests/architecture.py mille"
-
 [tasks."lint:nu"]
 hide = true
-run  = ["nu-lint check scripts", "nu-lint check crates/pdf-compare"]
+run = [
+  "nu-lint check scripts",
+  "nu-lint check tests",
+  "nu-lint check experiments",
+  "nu-lint check crates/pdf-compare",
+]
 
 [tasks."lint:toml"]
 env  = { RUST_LOG = "WARN" }
@@ -490,7 +439,12 @@ cargo clippy --fix ...$flags --allow-dirty --locked --workspace --all-targets
 
 [tasks."fix:nu"]
 hide = true
-run  = ["nu-lint fix scripts", "nu-lint fix crates/pdf-compare"]
+run = [
+  "nu-lint fix scripts",
+  "nu-lint fix tests",
+  "nu-lint fix experiments",
+  "nu-lint fix crates/pdf-compare",
+]
 
 [tasks."fix:python"]
 hide = true
@@ -500,13 +454,9 @@ run  = "nu --no-config-file scripts/qa/python.nu fix"
 hide = true
 run  = "statix fix ."
 
-[tasks.test]
-depends = ["test:PR", "test:docx", "test:experiments"]
-description = "Run workspace tests with nextest and doctests with Cargo"
-run = [
-  "cargo nextest run --locked --workspace",
-  "cargo test --locked --workspace --doc",
-]
+[tasks."test"]
+depends     = ["test:PR", "test:experiments", "qa:automation:rust", "qa:test:core"]
+description = "Test all packages in the workspace and run doctests"
 
 [tasks."test:experiments"]
 description = "Run isolated offline experiment suites and exercise Rust templates"
@@ -515,21 +465,17 @@ run = [
   "nu --no-config-file tests/quality/test_templates.nu",
 ]
 
-[tasks."test:docx"]
-description = "Check DOCX structures and saved citation fixtures without Office"
-run         = "python3 -B -m unittest discover -s tests -p 'test_word_*.py'"
-
 [tasks.build]
 description = "Build the workspace in release mode on the current host"
 run         = "cargo build --locked --release --workspace"
 
 [tasks."build:linux"]
 description = "Build a fully static Linux x64 CLI with musl and mold"
-run         = "nu --no-config-file scripts/build.nu linux"
+run         = "nu --no-config-file scripts/build/build.nu linux"
 
 [tasks."build:windows"]
 description = "Cross-compile the Windows x64 CLI with static MinGW libraries"
-run         = "nu --no-config-file scripts/build.nu windows"
+run         = "nu --no-config-file scripts/build/build.nu windows"
 
 [tasks."deny:local"]
 description = "Check dependency bans, licenses and sources"
@@ -547,26 +493,26 @@ hide        = true
 
 [tasks."version:check"]
 description = "Check release versions across manifests and lockfiles"
-run         = "python3 -B scripts/release_version.py check"
+run         = "nu --no-config-file scripts/release/release_version.nu check"
 
 [tasks."version:bump"]
 description = "Synchronize the release version without upgrading dependencies"
-run         = "python3 -B scripts/release_version.py bump $env.usage_version"
+run         = "nu --no-config-file scripts/release/release_version.nu bump $env.usage_version"
 usage       = 'arg "<version>" help="Release number without the v prefix"'
 
 [tasks."lint:dist"]
 alias       = "dist:plan"
 depends     = ["version:check"]
 description = "Validate the release tag, archive names and planned contents"
-run         = "nu --no-config-file scripts/test-dist.nu"
+run         = "nu --no-config-file tests/distribution/test-dist.nu"
 
 [tasks."dist:windows"]
 description = "Build the Windows x64 portable ZIP and per-user installer"
-run         = "nu --no-config-file scripts/dist.nu windows"
+run         = "nu --no-config-file scripts/release/dist.nu windows"
 
 [tasks."dist:linux"]
 description = "Package and verify the Linux x64 desktop app"
-run         = "nu --no-config-file scripts/dist.nu linux"
+run         = "nu --no-config-file scripts/release/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
@@ -583,22 +529,159 @@ run  = "nu --no-config-file scripts/qa/python.nu lint"
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"
 raw         = true
-run         = "nu --no-config-file scripts/create_pr.nu"
+run         = "nu --no-config-file scripts/dev/create_pr.nu"
 
 [tasks."test:PR"]
 description = "Test pull requests offline with a temporary Git remote"
 hide        = true
-run         = "nu --no-config-file scripts/test-create-pr.nu"
+run         = "nu --no-config-file tests/dev/test-create-pr.nu"
 
 [tasks."test:quarto"]
-description = "Render an offline Quarto manuscript and check HTML and DOCX citations"
-run = '''
-cargo build --locked -p reference-citation --example quarto_fixture
-let dir = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
-python3 tests/test_quarto.py ($dir | path join debug examples quarto_fixture)
-'''
+description = "Verify HTML and DOCX via QUARTO_BIN"
+run         = "nu --no-config-file scripts/qa/e2e.nu quarto"
 
 [tasks."architecture:check"]
-depends     = ["lint:architecture"]
-description = "Check all crates and the isolated desktop model with Mille and cargo-bylaw"
-run         = "nu --no-config-file scripts/check-architecture.nu"
+depends = ["lint:rust-policy", "lint:bylaw"]
+
+
+[tasks."lint:ci"]
+description = "Exercise CI, release, boundaries and driver contracts offline"
+run = [
+  "nu --no-config-file tests/ci/test_build.nu",
+  "nu --no-config-file tests/ci/test_cache.nu",
+  "nu --no-config-file tests/ci/test_evidence.nu",
+  "nu --no-config-file tests/ci/test_perf_baseline.nu",
+  "nu --no-config-file tests/ci/test_perf_driver.nu",
+  "nu --no-config-file tests/ci/test_performance.nu",
+  "nu --no-config-file tests/ci/test_release.nu",
+  "nu --no-config-file tests/ci/test_scope.nu",
+  "nu --no-config-file tests/qa/test-external.nu",
+  "nu --no-config-file tests/qa/test-isolation.nu",
+  "nu --no-config-file tests/qa/test-plan.nu",
+  "nu --no-config-file tests/qa/test-scenarios.nu",
+  "nu --no-config-file tests/dev/test-layout.nu",
+  "nu --no-config-file tests/release/test_release_version.nu",
+  "nu --no-config-file tests/quality/test_desktop_boundaries.nu",
+  "nu --no-config-file tests/quality/test_ui_catalogs.nu",
+  "python3 -B tests/quality/test_semantic_worker.py",
+]
+
+[tasks."lint:bylaw"]
+description = "Check dependency direction and cycles in every workspace"
+run         = "nu --no-config-file scripts/qa/architecture.nu bylaw"
+
+[tasks."qa:automation:rust"]
+description = "Test the Rust QA and driver contracts without a display"
+run         = "cargo nextest run --locked -p scrinium-e2e -p scrinium-qa --no-tests fail"
+
+[tasks."qa:docs"]
+depends     = ["lint:yomiyasu"]
+description = "Check links and evidence in the manuals"
+run         = "nu --no-config-file tests/quality/test_documentation.nu"
+
+[tasks."qa:repository"]
+description = "Check modes, paths, dependency boundaries and Python registrations"
+run = [
+  "nu --no-config-file tests/quality/test_repository.nu",
+  "nu --no-config-file scripts/qa/repository.nu",
+]
+
+[tasks."qa:setup"]
+description = "Check tools, SQLite FTS5 and GUI prerequisites"
+run         = "nu --no-config-file scripts/dev/check-setup.nu --desktop"
+
+[tasks."qa:test:core"]
+description = "Test core crates, services, CLI and integration tests"
+run = [
+  "cargo nextest run --locked --workspace --exclude scrinium-qa --exclude scrinium-e2e --no-tests fail",
+  "cargo test --locked --workspace --doc",
+]
+
+[tasks."qa:audit:adapters"]
+description = "Audit the desktop features and independent manifests"
+run = [
+  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --manifest-path crates/reference-runtime/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --manifest-path crates/reference-inference/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --manifest-path crates/reference-pdf/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --manifest-path crates/docx-compare/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --manifest-path crates/pdf-compare/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --manifest-path crates/inference-compare/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
+]
+
+[tasks."e2e:build"]
+run = "nu --no-config-file scripts/qa/e2e.nu build"
+
+[tasks."e2e:desktop"]
+run = "nu --no-config-file scripts/qa/e2e.nu desktop"
+
+[tasks."e2e:pandoc"]
+run = "nu --no-config-file scripts/qa/e2e.nu pandoc"
+
+[tasks."qa:fast"]
+alias       = "QA"
+description = "Check formatting, lint, architecture, documentation and automation"
+run         = "nu --no-config-file scripts/qa/plan.nu fast"
+
+[tasks."qa:full"]
+alias       = ["QA-full", "QA-ci"]
+description = "Run Fast once, all local tests, audits, E2E and short measurements"
+run         = "nu --no-config-file scripts/qa/plan.nu full"
+
+[tasks."qa:external"]
+description = "Verify pinned Quarto and RTen inputs and actual output"
+run         = "nu --no-config-file scripts/qa/plan.nu external"
+
+[tasks."qa:test"]
+description = "Check application code and tools without E2E"
+run         = "nu --no-config-file scripts/qa/plan.nu test"
+
+[tasks."qa:e2e"]
+description = "Run both desktop suites and Pandoc"
+run         = "nu --no-config-file scripts/qa/plan.nu e2e"
+
+[tasks."qa:audit"]
+description = "Audit the core and all independent manifests"
+run         = "nu --no-config-file scripts/qa/plan.nu audit"
+
+[tasks."qa:automation"]
+description = "Run driver and CI regression tests"
+run         = "nu --no-config-file scripts/qa/plan.nu automation"
+
+[tasks."qa:plan"]
+description = "Show mandatory checks, and optionally explain a base to target diff"
+run         = "nu --no-config-file scripts/qa/plan.nu plan"
+
+[tasks."external:quarto"]
+run = "nu --no-config-file scripts/qa/external.nu quarto"
+
+[tasks."external:verify-model"]
+run = "nu --no-config-file scripts/qa/external.nu rten"
+
+[tasks."qa:test:desktop"]
+depends = ["library:check"]
+
+[tasks."qa:test:runtime"]
+depends = ["runtime:check"]
+
+[tasks."qa:test:pdf"]
+depends = ["pdf:check"]
+
+[tasks."qa:test:tools"]
+depends = ["compare:check"]
+
+[tasks."qa:test:experiments"]
+depends = ["test:experiments"]
+
+[tasks."qa:architecture"]
+depends = ["lint:bylaw"]
+
+[tasks."qa:audit:local"]
+depends = ["deny:local"]
+
+[tasks."qa:format"]
+depends = ["format"]
+
+[tasks."qa:architecture:fast"]
+depends = ["lint:rust-policy"]
