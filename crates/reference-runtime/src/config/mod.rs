@@ -445,12 +445,16 @@ fn save_in(
     }
     let journal = SettingsJournal::prepare(dir, &library_file, &app, &scoped)?;
     app.persist(&app_file)?;
+    #[cfg(test)]
+    crate::interruption::stop_at("app");
     if let Err(error) = scoped.persist(&library_file) {
         journal.rollback(&app_file)?;
         fs::remove_file(dir.join(PENDING))?;
         return Err(error.error);
     }
     // Both files are committed. An interrupted cleanup is idempotent.
+    #[cfg(test)]
+    crate::interruption::stop_at("library");
     let _ = fs::remove_file(dir.join(PENDING));
     Ok(next)
 }

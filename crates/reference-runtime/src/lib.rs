@@ -5,3 +5,7 @@ pub mod contracts;
 pub mod i18n;
 pub mod policy;
 pub mod services;
+
+#[cfg(test)]
+#[path = "../../../tests/fixtures/interruption.rs"]
+mod interruption;

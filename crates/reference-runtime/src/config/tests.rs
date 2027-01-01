@@ -806,3 +806,60 @@ fn interrupted_settings_never_overwrite_unrelated_edits() -> io::Result<()> {
     assert!(!root.join(PENDING).exists());
     Ok(())
 }
+
+#[test]
+fn process_exit_during_settings_save_recovers_only_the_reviewed_pair() -> io::Result<()> {
+    use crate::interruption;
+
+    if interruption::child() {
+        let root = std::env::current_dir()?;
+        let db = root.join("library.sqlite3");
+        let shown = settings_in(&root, &db)?;
+        let mut next = shown.clone();
+        next.app.row_height = 37;
+        next.library.copy_format = "quarto".into();
+        save_in(&root, &db, &shown, next)?;
+        return Err(io::Error::other("settings save finished"));
+    }
+    for (site, changed) in [("app", false), ("library", false), ("app", true)] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let db = root.join("library.sqlite3");
+        let app = root.join("config.toml");
+        let scoped = library_path(&db);
+        let original = "# User formatting\nrow_height = 31\n";
+        let portable = "# Local formatting\ncopy_format = 'at'\n";
+        fs::write(&app, original)?;
+        fs::write(&scoped, portable)?;
+        let shown = settings_in(root, &db)?;
+        interruption::interrupt(root, site)?;
+        assert!(root.join(PENDING).exists());
+        assert_eq!(read::<AppConfig>(&app)?.row_height, 37);
+        if changed {
+            let external = "# Independent save\ncopy_format = 'at'\n";
+            fs::write(&scoped, external)?;
+            assert!(settings_in(root, &db).is_err());
+            assert_eq!(fs::read_to_string(&scoped)?, external);
+            assert_eq!(read::<AppConfig>(&app)?.row_height, 37);
+            assert!(root.join(PENDING).exists());
+            fs::write(&scoped, portable)?;
+        }
+        let recovered = settings_in(root, &db)?;
+        if site == "library" {
+            assert_eq!(recovered.app.row_height, 37);
+            assert_eq!(recovered.library.copy_format, "quarto");
+            assert_eq!(
+                save_in(root, &db, &shown, shown.clone())
+                    .err()
+                    .map(|e| e.kind()),
+                Some(io::ErrorKind::AlreadyExists)
+            );
+        } else {
+            assert_eq!(fs::read_to_string(&app)?, original);
+            assert_eq!(fs::read_to_string(&scoped)?, portable);
+        }
+        assert!(!root.join(PENDING).exists());
+        assert_eq!(settings_in(root, &db)?, recovered);
+    }
+    Ok(())
+}
