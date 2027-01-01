@@ -6,6 +6,28 @@ from bench_word_screen import memory_row, retention
 
 
 class RetentionTests(unittest.TestCase):
+    def test_manuscripts_must_be_distinct_and_fully_released(self):
+        from bench_word_many import check_session
+
+        windows = [("w" + str(i), "atlas" + str(i)) for i in range(5)]
+        closed = {"descendants": 0, "unreaped_children": 0, "live": 0, "app_mib": 120}
+        check_session(windows, closed)
+        for bad in [
+            windows[:4],
+            windows[:4] + [windows[0]],
+            windows[:4] + [("new", windows[0][1])],
+        ]:
+            with self.assertRaises(AssertionError):
+                check_session(bad, closed)
+        for key, value in [
+            ("descendants", 1),
+            ("live", 1),
+            ("unreaped_children", 1),
+            ("app_mib", None),
+        ]:
+            with self.assertRaises(AssertionError):
+                check_session(windows, {**closed, key: value})
+
     def test_tree_and_direct_children_are_distinct(self):
         row = memory_row(
             {

@@ -63,7 +63,7 @@ def relationship(kind, target):
         </Relationships>"""
 
 
-def write_document(path, kind="native"):
+def write_document(path, kind="native", *, titles=TITLES):
     """Generate a native, grouped or mixed citation example at a new path."""
     codes = [rf"CITATION SCR{n} \l 1033" for n in (1, 2, 1)]
     if kind == "grouped":
@@ -75,7 +75,7 @@ def write_document(path, kind="native"):
     elif kind != "native":
         raise ValueError(kind)
     body = "".join(field(code) for code in [*codes, "BIBLIOGRAPHY"])
-    sources = "".join(source(i, title) for i, title in enumerate(TITLES, 1))
+    sources = "".join(source(i, title) for i, title in enumerate(titles, 1))
     parts = {
         "[Content_Types].xml": f"""<Types xmlns="{SCHEMAS}package/2006/content-types">
             <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -201,49 +201,55 @@ if __name__ == "__main__":
     exercise_documents(parser.parse_args().binary.resolve(), None)
 
 
-def exercise_panel(desktop):
-    """Open the header menu on an empty library and read a real comparison."""
+def show_document(desktop, library, path, title):
+    """Wait until the current comparison can be verified through its clipboard."""
     import time
 
     from test_writing_e2e import wait_for_control
+
+    desktop.open_manuscript_preview(library)
+
+    # The path input is disabled until the style catalog has loaded.
+    def catalog_ready():
+        region = desktop.pixels(119, 148, 183, 22)
+        return region if len(set(region)) > 16 else None
+
+    def focused():
+        # The focus border is outside the blinking insertion caret.
+        border = desktop.pixels(99, 107, 8, 30)
+        return border if min(border[::3]) < 70 else None
+
+    wait_for_control(desktop, "Word style selector", catalog_ready)
+    desktop.click(205, 121)
+    wait_for_control(desktop, "manuscript path focus", focused)
+    desktop.copy(str(path))
+    desktop.wait("path on clipboard", lambda: desktop.clipboard() == str(path))
+    desktop.key("ctrl+a", "ctrl+v")
+    # The gray placeholder can be visible while paste is still pending.
+    desktop.wait(
+        "manuscript path entered",
+        lambda: min(desktop.pixels(116, 115, 145, 16)[::3]) < 60,
+    )
+    desktop.key("Return")
+
+    def contains(text):
+        desktop.click(913, 267)
+        desktop.key("ctrl+a", "ctrl+c")
+        time.sleep(0.15)
+        return text in desktop.clipboard()
+
+    desktop.wait("rendered Word preview", lambda: contains(title))
+
+
+def exercise_panel(desktop):
+    """Open the header menu on an empty library and read a real comparison."""
 
     path = Path.home() / "preview.docx"
     write_document(path)
     original = path.read_bytes()
     with desktop.start():
         library = desktop.window()
-        desktop.open_manuscript_preview(library)
-
-        # The path input is disabled until the style catalog has loaded.
-        def catalog_ready():
-            region = desktop.pixels(119, 148, 183, 22)
-            return region if len(set(region)) > 16 else None
-
-        def focused():
-            # The focus border is outside the blinking insertion caret.
-            border = desktop.pixels(99, 107, 8, 30)
-            return border if min(border[::3]) < 70 else None
-
-        wait_for_control(desktop, "Word style selector", catalog_ready)
-        desktop.click(205, 121)
-        wait_for_control(desktop, "manuscript path focus", focused)
-        desktop.copy(str(path))
-        desktop.wait("path on clipboard", lambda: desktop.clipboard() == str(path))
-        desktop.key("ctrl+a", "ctrl+v")
-        # The gray placeholder can be visible while paste is still pending.
-        desktop.wait(
-            "manuscript path entered",
-            lambda: min(desktop.pixels(116, 115, 145, 16)[::3]) < 60,
-        )
-        desktop.key("Return")
-
-        def contains(text):
-            desktop.click(913, 267)
-            desktop.key("ctrl+a", "ctrl+c")
-            time.sleep(0.15)
-            return text in desktop.clipboard()
-
-        desktop.wait("rendered Word preview", lambda: contains("Cloud atlas"))
+        show_document(desktop, library, path, "Cloud atlas")
         desktop.key("Escape")
         desktop.wait("Word comparison closed", lambda: desktop.window() == library)
     if path.read_bytes() != original:
