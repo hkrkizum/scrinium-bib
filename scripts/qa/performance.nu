@@ -1,5 +1,5 @@
 # Warm only the executables and test targets used by this serial plan.
-export def components [cases: list<any>]: nothing -> list<any> {
+export def components [...cases: string]: nothing -> list<any> {
     let desktop = ['--manifest-path' 'crates/scrinium-bib/Cargo.toml' '--features' library]
     let build = [build '--locked']
     let tests = [nextest run '--locked' '--no-run']
@@ -76,7 +76,7 @@ export def prepare [cases: list<any>, build: closure, --record]: nothing -> noth
     if $record {
         record "### Performance builds\n\n| Component | Elapsed (s) | Result |\n| --- | ---: | --- |"
     }
-    for group in (components $cases) {
+    for group in (components ...$cases) {
         let start = date now
         let failure = try {
             do $build $group.args

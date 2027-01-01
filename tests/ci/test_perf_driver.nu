@@ -3,12 +3,12 @@ use ../../scripts/qa/performance.nu [components prepare]
 
 def main []: nothing -> nothing {
     for case in [Q03 Q04 S02 S03] {
-        let command = components [$case] | where name == 'Runtime tests' | first | get args
+        let command = components $case | where name == 'Runtime tests' | first | get args
         for arg in [crates/reference-runtime/Cargo.toml '--no-run' '--locked' '--lib'] {
             assert ($arg in $command)
         }
     }
-    assert equal (components [L01 L02 L03] | get name) ['Desktop (debug)' 'Desktop QA (debug)']
+    assert equal (components L01 L02 L03 | get name) ['Desktop (debug)' 'Desktop QA (debug)']
     for case in [
         Q02
         M01-docx
@@ -17,7 +17,7 @@ def main []: nothing -> nothing {
         T01
         control
     ] {
-        let command = components [$case] | where name == 'Desktop QA (debug)' | first | get args
+        let command = components $case | where name == 'Desktop QA (debug)' | first | get args
         assert equal $command [
             build
             '--locked'
@@ -28,7 +28,7 @@ def main []: nothing -> nothing {
         ]
     }
     assert equal (
-        components [S01 S02]
+        components S01 S02
         | where name == 'Storage tests'
         | first
         | get args
