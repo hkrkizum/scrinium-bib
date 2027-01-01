@@ -17,11 +17,13 @@ use gpui_kit::component::{
 };
 impl Report {
     fn confirm(&self, answer: Option<usize>) -> Option<Action> {
-        (self.count > 0 && answer == Some(1)).then(|| Action::Repair(self.audit.clone()))
+        answer
+            .filter(|index| *index == 1)
+            .and_then(|_| self.confirmed_repair())
     }
 
     fn row(&self, index: usize, busy: bool, cx: &Context<Files>) -> Option<Div> {
-        let (row, health, proposal) = self.audit.rows().get(*self.order.get(index)?)?;
+        let (row, health, proposal) = self.entry(index)?;
         let file = &row.file;
         let key = row.citation_key.as_str().to_owned();
         let work = file.work_id;

@@ -4,7 +4,7 @@ use super::{
     paths::{local_entry, local_path, managed_dir, managed_path},
 };
 use crate::{Result, StorageError::Attachment as Invalid};
-use reference_domain::{CitationKey, ReferenceId};
+use reference_domain::ReferenceId;
 use rusqlite::Connection;
 use std::path::PathBuf;
 
@@ -25,16 +25,7 @@ pub(super) fn mode_code(value: AttachmentMode) -> &'static str {
     }
 }
 
-/// One external or missing file to review before preserving the library.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AttachmentReview {
-    /// Citation key of the owning work.
-    pub citation_key: CitationKey,
-    /// Trashed works are included in library backups.
-    pub in_trash: bool,
-    /// Association with the current availability of its file.
-    pub file: Attachment,
-}
+pub use reference_domain::attachment::AttachmentReview;
 
 pub(crate) fn require_active(db: &Connection, work: ReferenceId) -> Result<()> {
     if !db

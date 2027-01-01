@@ -2,12 +2,12 @@
 pub(crate) mod plan;
 use crate::i18n::{cleanup_warning, file_text as text};
 use reference_domain::ReferenceId;
-pub(crate) use reference_domain::attachment::{can_open, default_role, preferred_pdf};
-pub(crate) use reference_storage::{
+use reference_domain::attachment::AttachmentHealth as Health;
+pub(crate) use reference_domain::attachment::{
     Attachment, AttachmentMatch as Match, AttachmentMode, AttachmentReview, AttachmentRole,
-    RelinkReview, RestoreOptions, StorageError,
 };
-use reference_storage::{AttachmentAudit, AttachmentHealth as Health, BackupReport, SqliteStore};
+pub(crate) use reference_domain::attachment::{can_open, default_role, preferred_pdf};
+use reference_storage::{AttachmentAudit, BackupReport, SqliteStore, StorageError};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -23,6 +23,43 @@ pub(crate) fn row_pdf(db: &Path, id: ReferenceId) -> Option<(PathBuf, bool)> {
     // Fall back to the manager on lookup failure. It reports the precise load error.
     let items = SqliteStore::preview_attachments(db, id).ok()?;
     Some(pdf_target(preferred_pdf(&items)?, false))
+}
+
+/// The caller may inspect a proposal or send it back, never edit its evidence.
+#[derive(Clone)]
+pub(crate) struct RelinkReview(reference_storage::RelinkReview);
+
+impl RelinkReview {
+    pub(crate) fn original(&self) -> &Attachment {
+        self.0.original()
+    }
+    pub(crate) fn damaged(&self) -> bool {
+        self.0.damaged()
+    }
+    pub(crate) fn preserves_copy(&self) -> bool {
+        self.0.preserves_copy()
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum FileFailure {
+    Replaced,
+    Busy,
+    Unavailable,
+}
+impl FileFailure {
+    pub(crate) fn is_busy(&self) -> bool {
+        matches!(self, Self::Busy)
+    }
+}
+impl From<StorageError> for FileFailure {
+    fn from(error: StorageError) -> Self {
+        match error {
+            StorageError::AttachmentHashMismatch => Self::Replaced,
+            e if e.is_busy() => Self::Busy,
+            _ => Self::Unavailable,
+        }
+    }
 }
 
 pub(crate) enum Action {
@@ -188,7 +225,7 @@ pub(crate) fn run_configured(
             let review = store.review_relink(&item, path)?;
             if review.requires_confirmation() {
                 return Ok(Outcome {
-                    relink: Some(review),
+                    relink: Some(RelinkReview(review)),
                     ..Default::default()
                 });
             }
@@ -201,7 +238,7 @@ pub(crate) fn run_configured(
             return Err(StorageError::Attachment);
         }
         Action::Replace(review) => {
-            store.relink_reviewed(&review)?;
+            store.relink_reviewed(&review.0)?;
             text(if review.preserves_copy() {
                 "relink-preserved"
             } else {
@@ -210,7 +247,7 @@ pub(crate) fn run_configured(
             .to_owned()
         }
         Action::SavePrevious(review, path) => {
-            store.save_previous_pdf(&review, &path)?;
+            store.save_previous_pdf(&review.0, &path)?;
             changed = false;
             text("relink-saved").to_owned()
         }
@@ -264,7 +301,7 @@ pub(crate) const STATES: [(Health, &str); 4] = [
 ];
 
 pub(crate) struct Report {
-    pub(crate) audit: Arc<AttachmentAudit>,
+    audit: Arc<AttachmentAudit>,
     pub(crate) root: Option<PathBuf>,
     pub(crate) order: Vec<usize>,
     pub(crate) count: usize,
@@ -272,6 +309,14 @@ pub(crate) struct Report {
 }
 
 impl Report {
+    pub(crate) fn confirmed_repair(&self) -> Option<Action> {
+        (self.count > 0).then(|| Action::Repair(self.audit.clone()))
+    }
+
+    pub(crate) fn entry(&self, index: usize) -> Option<&(AttachmentReview, Health, Match)> {
+        self.audit.rows().get(*self.order.get(index)?)
+    }
+
     pub(crate) fn check(db: &Path, root: Option<PathBuf>) -> Result<Self, StorageError> {
         let audit = SqliteStore::audit_attachments(db, root.as_deref())?;
         let stamp = time::OffsetDateTime::from_unix_timestamp(audit.checked_at())
@@ -311,9 +356,9 @@ pub(crate) fn execute(
     db: &Path,
     selected: Option<ReferenceId>,
     action: Action,
-) -> Result<Outcome, StorageError> {
+) -> Result<Outcome, FileFailure> {
     let settings = if matches!(action, Action::Add(..) | Action::AttachPdf(_)) {
-        crate::config::library(db)?
+        crate::config::library(db).map_err(|_| FileFailure::Unavailable)?
     } else {
         Default::default()
     };

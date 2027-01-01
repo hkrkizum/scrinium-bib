@@ -1,5 +1,5 @@
 //! Selection policy for local papers, independent of filesystem access.
-use crate::ReferenceId;
+use crate::{CitationKey, ReferenceId};
 use std::path::PathBuf;
 
 /// Purpose of a PDF within a work.
@@ -43,6 +43,43 @@ pub struct Attachment {
     pub missing: bool,
     /// SHA-256 when last copied or linked, even after partial recovery.
     pub sha256: Option<String>,
+}
+
+/// One external or missing file to review before preserving the library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentReview {
+    /// Citation key of the owning work.
+    pub citation_key: CitationKey,
+    /// Trashed works are included in library backups.
+    pub in_trash: bool,
+    /// Association with the current availability of its file.
+    pub file: Attachment,
+}
+
+/// File status at the time of an explicit check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentHealth {
+    /// File contents match the digest in the library.
+    Verified,
+    /// Imported without a resolved file.
+    Unresolved,
+    /// No safe readable regular file at the recorded location.
+    Unavailable,
+    /// Readable file with different contents.
+    Changed,
+}
+
+/// Result of a search for a missing external file in a user-selected folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachmentMatch {
+    /// No search requested or the association is ineligible for batch repair.
+    NotSearched,
+    /// No matching file found.
+    Absent,
+    /// More than one file has the expected digest.
+    Ambiguous,
+    /// Exactly one safe PDF matches the recorded SHA-256.
+    Unique(PathBuf),
 }
 
 /// Whether this snapshot describes an available PDF.

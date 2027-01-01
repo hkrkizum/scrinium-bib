@@ -16,8 +16,8 @@ use std::path::PathBuf;
 use crate::i18n::file_text as text;
 pub(super) use crate::services::operations::files::row_pdf;
 use crate::services::operations::files::{
-    Action, Attachment, AttachmentMode, AttachmentReview, AttachmentRole, RelinkReview,
-    StorageError, can_open, default_role, execute, preferred_mode,
+    Action, Attachment, AttachmentMode, AttachmentReview, AttachmentRole, FileFailure,
+    RelinkReview, can_open, default_role, execute, preferred_mode,
 };
 #[cfg(test)]
 use crate::services::operations::fixtures::SqliteStore;
@@ -129,7 +129,7 @@ impl Files {
                             }
                         }
                     }
-                    Err(StorageError::AttachmentHashMismatch) if failure == "remove-failed" => {
+                    Err(FileFailure::Replaced) if failure == "remove-failed" => {
                         this.message = text("remove-changed").to_owned()
                     }
                     Err(error) if error.is_busy() => {
