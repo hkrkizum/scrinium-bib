@@ -269,6 +269,7 @@ mod tests {
         tests::{TestResult, seed_work},
         text,
     };
+    use super::AuditView as _;
     use crate::services::operations::fixtures::{AttachmentMode, AttachmentRole, SqliteStore};
     use std::fs;
 
