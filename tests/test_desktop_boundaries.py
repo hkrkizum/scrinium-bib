@@ -249,9 +249,7 @@ class DesktopBoundaries(unittest.TestCase):
         naming = (SRC / "ui/naming.rs").read_text()
         self.assertNotIn("table::", naming)
         self.assertNotIn("fn copy_text(", naming)
-        quarto = (
-            RUNTIME / "src/services/operations/formatting/quarto.rs"
-        ).read_text()
+        quarto = (RUNTIME / "src/services/operations/formatting/quarto.rs").read_text()
         self.assertIn("pub fn copy_text(", quarto)
         self.assertIn("quarto::citation(", quarto)
         for path in (SRC / "ui").rglob("*.rs"):
