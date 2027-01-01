@@ -73,7 +73,9 @@ Linux x86_64，AMD EPYC 9V74，4 CPU 相当，rustc 1.100.1。PDFium 8179 と pd
 - [Daniel Foreman-Mackey, corner.py, JOSS 1(2), 24](https://doi.org/10.21105/joss.00024)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）
 - [総務省統計局「人口推計 2025 年 1 月報」](https://www.stat.go.jp/data/jinsui/pdf/202501.pdf)（[利用条件](https://www.stat.go.jp/info/riyou.html)）
 
-リポジトリのルートで実行する。生成と分析には ReportLab 4.4.9，Pillow 13.0.0，NumPy 2.3.5，DejaVu Serif 2.37，BIZ UDPGothic 1.051，pdftoppm 26.05.0 を使った。合成資料だけを再測定する場合は curl の 2 行と public_cases.py を省く。計測用の Rust ワークスペースは通常のビルドや配布には含めない。
+リポジトリのルートで実行する。生成と分析には ReportLab 4.4.9，Pillow 13.0.0，NumPy 2.3.5，DejaVu Serif 2.37，BIZ UDPGothic 1.051，pdftoppm 26.05.0 を使った。合成資料だけを再測定する場合は curl の 2 行と `public_cases.nu` を省く。計測用の Rust ワークスペースは通常のビルドや配布には含めない。
+
+現在の `measure.nu` は試行ごとに `measure-pdf` を起動する。各回の子プロセスは計測対象の 1 件だけなので，終了を待ってから Linux の `getrusage(RUSAGE_CHILDREN)` でその試行のピーク RSS を取得できる。個々の測定値は幅と資料名ごとの `runs.json` に残す。
 
 ```bash
 t=crates/pdf-compare
@@ -83,13 +85,13 @@ export SCRINIUM_JA_FONT="$(fc-match -f '%{file}' 'BIZ UDPGothic')"
 python3 "$t/fixtures.py" "$d/in"
 curl -fsSL https://www.theoj.org/joss-papers/joss.00024/10.21105.joss.00024.pdf -o "$d/in/joss.pdf"
 curl -fsSL https://www.stat.go.jp/data/jinsui/pdf/202501.pdf -o "$d/in/stat.pdf"
-python3 "$t/public_cases.py" "$d/in"
+nu --no-config-file "$t/public_cases.nu" "$d/in"
 python3 -m unittest discover -s "$t"
 nu --no-config-file "$t/pdfium.nu" linux "$d"
 cargo nextest run --release --locked --manifest-path "$t/Cargo.toml"
-cargo build --release --locked --manifest-path "$t/Cargo.toml"
+cargo build --release --locked --manifest-path "$t/Cargo.toml" --target-dir "$t/target"
 export SCRINIUM_TEST_PDFIUM="$d/pdfium/libpdfium.so"
-python3 "$t/measure.py" "$d/in" "$d/out" > "$d/timing.csv"
+nu --no-config-file "$t/measure.nu" "$d/in" "$d/out" > "$d/timing.csv"
 python3 "$t/analyze.py" "$d/in" "$d/out" 1200
 python3 "$t/analyze.py" "$d/in" "$d/out" 2400
 python3 "$t/gaps.py" "$d/in" "$d/out" > "$d/gaps.csv"
