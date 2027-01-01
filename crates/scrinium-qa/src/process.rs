@@ -2,7 +2,7 @@
 use crate::error::Result;
 use std::{
     io::{Read, Seek},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -10,24 +10,62 @@ use std::{
 struct Group(Child);
 
 impl Group {
-    fn stop(&mut self) -> Result<()> {
-        #[cfg(unix)]
-        {
-            use nix::{
-                errno::Errno,
-                sys::signal::{Signal, killpg},
-                unistd::Pid,
-            };
-            let pid = Pid::from_raw(i32::try_from(self.0.id())?);
-            match killpg(pid, Signal::SIGKILL) {
-                Ok(()) | Err(Errno::ESRCH) => (),
-                Err(e) => return Err(e.into()),
+    // Observe the leader without reaping it, so the PGID cannot be reused
+    // before we clean up helpers abandoned on an internal timeout.
+    #[cfg(all(target_os = "linux", not(target_env = "uclibc")))]
+    fn poll(&mut self) -> Result<Option<ExitStatus>> {
+        use nix::{
+            errno::Errno,
+            sys::wait::{Id, WaitPidFlag as Flag, WaitStatus, waitid},
+            unistd::Pid,
+        };
+        let pid = Pid::from_raw(self.0.id().try_into()?);
+        match waitid(Id::Pid(pid), Flag::WEXITED | Flag::WNOHANG | Flag::WNOWAIT) {
+            Ok(WaitStatus::StillAlive) | Err(Errno::EINTR) => Ok(None),
+            Ok(_) => self.stop().map(Some),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    #[cfg(not(all(target_os = "linux", not(target_env = "uclibc"))))]
+    fn poll(&mut self) -> Result<Option<ExitStatus>> {
+        Ok(self.0.try_wait()?)
+    }
+
+    #[cfg(unix)]
+    fn signal(&self, signal: nix::sys::signal::Signal) -> Result<()> {
+        use nix::{errno::Errno, sys::signal::killpg, unistd::Pid};
+        let pid = Pid::from_raw(self.0.id().try_into()?);
+        match killpg(pid, signal) {
+            Ok(()) | Err(Errno::ESRCH) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn cancel(&mut self) -> Result<()> {
+        // nextest owns separate groups for running tests. Let it forward
+        // cancellation and reap them before forcing the runner to exit.
+        #[cfg(target_os = "linux")]
+        for _ in 0..2 {
+            self.signal(nix::sys::signal::Signal::SIGTERM)?;
+            let grace = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < grace {
+                if self.poll()?.is_some() {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(20));
             }
         }
+        self.stop()?;
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<ExitStatus> {
+        #[cfg(unix)]
+        self.signal(nix::sys::signal::Signal::SIGKILL)?;
         #[cfg(not(unix))]
         self.0.kill()?;
-        self.0.wait()?;
-        Ok(())
+        Ok(self.0.wait()?)
     }
 }
 
@@ -65,12 +103,12 @@ pub(crate) fn execute(
     }
     let mut child = Group(command.spawn()?);
     let status = loop {
-        if let Some(status) = child.0.try_wait()? {
+        if let Some(status) = child.poll()? {
             break status;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            child.stop()?;
+            child.cancel()?;
             return Err("time_limit".into());
         }
         thread::sleep(remaining.min(Duration::from_millis(20)));

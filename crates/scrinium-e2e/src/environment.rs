@@ -152,20 +152,54 @@ impl Owned {
     }
     /// Reject early exit, including an unexpected exit with status zero.
     pub fn alive(&mut self) -> Result {
-        if let Some(status) = self.child.try_wait()? {
+        if let Some(status) = self.poll()? {
             return Err(format!("{}: expected running, observed {status}", self.label).into());
         }
         Ok(())
     }
     /// Non-blocking observation for external monitoring.
     pub fn poll(&mut self) -> Result<Option<ExitStatus>> {
-        Ok(self.child.try_wait()?)
+        #[cfg(all(target_os = "linux", not(target_env = "uclibc")))]
+        if self.owns_group {
+            use nix::{
+                errno::Errno,
+                sys::wait::{Id, WaitPidFlag as Flag, WaitStatus, waitid},
+                unistd::Pid,
+            };
+            // Hold the exited leader's PID until any orphaned helpers have
+            // been signalled. Reaping it first would allow PGID reuse.
+            let pid = Pid::from_raw(self.pid().try_into()?);
+            match waitid(Id::Pid(pid), Flag::WEXITED | Flag::WNOHANG | Flag::WNOWAIT) {
+                Ok(WaitStatus::StillAlive) | Err(Errno::EINTR) => return Ok(None),
+                Ok(_) => self.kill_group()?,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let status = self.child.try_wait()?;
+        #[cfg(unix)]
+        if status.is_some() {
+            self.owns_group = false;
+        }
+        Ok(status)
+    }
+    #[cfg(unix)]
+    fn kill_group(&self) -> Result {
+        use nix::{
+            errno::Errno,
+            sys::signal::{Signal, killpg},
+            unistd::Pid,
+        };
+        let pid = Pid::from_raw(self.pid().try_into()?);
+        match killpg(pid, Signal::SIGKILL) {
+            Ok(()) | Err(Errno::ESRCH) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
     /// Wait only for the supplied duration, preserving nonzero exit codes.
     pub fn wait(&mut self, timeout: Duration) -> Result<ExitStatus> {
         let start = Instant::now();
         loop {
-            if let Some(status) = self.child.try_wait()? {
+            if let Some(status) = self.poll()? {
                 return Ok(status);
             }
             if start.elapsed() >= timeout {
@@ -185,19 +219,14 @@ impl Owned {
 }
 impl Drop for Owned {
     fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
-            return;
-        }
         #[cfg(unix)]
         if self.owns_group
-            && let Ok(pid) = i32::try_from(self.pid())
+            && let Err(error) = self.kill_group()
         {
-            use nix::{
-                sys::signal::{Signal, killpg},
-                unistd::Pid,
-            };
-            // Only address this unreaped child's group. It may already be gone.
-            let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+            eprintln!("stop {}: {error}", self.label);
+        }
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return;
         }
         // Also cover non-Unix hosts and a concurrent natural exit.
         let _ = self.child.kill();
@@ -264,5 +293,36 @@ fn supervised_workers_keep_helpers_in_the_deadline_group() -> Result {
         .env("SCRINIUM_QA_SUPERVISOR", std::process::id().to_string())
         .status()?;
     assert!(status.success());
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux", not(target_env = "uclibc")))]
+#[test]
+fn standalone_wait_closes_helpers_abandoned_by_a_failed_suite() -> Result {
+    use std::os::{fd::OwnedFd, unix::net::UnixStream};
+
+    const CHILD: &str = "SCRINIUM_TEST_FAILED_SUITE";
+    if env::var_os(CHILD).is_some() {
+        let _server = Owned::spawn(Command::new("sleep").arg("5"))?;
+        // A failed suite may exit before its X server is shut down.
+        std::process::exit(2);
+    }
+    let (mut observer, writer) = UnixStream::pair()?;
+    observer.set_read_timeout(Some(Duration::from_secs(1)))?;
+    let mut suite = Owned::spawn(
+        Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "environment::standalone_wait_closes_helpers_abandoned_by_a_failed_suite",
+            ])
+            .env(CHILD, "1")
+            .env("SCRINIUM_QA_SUPERVISOR", std::process::id().to_string())
+            .stdout(Stdio::from(OwnedFd::from(writer))),
+    )?;
+    let status = suite.wait(Duration::from_secs(5))?;
+    assert_eq!(status.code(), Some(2));
+    assert_eq!(suite.poll()?, Some(status));
+    // The inherited socket only reaches EOF after the helper is gone.
+    std::io::copy(&mut observer, &mut std::io::sink())?;
     Ok(())
 }
