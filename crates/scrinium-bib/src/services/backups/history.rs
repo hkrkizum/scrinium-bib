@@ -263,6 +263,17 @@ impl History {
         trigger: Trigger,
         now: i64,
     ) -> Result<Option<PathBuf>> {
+        self.automatic_verified(store, config, trigger, now, SqliteStore::verify_backup)
+    }
+
+    fn automatic_verified(
+        &self,
+        store: &SqliteStore,
+        config: &BackupConfig,
+        trigger: Trigger,
+        now: i64,
+        mut verify: impl FnMut(&Path) -> Result<BackupStats>,
+    ) -> Result<Option<PathBuf>> {
         SqliteStore::check_backup_parent(&config.directory)?;
         let root = self.automatic_root(config).ok_or(Snapshot)?;
         match fs::create_dir(&root) {
@@ -276,13 +287,26 @@ impl History {
         // manual copy, even with an automatic-looking name, has no receipt.
         // Preserve the receipts for other roots and unavailable copies. They
         // are never candidates for promotion or pruning until verified again.
-        let (mut candidates, inactive): (Vec<_>, Vec<_>) = std::mem::take(&mut history.automatic)
-            .into_iter()
-            .partition(|receipt| {
-                owns(&root, &receipt.path)
-                    && SqliteStore::verify_backup(&receipt.path)
-                        .is_ok_and(|s| receipt.matches(&self.id, true, &s))
-            });
+        let mut candidates = Vec::new();
+        let mut inactive = Vec::new();
+        for receipt in std::mem::take(&mut history.automatic) {
+            if !owns(&root, &receipt.path)
+                || !verify(&receipt.path).is_ok_and(|s| receipt.matches(&self.id, true, &s))
+            {
+                inactive.push(receipt);
+                continue;
+            }
+            // A valid latest snapshot already covers this idle interval.
+            // Never bypass verification for cleanup, restoration or promotion.
+            if trigger == Trigger::Idle
+                && history.pending.is_empty()
+                && candidates.is_empty()
+                && receipt.created.div_euclid(86400) == now.div_euclid(86400)
+            {
+                return Ok(None);
+            }
+            candidates.push(receipt);
+        }
         // The ledger is newest operation first. A future-dated receipt
         // must not overshadow the snapshot made after a clock adjustment.
         let retry = trigger != Trigger::Restore
@@ -484,6 +508,51 @@ impl Coverage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_same_day_checks_latest_generation_once()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let store = SqliteStore::open(&db)?;
+        let config = BackupConfig {
+            directory: dir.path().to_owned(),
+            ..Default::default()
+        };
+        let log = History::open(&db, &dir.path().join("history"))?;
+        let root = log.automatic_root(&config).ok_or("root")?;
+        fs::create_dir_all(&root)?;
+        let mut history = log.read()?;
+        for n in 1..=3 {
+            let generation = root.join(format!("auto-{n}"));
+            store.automatic_backup(&generation)?;
+            let stats = SqliteStore::verify_backup(&generation)?;
+            history
+                .automatic
+                .insert(0, Receipt::new(&generation, &stats));
+        }
+        log.save(&history)?;
+        let latest = &history.automatic[0];
+        let mut checked = Vec::new();
+        let mut bytes = 0u64;
+        let result =
+            log.automatic_verified(&store, &config, Trigger::Idle, latest.created, |path| {
+                checked.push(path.to_owned());
+                let stats = SqliteStore::verify_backup(path)?;
+                bytes += stats.database_bytes;
+                Ok(stats)
+            })?;
+        assert!(result.is_none());
+        assert_eq!(checked.as_slice(), std::slice::from_ref(&latest.path));
+        assert_eq!(bytes, latest.database_bytes);
+        assert!(bytes > 0);
+        println!(
+            "\nPERF_S02 {{\"bytes_copied\":{bytes},\"generations_verified\":{}}}",
+            checked.len()
+        );
+        assert_eq!(log.read()?.automatic.len(), 3);
+        Ok(())
+    }
 
     #[test]
     fn restart_after_saved_ledger_retries_only_safe_generations()
