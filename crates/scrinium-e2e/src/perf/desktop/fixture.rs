@@ -15,6 +15,14 @@ use std::{
     time::SystemTime,
 };
 
+// The storage schema sentinel compares sqlite_schema.sql byte for byte.
+const EXPORT_SCHEMA: &str = concat!(
+    "CREATE TABLE scrinium_export_instance (\n",
+    "    slot INTEGER PRIMARY KEY CHECK(slot = 1),\n",
+    "    token BLOB NOT NULL CHECK(length(token) = 16)\n",
+    ") STRICT",
+);
+
 fn digest(bytes: &[u8]) -> String {
     data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
 }
@@ -58,12 +66,10 @@ pub(super) fn create(d: &Desktop) -> Result<Fixture> {
          SELECT id,'main','external','study.pdf',?,? FROM works",
         params![path.to_str().ok_or("invalid PDF path")?, digest(&data)],
     )?;
-    tx.execute_batch(
-        "CREATE TABLE scrinium_export_instance (
-        slot INTEGER PRIMARY KEY CHECK(slot = 1),
-        token BLOB NOT NULL CHECK(length(token) = 16)
-        ) STRICT;
-        INSERT INTO scrinium_export_instance VALUES (1, zeroblob(16));",
+    tx.execute_batch(EXPORT_SCHEMA)?;
+    tx.execute(
+        "INSERT INTO scrinium_export_instance VALUES (1, zeroblob(16))",
+        [],
     )?;
     tx.commit()?;
     let book = d.home().join("references.json");
@@ -135,4 +141,25 @@ pub(super) fn state(d: &Desktop, book: &Path) -> Result<State> {
     );
     collect(config(d)?, &mut files)?;
     Ok(State { tables, files })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_export_schema_including_whitespace() -> Result {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(EXPORT_SCHEMA)?;
+        let sql: String = db.query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='scrinium_export_instance'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(
+            digest(sql.as_bytes()),
+            "a2baa086a4c6068260d8f09eb94e326020bea7ee52115d652e921050eea63058"
+        );
+        Ok(())
+    }
 }
