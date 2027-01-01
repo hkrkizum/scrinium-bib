@@ -2,7 +2,6 @@
 pub mod analysis;
 pub mod catalog;
 mod commands;
-#[cfg(any(test, feature = "test-support"))]
 pub use self::commands::candidates;
 pub use self::commands::{CellWriter, execute};
 pub mod finding;
@@ -13,7 +12,6 @@ pub mod pages;
 pub mod samples;
 
 use crate::contracts::research::{Appraisals, Assess, Failure, Outcome};
-use reference_application::{AppraisalStore, WorksheetStore};
 use reference_domain::{Reference, ReferenceId, research::ResearchEvent};
 use reference_storage::SqliteStore;
 use std::path::Path;
@@ -40,25 +38,16 @@ pub fn assess(
         SqliteStore::reader(path)
     }
     .map_err(|_| Failure::Storage)?;
-    match action {
-        Assess::Read => (),
-        Assess::Save(data) => {
-            let (old, value, source) = *data;
-            db.save_appraisal(member, old.as_ref(), &value, source.as_ref())?;
-        }
-        Assess::Delete(old) => db.delete_appraisal(member, &old)?,
-    }
-    Outcome::refresh(saved, || {
-        Ok(Appraisals {
-            entries: db.appraisals(member)?,
-            evidence: db.evidence(member)?,
-        })
-    })
+    reference_services::research::assess(&mut db, member, action)
 }
 
 use crate::contracts::research::ModelSelection;
-impl ModelSelection {
-    pub fn capture(path: &Path, lexical: bool) -> Result<Self, Failure> {
+trait LocalModel: Sized {
+    fn capture(path: &Path, lexical: bool) -> Result<Self, Failure>;
+    fn verify(&self, path: &Path) -> Result<(), Failure>;
+}
+impl LocalModel for ModelSelection {
+    fn capture(path: &Path, lexical: bool) -> Result<Self, Failure> {
         if lexical {
             Ok(Self::Lexical)
         } else {
@@ -68,7 +57,7 @@ impl ModelSelection {
         }
     }
 
-    pub fn verify(&self, path: &Path) -> Result<(), Failure> {
+    fn verify(&self, path: &Path) -> Result<(), Failure> {
         if *self == Self::capture(path, matches!(self, Self::Lexical))? {
             Ok(())
         } else {

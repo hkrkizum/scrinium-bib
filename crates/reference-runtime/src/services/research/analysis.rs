@@ -1,6 +1,6 @@
 //! One shared projection per research session. A view change cannot extend the
 //! lifetime of an obsolete request. The cache never owns a database or model.
-use super::{Failure, ModelSelection, ScopeStamp, scoped};
+use super::{Failure, LocalModel, ModelSelection, ScopeStamp, scoped};
 use crate::services::semantic::atlas::{self, Job, Output, Space};
 use reference_domain::{
     ReferenceId,

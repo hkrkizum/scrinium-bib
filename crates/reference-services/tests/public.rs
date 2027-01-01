@@ -142,3 +142,19 @@ fn changed_preview_requires_renewed_consent_and_never_writes() {
     assert!(matches!(expired, Err("changed")));
     assert_eq!(writes, 0);
 }
+
+#[test]
+fn research_selection_is_bounded_and_stops_at_first_read_failure() {
+    let mut sizes = Vec::new();
+    let ids = (1..=521).map(ReferenceId).collect::<Vec<_>>();
+    let result = reference_services::research::candidates(&ids, |chunk| {
+        sizes.push(chunk.len());
+        if sizes.len() == 2 {
+            Err(reference_services::contracts::research::Failure::Stale)
+        } else {
+            Ok(vec![])
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(sizes, [256, 256]);
+}
