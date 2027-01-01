@@ -148,6 +148,14 @@ pub struct Revision {
 }
 
 impl Revision {
+    fn enabled(&self) -> Result<&str> {
+        self.selected
+            .as_ref()
+            .filter(|(_, p)| !p.is_empty())
+            .map(|(generation, _)| generation.as_str())
+            .ok_or_else(invalid)
+    }
+
     fn read(db: &Connection, owner: &str) -> Result<Self> {
         let selected = db
             .query_row(
@@ -459,6 +467,10 @@ impl Cache {
             (&self.owner, generation, profile),
         )?;
         let observed = Revision::replace(&tx, &self.owner)?;
+        tx.execute(
+            "UPDATE control SET pending='', failure='' WHERE owner=?1",
+            [&self.owner],
+        )?;
         tx.commit()?;
         self.observed = observed;
         Ok(())
@@ -502,6 +514,10 @@ impl Cache {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_selection(&tx, &self.owner, &self.observed)?;
         disable(&tx, &self.owner)?;
+        tx.execute(
+            "UPDATE control SET pending='', failure='' WHERE owner=?1",
+            [&self.owner],
+        )?;
         if clear {
             tx.execute("DELETE FROM spaces WHERE owner=?1", [&self.owner])?;
         }
@@ -509,6 +525,207 @@ impl Cache {
         tx.commit()?;
         self.observed = observed;
         Ok(())
+    }
+}
+
+/// The current library's vector payload, excluding SQLite overhead and indexes.
+#[derive(Default)]
+pub struct Usage {
+    /// Vectors in the selected generation, including obsolete revisions.
+    pub active: u64,
+    /// Encoded values stored for the selected generation.
+    pub active_bytes: u64,
+    /// Vectors in other, potentially resumable generations.
+    pub retained: u64,
+    /// Encoded values kept for other generations.
+    pub retained_bytes: u64,
+    /// A background sweep or update has yet to finish successfully.
+    pub pending: bool,
+    /// Last background error category, never the user's text or paths.
+    pub failure: String,
+}
+
+/// The exact keys reviewed for deletion. Inactive builds are outside the plan.
+#[derive(PartialEq, Eq)]
+pub struct Cleanup {
+    revision: Revision,
+    keys: Vec<(String, String)>,
+    bytes: u64,
+}
+
+impl Cleanup {
+    /// Number of obsolete rows, excluding inactive generations.
+    pub fn count(&self) -> usize {
+        self.keys.len()
+    }
+    /// Number of bytes taken up by obsolete vectors.
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+}
+
+/// Only the worker that last claimed an update can acknowledge it.
+pub struct Ticket(String);
+
+impl Cache {
+    /// Read a settings snapshot's footprint without creating a sidecar.
+    pub fn usage(library: &Path, revision: &Revision) -> Result<Usage> {
+        let path = path_for(library)?;
+        let owner = SqliteStore::retention_identity(library)?;
+        if local_entry(&path)?.is_none() {
+            if revision.owner != owner || revision.selected.is_some() || revision.serial.is_some() {
+                return Err(invalid());
+            }
+            return Ok(Usage::default());
+        }
+        let mut db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let tx = db.transaction()?;
+        require_selection(&tx, &owner, revision)?;
+        let mut usage = Usage::default();
+        let active = revision
+            .selected
+            .as_ref()
+            .filter(|(_, p)| !p.is_empty())
+            .map(|(generation, _)| generation);
+        {
+            let mut query = tx.prepare(
+                "SELECT generation, count(*), sum(length(data))
+                FROM vectors WHERE owner=?1 GROUP BY generation",
+            )?;
+            let mut rows = query.query([&owner])?;
+            while let Some(row) = rows.next()? {
+                let generation = row.get::<_, String>(0)?;
+                let n = row.get::<_, i64>(1)?.unsigned_abs();
+                let bytes = row.get::<_, i64>(2)?.unsigned_abs();
+                if Some(&generation) == active {
+                    usage.active = n;
+                    usage.active_bytes = bytes;
+                } else {
+                    usage.retained += n;
+                    usage.retained_bytes += bytes;
+                }
+            }
+        }
+        if revision.serial.is_some() {
+            (usage.pending, usage.failure) = tx.query_row(
+                "SELECT pending<>'',failure FROM control WHERE owner=?1",
+                [&owner],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        }
+        tx.commit()?;
+        Ok(usage)
+    }
+
+    /// Match a complete, freshly resolved set of active input keys. No other
+    /// generation can be selected by the caller or included in the result.
+    pub fn inspect(&mut self, current: &[(String, String)]) -> Result<Cleanup> {
+        let generation = self.observed.enabled()?;
+        let keep: HashSet<_> = current.iter().collect();
+        let tx = self.db.transaction()?;
+        require_selection(&tx, &self.owner, &self.observed)?;
+        let mut plan = Cleanup {
+            revision: self.observed.clone(),
+            keys: Vec::new(),
+            bytes: 0,
+        };
+        {
+            let mut query = tx.prepare(
+                "SELECT item,fingerprint,length(data) FROM vectors
+                    WHERE owner=?1 AND generation=?2 ORDER BY item,fingerprint",
+            )?;
+            let mut rows = query.query((&self.owner, generation))?;
+            while let Some(row) = rows.next()? {
+                let key = (row.get(0)?, row.get(1)?);
+                if !keep.contains(&key) {
+                    plan.keys.push(key);
+                    plan.bytes += row.get::<_, i64>(2)?.unsigned_abs();
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// Remove only the reviewed versions. Another window's changes invalidate
+    /// the receipt, and rows inserted since the preview are never swept up.
+    pub fn prune(&mut self, plan: &Cleanup) -> Result<()> {
+        if !self.matches(&plan.revision) {
+            return Err(invalid());
+        }
+        let generation = plan.revision.enabled()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_selection(&tx, &self.owner, &self.observed)?;
+        {
+            let mut delete = tx.prepare(
+                "DELETE FROM vectors WHERE owner=?1 AND generation=?2
+                     AND item=?3 AND fingerprint=?4",
+            )?;
+            for (key, stamp) in &plan.keys {
+                if delete.execute((&self.owner, generation, key, stamp))? != 1 {
+                    return Err(invalid());
+                }
+            }
+        }
+        let observed = Revision::replace(&tx, &self.owner)?;
+        tx.commit()?;
+        self.observed = observed;
+        Ok(())
+    }
+
+    /// Check one library's restart marker without scanning its vectors.
+    pub fn needs_update(&self) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare("SELECT 1 FROM control WHERE owner=?1 AND pending<>''")?
+            .exists([&self.owner])?)
+    }
+
+    /// Mark a background batch before its idle delay. A crash leaves a
+    /// restart marker; user metadata and model settings are not modified.
+    pub fn begin_update(&mut self) -> Result<Ticket> {
+        self.observed.enabled()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_selection(&tx, &self.owner, &self.observed)?;
+        let token = tx.query_row(
+            "INSERT INTO control(owner,revision,pending) VALUES(?1,hex(randomblob(16)),hex(randomblob(16)))
+             ON CONFLICT(owner) DO UPDATE SET pending=excluded.pending RETURNING pending",
+             [&self.owner], |row| row.get(0))?;
+        let observed = Revision::read(&tx, &self.owner)?;
+        tx.commit()?;
+        self.observed = observed;
+        Ok(Ticket(token))
+    }
+
+    /// Mark a successful batch complete, or keep its failure for the next
+    /// application start. Superseded workers cannot clear a newer marker.
+    pub fn end_update(&self, ticket: &Ticket, failure: Option<&str>) -> Result<()> {
+        self.db.execute(
+            "UPDATE control SET failure=?3, pending=CASE WHEN ?3='' THEN '' ELSE pending END
+             WHERE owner=?1 AND pending=?2",
+            (&self.owner, &ticket.0, failure.unwrap_or_default()),
+        )?;
+        Ok(())
+    }
+}
+
+impl SqliteStore {
+    /// Read live work ids in small, stable pages for idle reconciliation.
+    pub fn vector_page(&self, after: i64) -> Result<Vec<reference_domain::ReferenceId>> {
+        Ok(self
+            .db
+            .prepare(
+                "SELECT id FROM works WHERE id>?1 AND NOT EXISTS
+            (SELECT 1 FROM trash WHERE work_id=works.id) ORDER BY id LIMIT 64",
+            )?
+            .query_map([after], |row| {
+                Ok(reference_domain::ReferenceId(row.get(0)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
     }
 }
 

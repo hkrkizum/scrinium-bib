@@ -43,6 +43,7 @@ pub(super) struct Panel {
     loading: bool,
     unavailable: bool,
     preview: Option<Preview>,
+    cleanup: Option<Arc<semantic::Cleanup>>,
     confirm: bool,
     running: String,
 }
@@ -58,6 +59,7 @@ impl Default for Panel {
             loading: false,
             unavailable: false,
             preview: None,
+            cleanup: None,
             confirm: false,
             running: String::new(),
         }
@@ -71,10 +73,14 @@ enum Step {
     Disable,
     Clear,
     Discard,
+    Inspect,
+    Prune,
+    Retry,
 }
 
 enum Update {
     Preview(Box<Preview>),
+    Cleanup(semantic::Cleanup),
     Done(String, Result<Arc<semantic::Settings>, String>),
 }
 
@@ -192,6 +198,10 @@ impl Desk {
         let Some(shown) = panel.shown.clone() else {
             return self.fail(t("stale"), cx);
         };
+        let cleanup = panel.cleanup.clone();
+        if step == Step::Prune && cleanup.is_none() {
+            return self.fail(t("stale"), cx);
+        }
         let selection = panel.inputs(self, cx);
         let checked = panel
             .preview
@@ -210,6 +220,7 @@ impl Desk {
             if step == Step::Try {
                 p.preview = None;
             }
+            p.cleanup = None;
             p.running = t("busy").into();
             p.confirm = false;
         }
@@ -218,6 +229,25 @@ impl Desk {
             let _priority = semantic::jobs::foreground();
             let done = |message| Update::Done(message, read_settings(&path));
             let change = match step {
+                Step::Retry => {
+                    crate::ui::schedule_index(&path, semantic::jobs::Change::Reconcile(0));
+                    return Ok(done(t("index-queued").into()));
+                }
+                Step::Inspect | Step::Prune => {
+                    let ids = semantic::literal::resolve(&path, &query, None, false)
+                        .map_err(indexing::explain)?;
+                    let approved = if step == Step::Prune {
+                        cleanup.as_deref()
+                    } else {
+                        None
+                    };
+                    let plan = semantic::inspect(&path, &shown, &ids, &stop, approved)
+                        .map_err(indexing::explain)?;
+                    if step == Step::Inspect {
+                        return Ok(Update::Cleanup(plan));
+                    }
+                    return Ok(done(format!("{}  {}", t("index-pruned"), plan.count())));
+                }
                 Step::Disable => semantic::Change::Disable,
                 Step::Clear => semantic::Change::Clear,
                 Step::Discard => {
@@ -292,6 +322,7 @@ impl Desk {
                 match result {
                     Err(_) if interrupted => d.error = t("model-stopped").into(),
                     Err(e) => d.error = e,
+                    Ok(Update::Cleanup(plan)) => panel.cleanup = Some(Arc::new(plan)),
                     Ok(Update::Preview(p)) => panel.preview = Some(*p),
                     Ok(Update::Done(msg, current)) => {
                         panel.preview = None;
@@ -587,6 +618,65 @@ impl Panel {
                         .ghost(),
                     ),
             )
+            .when_some(self.shown.as_deref(), |panel, shown| {
+                let usage = &shown.usage;
+                let status = if !usage.pending {
+                    t("index-idle")
+                } else {
+                    match usage.failure.as_str() {
+                        "" => t("index-pending"),
+                        "model" => t("index-model-error"),
+                        "database" | "space" => t("index-storage-error"),
+                        _ => t("index-retry-error"),
+                    }
+                };
+                let mut details = v_flex().gap_1().child(muted(format!(
+                    "{}  {} ({:.2} MiB)  /  {}  {} ({:.2} MiB)",
+                    t("index-active"),
+                    usage.active,
+                    usage.active_bytes as f64 / 1048576.,
+                    t("index-retained"),
+                    usage.retained,
+                    usage.retained_bytes as f64 / 1048576.
+                )));
+                if shown.model.as_ref().is_some_and(|m| m.automatic) {
+                    details = details.child(muted(status));
+                }
+                let mut controls = h_flex().gap_2().flex_wrap();
+                if shown.model.is_some() {
+                    controls = controls.child(button(
+                        "inspect-index",
+                        t("index-check"),
+                        cx,
+                        |d, _, cx| {
+                            d.change_model(Step::Inspect, cx);
+                        },
+                    ));
+                }
+                if shown.model.as_ref().is_some_and(|m| m.automatic) {
+                    controls =
+                        controls.child(button("retry-index", t("index-retry"), cx, |d, _, cx| {
+                            d.change_model(Step::Retry, cx);
+                        }));
+                }
+                if let Some(plan) = &self.cleanup {
+                    details = details.child(muted(format!(
+                        "{}  {} ({:.2} MiB)",
+                        t("index-old"),
+                        plan.count(),
+                        plan.bytes() as f64 / 1048576.
+                    )));
+                    if plan.count() > 0 {
+                        controls = controls.child(
+                            button("prune-index", t("index-prune"), cx, |d, _, cx| {
+                                d.change_model(Step::Prune, cx);
+                            })
+                            .danger(),
+                        );
+                    }
+                }
+                panel.child(details.child(controls))
+            })
     }
 }
 #[cfg(test)]

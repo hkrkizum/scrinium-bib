@@ -31,13 +31,25 @@ fn selection(path: &Path) -> Result<(Option<String>, Option<Model>), String> {
 
 pub(crate) struct Settings {
     pub model: Option<Model>,
+    pub usage: reference_storage::vectors::Usage,
     revision: reference_storage::vectors::Revision,
 }
 
 pub(crate) fn settings(path: &Path) -> Result<Settings, Failure> {
     let (status, revision) = Cache::review(path)?;
     let model = parse(status)?.1;
-    Ok(Settings { model, revision })
+    let mut usage = Cache::usage(path, &revision)?;
+    if model.as_ref().is_some_and(|m| m.automatic)
+        && let Some(reason) = super::jobs::last_failure(path)
+    {
+        usage.pending = true;
+        usage.failure = reason.to_owned();
+    }
+    Ok(Settings {
+        model,
+        revision,
+        usage,
+    })
 }
 
 fn parse(status: Status) -> Result<(Option<String>, Option<Model>), String> {
@@ -133,6 +145,40 @@ pub(crate) fn change(path: &Path, shown: &Settings, change: Change) -> Result<()
         }
     }
     Ok(())
+}
+
+// No worker or model files needed. Check all sources even when automatic
+// PDF indexing is off, as explicit searches and recommendations may use them.
+// On confirmation rescan the inputs and compare the exact set, not its size.
+pub(crate) fn inspect(
+    path: &Path,
+    shown: &Settings,
+    ids: &[ReferenceId],
+    stop: &AtomicBool,
+    approved: Option<&super::Cleanup>,
+) -> Result<super::Cleanup, Failure> {
+    let model = shown.model.as_ref().ok_or(Failure::NoModel)?;
+    let mut cache = Cache::open(path)?;
+    if !cache.matches(&shown.revision) {
+        return Err(Failure::Stale);
+    }
+    let mut live = Vec::new();
+    batches(path, model, ids, true, stop, |items| {
+        live.extend(fingerprints(&items, false));
+        live.extend(fingerprints(&items, true));
+        Ok(())
+    })?;
+    let plan = cache.inspect(&live)?;
+    if stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
+    if let Some(previous) = approved {
+        if previous != &plan {
+            return Err(Failure::Stale);
+        }
+        cache.prune(&plan)?;
+    }
+    Ok(plan)
 }
 
 pub(super) fn batches(

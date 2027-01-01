@@ -421,3 +421,16 @@ model-auto-help	When enabled, index new, edited and imported papers in the backg
 model-reload	Reload settings
 replace-count	Evidence entries to remove
 replace-confirm	Remove evidence and save
+index-active	Selected generation
+index-retained	Other generations including paused builds
+index-idle	No automatic updates pending.
+index-pending	References saved. Index update queued or running.
+index-model-error	Index update paused. Check the model files and inference environment.
+index-storage-error	Index update paused. Check free space and write permissions.
+index-retry-error	Index update paused. Reload settings and retry.
+index-check	Check obsolete vectors
+index-retry	Retry automatic updates
+index-queued	Index update queued. Reload settings to check progress.
+index-old	Obsolete vectors eligible for cleanup
+index-prune	Delete reviewed versions only
+index-pruned	Obsolete vectors removed

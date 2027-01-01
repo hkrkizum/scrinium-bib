@@ -421,3 +421,16 @@ model-auto-help	有効にすると，登録・編集・取込後にバックグ�
 model-reload	設定を再読込
 replace-count	削除する根拠の件数
 replace-confirm	根拠を外して保存
+index-active	使用中の世代
+index-retained	その他の世代（中断・再開用を含む）
+index-idle	自動更新の保留はありません。
+index-pending	文献は保存済みです。索引を更新中または待機中です。
+index-model-error	索引の更新を保留しました。モデルファイルと推論環境を確認してください。
+index-storage-error	索引の更新を保留しました。空き容量と書き込み権限を確認してください。
+index-retry-error	索引の更新を保留しました。設定を再読込してから再試行してください。
+index-check	旧版の容量を確認
+index-retry	自動更新を再試行
+index-queued	自動更新を予約しました。設定を再読込すると最新の状況を確認できます。
+index-old	整理できる旧版のベクトル
+index-prune	確認した旧版だけを削除
+index-pruned	削除した旧版のベクトル数

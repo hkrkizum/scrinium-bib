@@ -86,6 +86,10 @@ impl Editor {
 impl LibraryView {
     pub(super) fn on_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.opened = true;
+        super::schedule_index(
+            &self.database,
+            crate::services::semantic::jobs::Change::Resume,
+        );
         self.load_projects(cx);
         let migrated = config::migrate(&self.database);
         if config::remember(&self.database).is_err() || migrated.is_err() {

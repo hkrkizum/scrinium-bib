@@ -944,3 +944,39 @@ fn rten_real_graph_is_single_input_and_repeatable_when_requested() -> Test {
     super::engine::check_vectors(vectors, 1, 384)?;
     Ok(())
 }
+
+#[test]
+fn cleanup_is_bound_to_the_exact_preview_and_preserves_search_and_similarity() -> Test {
+    use reference_storage::{SqliteStore, vectors::Cache};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let ids = seed(&path)?;
+    let model = Model::preset(0, dir.path())?;
+    let generation = model.generation()?;
+    let mut cache = Cache::open(&path)?;
+    cache.activate(&generation, &serde_json::to_string(&model)?, &[])?;
+    let current = SqliteStore::read_selection(&path, &ids)?;
+    let stamp = digest(super::brief(&current[0]).as_bytes());
+    let key = format!("paper:{}", ids[0].0);
+    let search = format!("search:{key}");
+    let similar = format!("similar:{key}");
+    cache.put(&generation, &search, "older", &[1.])?;
+    cache.put(&generation, &search, &stamp, &[1.])?;
+    cache.put(&generation, &similar, &stamp, &[1.])?;
+    let shown = super::settings(&path)?;
+    let stop = AtomicBool::new(false);
+    let preview = super::inspect(&path, &shown, &ids, &stop, None)?;
+    assert_eq!(preview.count(), 1);
+    cache.put(&generation, &search, "other", &[1.])?;
+    assert!(matches!(
+        super::inspect(&path, &shown, &ids, &stop, Some(&preview)),
+        Err(super::Failure::Stale)
+    ));
+    let preview = super::inspect(&path, &shown, &ids, &stop, None)?;
+    assert_eq!(preview.count(), 2);
+    super::inspect(&path, &shown, &ids, &stop, Some(&preview))?;
+    assert_eq!(super::settings(&path)?.usage.active, 2);
+    assert_eq!(cache.get(&generation, &search, &stamp, 1)?, Some(vec![1.]));
+    assert_eq!(cache.get(&generation, &similar, &stamp, 1)?, Some(vec![1.]));
+    Ok(())
+}
