@@ -18,6 +18,12 @@ Scrinium Bib の検索が遅いときや，画面を閉じてもメモリが戻�
 
 画面の計測にはキー入力と表示確認の時間も入ります。中央値は典型的な待ち時間を，p95 は遅い側の応答を示します。30 件未満の p95 は参考値です。
 
+## 準備に時間がかかったとき
+
+Summary の **Dependency cache** で Nix と Cargo の復元状況と所要時間を確認します。Nix の `Hit` はデータを復元した場合です。Cargo の `Exact hit` は完全一致，`Exact miss` は完全一致なしを示します。後者でも `Compiled dependencies restored` とあれば，復元処理の前になかったコンパイル済みファイルが現れています。セットアップのログで `Restored from cache key` または `No cache found` を確認してください。時間にはシェルの準備や依存情報の取得も含まれます。
+
+**Performance builds** は GUI，release の CLI，整形例，テスト用バイナリについて，今回必要なビルドの所要時間を個別に表示します。測定ケースの時間とは別です。Performance は [Build の依存キャッシュ](development-ja.md#キャッシュの再利用)を読み取るだけです。合成データ，索引，測定結果を再利用しません。
+
 ## メモリの増加を切り分ける
 
 1. 画面を閉じた後に残った購読や専用ワーカーがないか確認します。推論器には再利用のための待機時間があります。
@@ -36,9 +42,9 @@ Scrinium Bib の検索が遅いときや，画面を閉じてもメモリが戻�
 | `mise run perf:manuscripts` | 1 つのアプリで 5 つの DOCX の比較画面を同時に開き，内容，終了後のメモリと購読を確認 |
 | `mise run perf:weekly` | 障害復旧，高負荷，割当て，120 分試験を実行 |
 
-通常の結果は `target/performance/latest.json` が指すディレクトリの `summary.json` にあります。`perf:manuscripts` は独立した追加試験で，標準出力に JSON を表示します。表示中の使用量と，すべて閉じて 1 秒後と 5 秒後を区別します。これは単独の比較画面を反復する M01 と別の条件です。
+結果は `target/performance/latest.json` が指すディレクトリの `summary.json` にあります。`perf:manuscripts` の結果は標準出力の JSON で確認してください。表示中の使用量と，すべて閉じて 1 秒後と 5 秒後の値を記録します。単独の比較画面を反復する M01 とは条件が異なります。
 
-通常の推論制御試験は固定した入力を使います。[学習済みモデル](installation-ja.md#学習済みモデルのダウンロード)を使う場合は，`SCRINIUM_TEST_RTEN` に `model.onnx` と `tokenizer.json` のある検証用フォルダー，`SCRINIUM_RTEN_CANDIDATE` に信頼できる実行ファイルの絶対パスを指定し，`mise run library:verify-model` を実行します。この試験は起動と推論の疎通を確認します。検索精度を比較するには共通の評価用文献が必要です。
+通常の推論制御試験は固定した入力を使います。[学習済みモデル](installation-ja.md#学習済みモデルのダウンロード)を使う場合は，`SCRINIUM_TEST_RTEN` に `model.onnx` と `tokenizer.json` のある検証用フォルダー，`SCRINIUM_RTEN_CANDIDATE` に信頼できる実行ファイルの絶対パスを指定し，`mise run library:verify-model` を実行してください。確認できるのはモデルの起動と推論の動作です。検索精度を比較するには共通の評価用文献が必要です。
 
 ### 編集と取込のどちらで増えているかを調べる
 

@@ -117,7 +117,9 @@ mise run library:e2e
 
 [環境の準備](../.github/actions/setup/action.yml)では，Nix の開発環境をデスクトップ用と配布用に分けます。配布用は Linux 版と Windows 版で共有し，Linux のジョブが保存します。Rust の依存関係は本体の検査，比較ツールを含む検査，画面を含む検査，Linux 配布，Windows 配布の 5 種類に分けます。Nix の設定や Rust のバージョンが変わると保存先のキーも変わります。
 
-保存するのは `main` の更新時とブランチの手動実行時です。PR とリリースタグでは読み出しだけを行います。GitHub は[参照できるキャッシュをブランチごとに制限](https://docs.github.com/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)します。作業ブランチで保存したキャッシュを `main` から参照することはできません。キャッシュがない場合も通常どおりビルドします。
+[Build](../.github/workflows/build.yml) の `desktop`・`full` と [Performance](../.github/workflows/performance.yml) は `desktop` の依存を共有します。[共通設定](../tests/ci_cache.py)がキャッシュを検索する前に `CARGO_BUILD_JOBS=2`，`CARGO_INCREMENTAL=0`，`CARGO_TERM_COLOR=always` を設定します。配布用の `cross` は 4 並列のままです。Cargo の色設定だけでも復元キーが変わります。片方のワークフローだけにビルド用の環境変数を追加するときは，キーに含まれるかを確認してください。
+
+Build が保存するのは `main` の更新時とブランチの手動実行時です。PR とリリースタグでは読み出しだけを行います。GitHub は[参照できるキャッシュをブランチごとに制限](https://docs.github.com/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)します。作業ブランチで保存したキャッシュを `main` から参照することはできません。キャッシュがない場合も通常どおりビルドします。
 
 ### コミット前の検査
 
