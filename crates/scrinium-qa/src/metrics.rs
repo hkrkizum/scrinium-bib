@@ -29,7 +29,8 @@ fn median(values: &[f64]) -> Result<f64> {
     }
 }
 
-pub(crate) fn distribution(samples: &Value) -> Result<Value> {
+/// Report the median and nearest-rank upper percentile for nonnegative samples.
+pub fn distribution(samples: &Value) -> Result<Value> {
     let mut values = numbers(samples)?;
     let center = median(&values)?;
     values.sort_by(f64::total_cmp);
@@ -62,7 +63,8 @@ pub(crate) fn comparison(observed: f64, conditions: &Value, base: &Value) -> Res
     Ok(result)
 }
 
-pub(crate) fn retention(samples: &Value, children: &Value) -> Result<Value> {
+/// Evaluate the observed application memory and remaining child process counts after close.
+pub fn retention(samples: &Value, children: &Value) -> Result<Value> {
     let retained = children.as_array().is_some_and(|children| {
         children
             .iter()
