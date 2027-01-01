@@ -157,6 +157,8 @@ def xdo(*args):
 
 
 class Desktop:
+    wait_timeout = 25
+
     def __init__(self, binary):
         self.binary = binary
         self.db = Path.home() / "library.sqlite3"
@@ -164,7 +166,7 @@ class Desktop:
         self.app = None
 
     def wait(self, description, condition):
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + self.wait_timeout
         while time.monotonic() < deadline:
             if self.app and self.app.poll() is not None:
                 raise AssertionError(f"App exited while waiting for {description}")
