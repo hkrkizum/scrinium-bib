@@ -306,7 +306,7 @@ fn verified_archive_is_not_proof_of_current_pdf_coverage() -> TestResult {
             .map(|v| v.result),
         Some(Integrity::Verified)
     );
-    let error = crate::services::worker::Failure::from(StorageError::AttachmentHashMismatch);
+    let error = crate::services::worker::storage_failure(StorageError::AttachmentHashMismatch);
     assert_eq!(error.message("failed"), "recovery36-edited-pdf");
     Ok(())
 }

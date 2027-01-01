@@ -4,32 +4,32 @@ use std::path::PathBuf;
 
 /// Shared by all library and child windows in the application.
 #[derive(Default)]
-pub(crate) struct Copies(u64);
+pub struct Copies(u64);
 
 /// Identity of the copy action independently of database requests.
 #[derive(Clone, Copy)]
-pub(crate) struct Ticket(u64);
+pub struct Ticket(u64);
 
 impl Copies {
     /// A synchronous writer supersedes pending work without requesting a reply.
-    pub(crate) fn invalidate(&mut self) {
+    pub fn invalidate(&mut self) {
         self.0 = self.0.wrapping_add(1);
     }
 
     /// Begin a deferred copy and retain its identity until completion.
-    pub(crate) fn start(&mut self) -> Ticket {
+    pub fn start(&mut self) -> Ticket {
         self.invalidate();
         Ticket(self.0)
     }
 
     /// A newer copy action takes precedence regardless of completion order.
-    pub(crate) fn current(&self, ticket: Ticket) -> bool {
+    pub fn current(&self, ticket: Ticket) -> bool {
         self.0 == ticket.0
     }
 }
 
 /// Carry the original selection and formatting through the worker.
-pub(crate) struct KeyCopy {
+pub struct KeyCopy {
     pub generation: u64,
     pub ids: Vec<ReferenceId>,
     /// Only needed for a context menu targeting an unselected row.
@@ -41,7 +41,7 @@ pub(crate) struct KeyCopy {
 
 impl KeyCopy {
     /// Require the original query and selection in citation order.
-    pub(crate) fn matches(&self, copies: &Copies, generation: u64, ids: &[ReferenceId]) -> bool {
+    pub fn matches(&self, copies: &Copies, generation: u64, ids: &[ReferenceId]) -> bool {
         self.generation == generation
             && copies.current(self.ticket)
             && self.selection.as_deref().unwrap_or(&self.ids) == ids
@@ -49,7 +49,7 @@ impl KeyCopy {
 }
 
 /// Only these fields are needed to commit a citation to a project.
-pub(crate) struct PublishRequest {
+pub struct PublishRequest {
     pub db: PathBuf,
     pub target: String,
     pub ids: Vec<ReferenceId>,
@@ -58,7 +58,7 @@ pub(crate) struct PublishRequest {
 
 /// A context menu can target a different work from the current selection.
 /// Retain the selection for the UI to check when the worker replies.
-pub(crate) struct ProjectCopy {
+pub struct ProjectCopy {
     pub publication: PublishRequest,
     pub selection: Vec<ReferenceId>,
     pub generation: u64,
@@ -67,7 +67,7 @@ pub(crate) struct ProjectCopy {
 
 impl ProjectCopy {
     /// Stale results may update the catalog but must never replace the clipboard.
-    pub(crate) fn current(
+    pub fn current(
         &self,
         copies: &Copies,
         generation: u64,

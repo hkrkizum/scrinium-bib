@@ -80,11 +80,13 @@ pub(crate) fn cached() -> Result<Option<Repository>> {
 }
 
 pub(crate) fn refresh() -> Result<Repository> {
-    let bytes = get(&client()?, INDEX_URL, MAX_INDEX_BYTES)?;
-    store(
-        &crate::config::config_dir().join("style-repository.json"),
-        &bytes,
-    )
+    let client=client()?;
+    refresh_with(&crate::config::config_dir().join("style-repository.json"),|url,limit|get(&client,url,limit))
+}
+
+/// Validate the downloaded catalog before replacing a local cache.
+pub(crate) fn refresh_with(path:&Path,fetch:impl FnOnce(&str,usize)->Result<Vec<u8>>)->Result<Repository>{
+    store(path,&fetch(INDEX_URL,MAX_INDEX_BYTES)?)
 }
 
 pub(crate) fn stage(
@@ -94,11 +96,17 @@ pub(crate) fn stage(
 ) -> Result<ImportPlan> {
     let client = client()?;
     let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    stage_with(repository,catalog,ids,||std::time::Instant::now()>deadline,|url,limit|get(&client,url,limit))
+}
+
+/// Prepare a bounded import with an injected transport and deadline.
+pub(crate) fn stage_with(repository:&Repository,catalog:&Catalog,ids:&[String],
+    expired:impl Fn()->bool,fetch:impl Fn(&str,usize)->Result<Vec<u8>>)->Result<ImportPlan>{
     let plan = repository.stage(catalog, ids, |url| {
-        if std::time::Instant::now() > deadline {
+        if expired() {
             return Err(invalid());
         }
-        String::from_utf8(get(&client, url, MAX_STYLE_BYTES)?).map_err(|_| invalid())
+        String::from_utf8(fetch(url, MAX_STYLE_BYTES)?).map_err(|_| invalid())
     })?;
     super::trial(&plan)?;
     Ok(plan)
@@ -107,6 +115,16 @@ pub(crate) fn stage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_refresh_preserves_the_cache()->Result<()>{
+        let root=tempfile::tempdir()?;
+        let path=root.path().join("cache");
+        fs::write(&path,b"old")?;
+        assert!(refresh_with(&path,|url,limit|{assert_eq!((url,limit),(INDEX_URL,MAX_INDEX_BYTES));Ok(vec![0])}).is_err());
+        assert_eq!(fs::read(path)?,b"old");
+        Ok(())
+    }
 
     #[test]
     fn explicit_live_repository_check() -> Result<()> {

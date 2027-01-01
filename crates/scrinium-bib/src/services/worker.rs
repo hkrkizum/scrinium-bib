@@ -3,162 +3,28 @@ mod queue;
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 
-use crate::contracts::{KeyCopy, ProjectCopy, PublishRequest};
-pub(crate) use crate::contracts::{Query, Scope, SearchField};
-use reference_application::{
-    EditError, LabelError, Library, ListChunk, ListIndex, ListScope, RegistrationError, TrashEntry,
-    TrashError,
-};
-use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
+use crate::contracts::PublishRequest;
+pub(crate) use crate::contracts::{Query,Scope,SearchField};
+pub(crate) use reference_services::catalog::{Command,Event,Failure};
+use reference_application::Library;
 use reference_storage::{SqliteStore, StorageError};
-
 #[cfg(test)]
-use reference_application::{BrowsePage, PdfFilter, SearchFilter, SearchSort};
+use reference_application::{PdfFilter,SearchFilter,SearchSort};
+#[cfg(test)]
+use reference_domain::{Bibliography, LabelKind, Reference, ReferenceId};
+#[cfg(test)]
+use crate::contracts::{KeyCopy,ProjectCopy};
 
-/// Owned inputs that can leave the UI thread.
-pub(crate) enum Command {
-    Register {
-        key: String,
-        work: Bibliography,
-        key_template: String,
-    },
-    Edit {
-        original: Box<Reference>,
-        label: String,
-        work: Bibliography,
-    },
-    CreateLabel {
-        kind: LabelKind,
-        name: String,
-    },
-    RenameLabel {
-        original: Label,
-        name: String,
-    },
-    SetMembership {
-        label: LabelId,
-        ids: Vec<ReferenceId>,
-        assigned: bool,
-    },
-    MoveToTrash(Vec<ReferenceId>),
-    Restore(Vec<TrashEntry>),
-    DeletePermanently(Vec<TrashEntry>),
-    Index(Query),
-    Rows {
-        generation: u64,
-        start: usize,
-        ids: Vec<ReferenceId>,
-        trash: bool,
-    },
-    Detail {
-        generation: u64,
-        id: ReferenceId,
-    },
-    Keys(KeyCopy),
-    Publish(ProjectCopy),
-    #[cfg(test)]
-    Search(Query),
-}
-
-/// Only error categories cross the worker boundary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Failure {
-    DuplicateKey,
-    InvalidKey,
-    InvalidTitle,
-    InvalidName,
-    DuplicateName,
-    NotFound,
-    Conflict,
-    Busy,
-    Backup,
-    EditedPdf,
-    Storage,
-}
-
-impl Failure {
-    /// Distinguish SQLite lock contention from other storage failures.
-    pub(crate) fn message(self, fallback: &'static str) -> &'static str {
-        match self {
-            Self::Busy => "database-busy",
-            Self::Backup => "backup-failed",
-            Self::EditedPdf => "recovery36-edited-pdf",
-            _ => fallback,
-        }
-    }
-}
-
-impl From<StorageError> for Failure {
-    fn from(error: StorageError) -> Self {
+/// Map adapter-specific failures before delivering them to clients.
+pub(crate) fn storage_failure(error:StorageError)->Failure {
         if matches!(error, StorageError::AttachmentHashMismatch) {
-            Self::EditedPdf
+            Failure::EditedPdf
         } else if error.is_busy() {
-            Self::Busy
+            Failure::Busy
         } else {
-            Self::Storage
+            Failure::Storage
         }
     }
-}
-
-impl From<LabelError<StorageError>> for Failure {
-    fn from(error: LabelError<StorageError>) -> Self {
-        match error {
-            LabelError::InvalidName => Self::InvalidName,
-            LabelError::DuplicateName => Self::DuplicateName,
-            LabelError::NotFound => Self::NotFound,
-            LabelError::Conflict => Self::Conflict,
-            LabelError::Storage(error) => error.into(),
-        }
-    }
-}
-
-impl From<TrashError<StorageError>> for Failure {
-    fn from(error: TrashError<StorageError>) -> Self {
-        match error {
-            TrashError::Conflict => Self::Conflict,
-            TrashError::Storage(error) => error.into(),
-        }
-    }
-}
-
-/// Search failures carry the request generation so stale errors can be discarded.
-pub(crate) enum Event<Publication = ()> {
-    Registered(Result<ReferenceId, Failure>),
-    Edited(Result<ReferenceId, Failure>),
-    LabelSaved(Result<Label, Failure>),
-    MembershipSet(Result<(), Failure>),
-    TrashChanged(Result<(), Failure>),
-    Cleanup(Result<usize, Failure>),
-    Index {
-        generation: u64,
-        result: Result<ListIndex, Failure>,
-    },
-    Rows {
-        generation: u64,
-        start: usize,
-        result: Result<ListChunk, Failure>,
-    },
-    Detail {
-        generation: u64,
-        id: ReferenceId,
-        result: Result<Option<Box<Reference>>, Failure>,
-    },
-    Keys {
-        request: KeyCopy,
-        result: Result<Vec<String>, Failure>,
-    },
-    Published {
-        request: ProjectCopy,
-        result: Result<Publication, &'static str>,
-    },
-    #[cfg(test)]
-    Searched {
-        generation: u64,
-        result: Result<BrowsePage, Failure>,
-    },
-    OpenFailed(Failure),
-}
-
 /// Sole sender for the database thread. Dropping it closes the request queue.
 pub(crate) struct Worker {
     commands: queue::Sender,
@@ -168,11 +34,26 @@ pub(crate) struct Worker {
 fn report_cleanup<P>(events: &async_channel::Sender<Event<P>>, count: Result<usize, StorageError>) {
     if !matches!(count, Ok(0)) {
         // A closed window cannot receive warnings. Its accepted writes still drain.
-        let _ = events.try_send(Event::Cleanup(count.map_err(Failure::from)));
+        let _ = events.try_send(Event::Cleanup(count.map_err(storage_failure)));
     }
 }
 
 impl Worker {
+    /// Start a local catalog with project publication and backup policy installed.
+    pub(crate) fn local(path: PathBuf)->std::io::Result<(Self,async_channel::Receiver<Event<super::publishing::projects::Published>>)>{
+        use crate::{config,services::backups};
+        Worker::start(path, crate::services::publishing::publish, |db| {
+            if config::app()
+                .map_err(|_| Failure::Backup)?
+                .backup
+                .before_bulk_delete
+            {
+                backups::before_change(db).map_err(|_| Failure::Backup)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Execute writes together with injected publication and backup operations
     /// on a single thread, preserving the order in which the UI submitted them.
     pub(crate) fn start<P: Send + 'static>(
@@ -201,7 +82,7 @@ impl Worker {
                     Err(error) => {
                         drop(requests);
                         // The window may already have closed while opening the file.
-                        let _ = events.try_send(Event::OpenFailed(error.into()));
+                        let _ = events.try_send(Event::OpenFailed(storage_failure(error)));
                         return;
                     }
                 };
@@ -267,126 +148,7 @@ fn execute<P>(
     publish: impl FnOnce(&PublishRequest) -> Result<P, &'static str>,
     before_delete: impl FnOnce() -> Result<(), Failure>,
 ) -> Event<P> {
-    // Snapshot on the worker, after older queued writes and before a purge
-    // or a bulk move. A failed preflight must not apply the command.
-    if (matches!(&command, Command::DeletePermanently(_))
-        || matches!(&command, Command::MoveToTrash(ids) if ids.len() > 1))
-        && let Err(error) = before_delete()
-    {
-        return Event::TrashChanged(Err(error));
-    }
-    match command {
-        Command::Register {
-            key,
-            work,
-            key_template,
-        } => Event::Registered(
-            reference_application::naming::register_labeled(library, &key, &work, &key_template)
-                .map_err(|error| match error {
-                    RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
-                    RegistrationError::InvalidCitationKey => Failure::InvalidKey,
-                    RegistrationError::InvalidTitle => Failure::InvalidTitle,
-                    RegistrationError::Storage(error) => error.into(),
-                }),
-        ),
-        Command::Edit {
-            original,
-            work,
-            label,
-        } => Event::Edited(
-            library
-                .edit_labeled(&original, &work, &label)
-                .map(|()| original.id)
-                .map_err(|error| match error {
-                    EditError::NotFound => Failure::NotFound,
-                    EditError::Conflict => Failure::Conflict,
-                    EditError::InvalidTitle => Failure::InvalidTitle,
-                    EditError::Storage(error) => error.into(),
-                }),
-        ),
-        Command::CreateLabel { kind, name } => {
-            Event::LabelSaved(library.create_label(kind, &name).map_err(Failure::from))
-        }
-        Command::RenameLabel { original, name } => Event::LabelSaved(
-            library
-                .rename_label(&original, &name)
-                .map_err(Failure::from),
-        ),
-        Command::SetMembership {
-            label,
-            ids,
-            assigned,
-        } => Event::MembershipSet(
-            library
-                .set_membership(label, &ids, assigned)
-                .map_err(Failure::from),
-        ),
-        Command::MoveToTrash(ids) => {
-            Event::TrashChanged(library.move_to_trash(&ids).map_err(Failure::from))
-        }
-        Command::Restore(entries) => {
-            Event::TrashChanged(library.restore(&entries).map_err(Failure::from))
-        }
-        Command::DeletePermanently(entries) => Event::TrashChanged(
-            library
-                .delete_permanently(&entries)
-                .map(|_| ())
-                .map_err(Failure::from),
-        ),
-        Command::Index(query) => {
-            let scope = match query.scope {
-                Scope::All => ListScope::Active(None),
-                Scope::Label(id) => ListScope::Active(Some(id)),
-                Scope::Trash => ListScope::Trash,
-            };
-            Event::Index {
-                generation: query.generation,
-                result: library
-                    .filtered_list_index(query.request(), scope, query.pdf)
-                    .map_err(Failure::from),
-            }
-        }
-        Command::Rows {
-            generation,
-            start,
-            ids,
-            trash,
-        } => Event::Rows {
-            generation,
-            start,
-            result: library.versioned_rows(&ids, trash).map_err(Failure::from),
-        },
-        Command::Detail { generation, id } => Event::Detail {
-            generation,
-            id,
-            result: library
-                .detail(id)
-                .map(|item| item.map(Box::new))
-                .map_err(Failure::from),
-        },
-        Command::Publish(request) => Event::Published {
-            result: publish(&request.publication),
-            request,
-        },
-        Command::Keys(request) => Event::Keys {
-            result: library.list_keys(&request.ids).map_err(Failure::from),
-            request,
-        },
-        #[cfg(test)]
-        Command::Search(query) => {
-            let request = query.request();
-            let result = match query.scope {
-                Scope::All => library.browse(request, None),
-                Scope::Label(id) => library.browse(request, Some(id)),
-                Scope::Trash => library.browse_trash(request),
-            }
-            .map_err(Failure::from);
-            Event::Searched {
-                generation: query.generation,
-                result,
-            }
-        }
-    }
+    reference_services::catalog::execute(library,command,publish,before_delete,storage_failure)
 }
 
 #[cfg(test)]
@@ -630,7 +392,7 @@ mod tests {
     #[test]
     fn validation_failures_are_never_reported_as_lock_contention() {
         let error = reference_storage::StorageError::InvalidField("query");
-        assert_eq!(Failure::from(error), Failure::Storage);
+        assert_eq!(storage_failure(error), Failure::Storage);
         assert_eq!(Failure::Busy.message("action-failed"), "database-busy");
         assert_eq!(Failure::Storage.message("action-failed"), "action-failed");
     }

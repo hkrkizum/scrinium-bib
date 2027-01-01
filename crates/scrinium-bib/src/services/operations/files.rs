@@ -2,6 +2,7 @@
 pub(crate) mod plan;
 use crate::i18n::{cleanup_warning, file_text as text};
 use reference_domain::ReferenceId;
+use reference_services::attachments;
 use reference_domain::attachment::AttachmentHealth as Health;
 pub(crate) use reference_domain::attachment::{
     Attachment, AttachmentMatch as Match, AttachmentMode, AttachmentReview, AttachmentRole,
@@ -21,8 +22,7 @@ pub(crate) fn pdf_target(file: &Attachment, system: bool) -> (PathBuf, bool) {
 /// Resolve a row shortcut off the UI thread using the normal attachment checks.
 pub(crate) fn row_pdf(db: &Path, id: ReferenceId) -> Option<(PathBuf, bool)> {
     // Fall back to the manager on lookup failure. It reports the precise load error.
-    let items = SqliteStore::preview_attachments(db, id).ok()?;
-    Some(pdf_target(preferred_pdf(&items)?, false))
+    attachments::row_pdf(id, |id| SqliteStore::preview_attachments(db,id), ||crate::config::app().is_ok_and(|a|a.external_viewer)).ok().flatten()
 }
 
 /// The caller may inspect a proposal or send it back, never edit its evidence.
@@ -182,15 +182,9 @@ pub(crate) fn run_configured(
     let mut message = match action {
         Action::AttachPdf(path) => {
             // The full manager may have changed the work since the picker opened.
-            let mut items = store.attachments(id)?;
-            let role = default_role(&items);
-            items.push(store.attach_named(
-                id,
-                path,
-                role,
-                preferred_mode(settings),
-                &settings.pdf_template,
-            )?);
+            let items = attachments::attach_pdf(store.attachments(id)?, |role|store.attach_named(
+                id,path,role,preferred_mode(settings),&settings.pdf_template,
+            ))?;
             return Ok(Outcome {
                 changed: true,
                 items: Some(items),
@@ -199,22 +193,9 @@ pub(crate) fn run_configured(
         }
         Action::Add(paths, role, mode) => {
             let total = paths.len();
-            let mut saved = 0;
-            let mut busy = false;
-            for path in paths {
-                match store.attach_named(id, path, role, mode, &settings.pdf_template) {
-                    Ok(_) => saved += 1,
-                    Err(error) if error.is_busy() => {
-                        // Avoid another SQLite timeout for every remaining file.
-                        busy = true;
-                        break;
-                    }
-                    // Report invalid or unreadable files in the batch counts.
-                    Err(_) => {}
-                }
-            }
-            changed = saved > 0;
-            added_message(saved, total, busy)
+            let progress=attachments::add_many(paths,||false,|path|store.attach_named(id,path,role,mode,&settings.pdf_template),StorageError::is_busy);
+            changed = progress.saved>0;
+            added_message(progress.saved,total,progress.busy)
         }
         Action::Relink(file, _) | Action::Refresh(file) | Action::Remove(file)
             if file.work_id != id =>

@@ -85,19 +85,11 @@ pub(crate) fn restore(
     review: &BackupReview,
 ) -> Result<BackupReport, StorageError> {
     let prefs = config::app()?.backup;
-    if !configured(&prefs) {
-        return SqliteStore::restore_reviewed(source, target, options, review);
-    }
-    let log = history(db)?;
-    log.automatic(
-        &SqliteStore::open_existing(db)?,
-        &prefs,
-        Trigger::Restore,
-        now(),
-    )?;
-    // Keep the cross-process lock until the selected snapshot is no longer
-    // needed. A concurrent event must not prune our source during recovery.
-    SqliteStore::restore_reviewed(source, target, options, review)
+    reference_services::protection::protect(configured(&prefs), ||{
+        let log=history(db)?;
+        log.automatic(&SqliteStore::open_existing(db)?,&prefs,Trigger::Restore,now())?;
+        Ok(log)
+    }, ||SqliteStore::restore_reviewed(source, target, options, review))
 }
 
 pub(crate) fn record_full(

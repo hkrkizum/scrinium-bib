@@ -4,7 +4,7 @@ use reference_domain::LabelId;
 
 /// Choose one source for a page of matching works.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Scope {
+pub enum Scope {
     All,
     Label(LabelId),
     Trash,
@@ -13,7 +13,7 @@ pub(crate) enum Scope {
 /// Field selected in the library search bar.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum SearchField {
+pub enum SearchField {
     Advanced,
     Title,
     Author,
@@ -28,7 +28,7 @@ pub(crate) enum SearchField {
 
 /// Owned equivalent of a search request for crossing the thread boundary.
 #[derive(Clone)]
-pub(crate) struct Query {
+pub struct Query {
     pub field: SearchField,
     pub term: String,
     pub scope: Scope,
@@ -41,12 +41,12 @@ pub(crate) struct Query {
 
 impl Query {
     /// Trash actions depend only on the selected scope, never on search text.
-    pub(crate) fn in_trash(&self) -> bool {
+    pub fn in_trash(&self) -> bool {
         self.scope == Scope::Trash
     }
 
     /// Clearing the text filter keeps the selected scope.
-    pub(crate) fn request(&self) -> SearchRequest<'_> {
+    pub fn request(&self) -> SearchRequest<'_> {
         SearchRequest {
             filter: match (self.field, self.term.as_str()) {
                 (_, "") => SearchFilter::TitleContains(""),

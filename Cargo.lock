@@ -616,6 +616,7 @@ version = "0.13.1"
 dependencies = [
  "reference-application",
  "reference-domain",
+ "reference-services",
  "reference-storage",
  "tempfile",
 ]
@@ -631,8 +632,16 @@ dependencies = [
  "reference-application",
  "reference-domain",
  "roxmltree",
- "thiserror",
  "unicode-normalization",
+]
+
+[[package]]
+name = "reference-services"
+version = "0.13.1"
+dependencies = [
+ "reference-application",
+ "reference-domain",
+ "serde",
 ]
 
 [[package]]

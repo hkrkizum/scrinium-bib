@@ -1,8 +1,3 @@
-//! Data shared across UI, settings and worker boundaries.
-//! Keep these contracts independent of GPUI, the database and publication services.
-mod clipboard;
+//! Shared contracts for all desktop adapters.
 pub(crate) mod research;
-mod search;
-
-pub(crate) use self::clipboard::{Copies, KeyCopy, ProjectCopy, PublishRequest};
-pub(crate) use self::search::{Query, Scope, SearchField};
+pub(crate) use reference_services::contracts::*;

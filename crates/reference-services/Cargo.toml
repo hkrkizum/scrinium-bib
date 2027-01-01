@@ -1,0 +1,14 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name              = "reference-services"
+publish.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+reference-application = { path = "../reference-application" }
+reference-domain      = { path = "../reference-domain" }
+serde                 = { features = ["derive"], version = "1" }
