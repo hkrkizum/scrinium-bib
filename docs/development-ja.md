@@ -349,6 +349,33 @@ with-env {SCRINIUM_TEST_LOOKUP: "1"} {
 }
 ```
 
+## 性能とリソースの寿命を検査する
+
+Linux のデスクトップ用 Nix シェルを使います。日本語フォント，Xvfb，ソフトウェア描画の設定は画面 E2E と共通です。割当て検査は Linux の glibc と C コンパイラを使います。作業中の文書や学習済みモデルは不要です。比較するときは別のビルドやベンチマークを止めてください。
+
+| コマンド | 確認する範囲 |
+|---|---|
+| `mise run perf:quick` | 設定，研究プロジェクト，PDF を各 4 回操作。PR と main の短い検査 |
+| `mise run perf:lifecycle` | 同じ短縮試験をローカルで再現。専用ワーカーと購読の解放を確認 |
+| `mise run perf:memory` | 上記 3 画面と文献編集・取込，DOCX，ODT を各 16 回。最後に各 60 秒待機 |
+| `mise run perf:standard` | memory，検索，画面応答，引用整形，PDF 分析，推論制御 |
+| `mise run perf:allocation` | 合成文献 1,000 件の CLI 子プロセスで累積・最大・終了時の割当てを比較 |
+| `mise run perf:stress` | 取込中断，復元，詳細・偏りデータ，ワーカー停止からの回復 |
+| `mise run perf:soak` | 同一プロセスで 120 分間，操作と待機を観測 |
+| `mise run perf:weekly` | stress，allocation，soak を順に実行 |
+| `mise run perf:diagnose` | 待機対照，選択画面を 32 回，CLI の割当て検査 |
+| `mise run perf:report` | 最新の一時結果を再検証して集計 |
+
+```nu
+mise run perf:quick
+with-env { SCRINIUM_PERF_CASE: "L03" } { mise run perf:diagnose }
+mise run perf:report
+```
+
+既定の出力先は `target/performance` です。`SCRINIUM_PERF_OUT` で変更したときは，集計時にも同じ値を指定します。`latest.json` の `run` が示すディレクトリにケース別の生データと `summary.json` が残ります。完走前に停止しても，集計時に不足分を確認できます。
+
+Actions では **Performance → Run workflow** から実行します。画面だけを絞り込む場合は `diagnose` と `L01`（設定），`L02`（研究），`L03`（PDF），`M01`（原稿 2 形式），`M02`（編集・取込）の組を選択します。結果はジョブのサマリーと `PERF_RESULT` 行で確認します。比較条件，基準値の更新，実測と未確認項目は[性能 QA の記録](internal/performance-qa-ja.md)を参照してください。
+
 ## Linux と Windows の x64 版をビルドする
 
 Linux または WSL2 の標準シェルで次のタスクを実行すると，Nix の `cross` シェルに切り替えてリリースビルドを行います。初回はツールチェーンの取得にネットワーク接続が必要です。繰り返しビルドするときは，先に `./scripts/dev.nu cross` でシェルを開いておくと，毎回の切り替えを省けます。

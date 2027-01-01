@@ -4,6 +4,8 @@
 
 ## v0.13.x の改善
 
+[性能 QA の運用と測定条件](performance-qa-ja.md)
+
 [実装レビュー](v0.13.0-review-ja.md) · [実装計画と受入条件](v0.13.x-plan-ja.md) · [改善結果と再測定](v0.13.x-results-ja.md)
 
 ## 研究プロジェクトと文献分析
