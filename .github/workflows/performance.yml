@@ -40,18 +40,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          profile: desktop
+          lane: desktop
+          save-cache: 'false'
       - id: plan
         name: Validate schedule or suite
         env:
           CRON: ${{ github.event.schedule }}
           SUITE: ${{ inputs.suite }}
           SCENARIO: ${{ inputs.scenario }}
-        run: python3 -B tests/ci_performance.py
-      - uses: ./.github/actions/setup
-        with:
-          profile: desktop
-          lane: desktop
-          save-cache: 'false'
+        run: nu --no-config-file scripts/ci/performance.nu
       - name: Prepare isolated fixtures and executables
         timeout-minutes: >-
           ${{ steps.plan.outputs.suite == 'weekly' && 45 ||
