@@ -152,7 +152,7 @@ fn reviewed_baselines_must_have_distinct_public_run_sources_and_valid_conditions
         })
         .collect::<Vec<_>>();
     let base = json!({
-        "conditions":{"case":"Q02","runner":"ubuntu-24.04","cpu":"test"},
+        "conditions":{"case":"Q02","runner":"ubuntu-24.04","cpu":"test","measurement_version":1},
         "medians_ms":[30,30,30,30,30],"sources":sources
     });
     let data = json!({"Q02":{"scroll":base}});
@@ -171,5 +171,31 @@ fn reviewed_baselines_must_have_distinct_public_run_sources_and_valid_conditions
         broken["Q02"]["scroll"]["sources"] = bad;
         assert!(reviewed(&broken).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn python_and_rust_measurements_are_independently_readable_but_never_combined() -> Result<()> {
+    let mut rows = vec![];
+    for id in 1..=5 {
+        let (meta, mut evidence) = sample(id, "test")?;
+        for row in &mut evidence {
+            row["measurement_version"] = json!(2);
+        }
+        rows.push(verify(id, &meta, evidence)?);
+    }
+    let output = collect(&rows, false, None)?;
+    assert_eq!(
+        output["L01"]["step"]["conditions"]["measurement_version"],
+        2
+    );
+    rows.push(verified(6, "test")?);
+    assert!(collect(&rows, false, None).is_err());
+    assert!(collect(&rows, true, None).is_err());
+    let (meta, mut evidence) = sample(7, "test")?;
+    for row in &mut evidence {
+        row["measurement_version"] = json!(3);
+    }
+    assert!(verify(7, &meta, evidence).is_err());
     Ok(())
 }

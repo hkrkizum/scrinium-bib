@@ -246,6 +246,10 @@ fn report(root: &Path, baselines: &Value) -> Result<Vec<Value>> {
         .ok_or("invalid run")?;
     let directory = root.join(latest);
     let manifest = read(&directory.join("manifest.json"))?;
+    plan::version(&manifest)?;
+    if manifest["schema_version"] != 1 {
+        return Err("unsupported schema".into());
+    }
     let suite = manifest["suite"].as_str().ok_or("missing suite")?;
     let cases = plan::cases(
         suite,
@@ -287,6 +291,7 @@ fn render(rows: &[Value]) -> Result<String> {
     let first = rows.first().ok_or("empty performance report")?;
     let mut body=vec![
         "## Scrinium Bib performance".to_string(),String::new(),
+        format!("Measurement v{}.", first["measurement_version"]),
         format!("Commit: {}. CPU: {}. Cases: {}. Missing: {}. Warnings: {}.",cell(&first["commit"]),cell(&first["cpu"]),rows.len(),rows.iter().filter(|row|row["reason"]=="missing_measurement").count(),rows.iter().filter(|row|row["status"]=="warn").count()),
         String::new(),
         "| Case | Status | Cycles | Wall s | RssAnon pattern | First / steady / sampled peak / idle (MiB) | Workers / subscriptions | Timing | Reason |".into(),
@@ -491,8 +496,7 @@ pub fn measure(suite: &str, selection: &str, workspace: PathBuf, desktop: PathBu
     } else {
         "local"
     };
-    let mut manifest =
-        json!({"schema_version":1, "measurement_version":1, "suite":suite, "run":run});
+    let mut manifest = json!({"schema_version":1, "measurement_version":plan::MEASUREMENT_VERSION, "suite":suite, "run":run});
     manifest["run_id"] = env::var("GITHUB_RUN_ID")
         .unwrap_or_else(|_| run.into())
         .into();

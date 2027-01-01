@@ -107,3 +107,16 @@ fn correctness_and_ownership_violations_override_warnings() -> Result<()> {
     assert_eq!(evaluate(&bad, 16)?["status"], "fail");
     Ok(())
 }
+
+#[test]
+fn legacy_thresholds_do_not_judge_the_rust_driver() -> Result<()> {
+    let prior = json!({"measurement_version":1, "cpu":"test"});
+    let current = json!({"measurement_version":2, "cpu":"test"});
+    let reviewed = json!({"conditions":prior,"medians_ms":[5,5,5,5,5]});
+    assert_eq!(comparison(100.0, &prior, &reviewed)?["status"], "warn");
+    assert_eq!(
+        comparison(100.0, &current, &reviewed)?["status"],
+        "not_comparable"
+    );
+    Ok(())
+}

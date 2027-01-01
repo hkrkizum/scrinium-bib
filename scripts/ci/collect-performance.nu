@@ -4,12 +4,18 @@ export def retrieve [id: int, gh: closure]: nothing -> nothing {
     let repo = 'hkrkizum/scrinium-bib'
     try {
         do $gh [api $"repos/($repo)/actions/runs/($id)"] | save --raw $"($id).json"
+        let metadata = open $"($id).json"
+        if $metadata.id != $id or ($metadata.run_attempt | describe) != int or $metadata.run_attempt <= 0 {
+            error make --unspanned 'Expected matching run ID and attempt'
+        }
         do $gh [
             run
             view
             ($id | into string)
             '--repo'
             $repo
+            '--attempt'
+            ($metadata.run_attempt | into string)
             '--log'
         ] | save --raw $"($id).log"
     } catch {|err| error make --unspanned $"Failed to collect run ($id): ($err.msg)" }

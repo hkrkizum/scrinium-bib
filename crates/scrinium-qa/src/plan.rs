@@ -2,6 +2,17 @@
 use crate::error::Result;
 use serde_json::{Map, Value};
 
+// The Rust driver changed observation boundaries. Keep archived v1 records
+// readable without treating them as v2 measurements.
+pub(crate) const MEASUREMENT_VERSION: u64 = 2;
+
+pub(crate) fn version(record: &Value) -> Result<u64> {
+    match record["measurement_version"].as_u64() {
+        Some(v @ (1 | MEASUREMENT_VERSION)) => Ok(v),
+        _ => Err("unsupported measurement version".into()),
+    }
+}
+
 pub(crate) const MEMORY: &[&str] = &["L01", "L02", "L03", "M01-docx", "M01-odt", "M02"];
 const STRESS: &[&str] = &["S01", "S02", "S03"];
 

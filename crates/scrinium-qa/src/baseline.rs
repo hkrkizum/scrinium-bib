@@ -51,6 +51,7 @@ fn evidence(log: impl BufRead) -> Result<Vec<Value>> {
 struct Run {
     source: Value,
     cpu: String,
+    version: u64,
     rows: Vec<Value>,
 }
 
@@ -89,7 +90,8 @@ fn verify(id: u64, meta: &Value, rows: Vec<Value>) -> Result<Run> {
         return Err("incomplete or duplicated measurement".into());
     }
     let model = cpu(&first["cpu"])?;
-    let expected = json!({"suite":suite,"runner":"ubuntu-24.04","cpu":model,"platform":"Linux-x86_64","measurement_version":1});
+    let version = plan::version(first)?;
+    let expected = json!({"suite":suite,"runner":"ubuntu-24.04","cpu":model,"platform":"Linux-x86_64","measurement_version":version});
     let run_id = id.to_string();
     let run_attempt = attempt.to_string();
     for (row, case) in rows.iter().zip(&cases) {
@@ -114,6 +116,7 @@ fn verify(id: u64, meta: &Value, rows: Vec<Value>) -> Result<Run> {
     Ok(Run {
         source: json!({"commit":meta["head_sha"],"url":url}),
         cpu: model.into(),
+        version,
         rows,
     })
 }
@@ -165,13 +168,18 @@ fn series(runs: &[&Run], progress: bool) -> Result<Value> {
 fn collect(runs: &[Run], progress: bool, selected: Option<&str>) -> Result<Value> {
     let mut seen = BTreeSet::new();
     let mut groups: BTreeMap<&str, Vec<&Run>> = BTreeMap::new();
+    let mut versions = BTreeSet::new();
     for run in runs {
         if !seen.insert(run.source["url"].as_str().ok_or("missing source")?) {
             return Err("duplicate run ID".into());
         }
         if selected.is_none_or(|name| name == run.cpu) {
+            versions.insert(run.version);
             groups.entry(&run.cpu).or_default().push(run);
         }
+    }
+    if versions.len() > 1 {
+        return Err("measurement versions differ: collect v1 and v2 run IDs separately".into());
     }
     if groups.is_empty() {
         return Err("no runs for selected CPU".into());
@@ -202,6 +210,7 @@ pub fn reviewed(data: &Value) -> Result<()> {
             let medians = base["medians_ms"].as_array().ok_or("missing medians")?;
             let conditions = &base["conditions"];
             cpu(&conditions["cpu"])?;
+            plan::version(conditions)?;
             if sources.len() != medians.len()
                 || sources.len() < MINIMUM
                 || !medians.iter().all(valid)
@@ -251,8 +260,8 @@ pub fn from_logs(
         let run = verify(id, &meta, rows)?;
         let first = run.rows.first().ok_or("empty run")?;
         eprintln!(
-            "{} {} {} {}",
-            run.source["url"], first["suite"], run.cpu, first["image"]
+            "{} {} v{} {} {}",
+            run.source["url"], first["suite"], run.version, run.cpu, first["image"]
         );
         runs.push(run);
     }
