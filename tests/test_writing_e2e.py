@@ -11,7 +11,7 @@ def dark(desktop, x, y, width, height):
 def preview_enabled(desktop):
     # Check the solid fill of the primary Copy button. While the background
     # renderer is working the locator may already show text but is disabled.
-    return min(desktop.pixels(1351, 856, 8, 10)) < 40
+    return min(desktop.pixels(1351, 827, 8, 10)) < 40
 
 
 def copied_page(desktop, page="145"):
@@ -76,7 +76,7 @@ def site_action(desktop, y):
 def manager(desktop, main):
     desktop.wait(
         "output style window",
-        lambda: desktop.window() != main and dark(desktop, 94, 857, 54, 13),
+        lambda: desktop.window() != main and dark(desktop, 94, 828, 54, 13),
     )
     desktop.wait("formatted preview", lambda: preview_enabled(desktop))
 
@@ -141,7 +141,7 @@ def save(desktop, ridge):
     desktop.key("Escape")
     desktop.copy("waiting")
     desktop.wait("draft after failed save", lambda: copied_page(desktop, "144"))
-    desktop.click(123, 863)
+    desktop.click(123, 834)
     desktop.wait("paper name", lambda: dark(desktop, 1085, 346, 60, 16))
     desktop.click(520, 355)
     desktop.type("Article")
@@ -175,7 +175,7 @@ def reopen(desktop, ridge, *, track=False):
     main = desktop.window()
     desktop.open_style_manager()
     manager(desktop, main)
-    desktop.click(123, 863)
+    desktop.click(123, 834)
     desktop.wait("saved paper", lambda: dark(desktop, 1019, 378, 83, 19))
     desktop.click(1052, 387)
     desktop.wait("review paper", lambda: dark(desktop, 1024, 590, 62, 15))
@@ -201,7 +201,7 @@ def reopen(desktop, ridge, *, track=False):
         return None
 
     dest = desktop.db.with_name("references.json")
-    desktop.click(1282, 863)
+    desktop.click(1282, 834)
     wait_for_control(desktop, "CSL JSON review", export_button)
     desktop.click(508, 593)
     desktop.wait("Quarto citation", lambda: desktop.clipboard() == f"[@{ridge}]")
@@ -222,7 +222,7 @@ def reopen(desktop, ridge, *, track=False):
     desktop.wait(
         "closed export", lambda: preview_enabled(desktop) and export_button() is None
     )
-    desktop.click(1282, 863)
+    desktop.click(1282, 834)
     wait_for_control(desktop, "second export", export_button)
     desktop.click(993, 594)
     desktop.wait("existing file warning", lambda: dark(desktop, 456, 569, 200, 12))
@@ -300,7 +300,7 @@ def transfer_list(desktop, ridge):
     )
     desktop.copy("untouched")
     editor_toolbar = desktop.toolbar_background()
-    desktop.click(100, 862)
+    desktop.click(100, 833)
     # The project path can wrap, moving the footer of the centered dialog.
     # Locate the enabled Update button by its solid navy fill above/below
     # the label. A disabled button or a line of blue text must not qualify.
@@ -336,7 +336,7 @@ def transfer_list(desktop, ridge):
             desktop
         ):
             return None
-        status = desktop.pixels(16, 812, 280, 17)
+        status = desktop.pixels(16, 783, 280, 17)
         if any(r - b > 90 for r, b in zip(status[::3], status[2::3], strict=True)):
             return status
         return None

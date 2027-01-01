@@ -33,7 +33,7 @@ def _check(d, db):
         d.wait(label, lambda: min(d.pixels(x, y, 48, 12)) < 100)
 
     def error():
-        return d.error_visible(220, 830, 226, 53)
+        return d.error_visible(220, 801, 226, 53)
 
     def capture(scope):
         d.click(scope, 96)
@@ -50,7 +50,7 @@ def _check(d, db):
     d.click(118, 405)
     d.wait("research window", lambda: d.window() != library)
     visible("included paper", 227, 228)
-    d.click(90, 773)
+    d.click(90, 744)
     visible("search targets", 366, 58)
     d.click(327, 64)  # Bibliography
     d.click(305, 155)
