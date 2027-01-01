@@ -6,11 +6,11 @@
 
 ## クレートの役割と依存先
 
-16 クレートのうち，文献の規則を定めるのは `reference-domain` です。`reference-application` が操作の手順と保存側に求める契約を定め，`reference-services` が複数の処理を組み合わせます。例えば，研究の採否を保存した後で一覧の再読込に失敗すると，`Outcome::RefreshRequired` を返します。採否をもう一度送信する必要はありません。
+18 パッケージのうち，文献の規則を定めるのは `reference-domain` です。`reference-application` が操作の手順と保存側に求める契約を定め，`reference-services` が複数の処理を組み合わせます。例えば，研究の採否を保存した後で一覧の再読込に失敗すると，`Outcome::RefreshRequired` を返します。採否をもう一度送信する必要はありません。
 
-**保存先などを自分で選ぶときは `reference-services`，端末の SQLite や設定を使うときは `reference-runtime` を参照します。** どちらも GPUI に依存しません。デスクトップ版の `scrinium-bib` が画面から `reference-runtime` を呼び出します。性能測定用の CLI と三つの比較ツールは開発専用です。
+**保存先などを自分で選ぶときは `reference-services`，端末の SQLite や設定を使うときは `reference-runtime` を参照します。** どちらも GPUI に依存しません。デスクトップ版の `scrinium-bib` が画面から `reference-runtime` を呼び出します。性能測定用の CLI，三つの比較ツール，二つの QA ツールは開発専用です。
 
-表の右列は，本番コードから直接参照できる自前のクレートです。右列では名前の先頭の `reference-` を省略しました。Cargo のワークスペースと検査範囲の対応は[本体の構成とテスト](development-ja.md#本体の構成とテスト)を参照してください。
+表の右列は，通常の依存先として直接参照できる自前のクレートです。右列では名前の先頭の `reference-` を省略しました。Cargo のワークスペースと検査範囲の対応は[本体の構成とテスト](development-ja.md#本体の構成とテスト)を参照してください。
 
 | クレート | ここに置く処理 | 依存先 |
 | --- | --- | --- |
@@ -27,6 +27,8 @@
 | [reference-runtime](../crates/reference-runtime/src/lib.rs) | SQLite，設定，通信，推論や描画のプロセスを使う操作の実装 | domain，application，services，import，storage，citation，word，word-docx，pdf，inference |
 | [scrinium-bib](../crates/scrinium-bib/src/main.rs) | 操作中の状態，デスクトップ画面，起動時の処理の振り分け | domain，application，citation，pdf，runtime |
 | [reference-cli](../crates/reference-cli/src/main.rs) | 合成データでライブラリの性能を測る開発用コマンド | domain，application，services，storage |
+| [scrinium-qa](../crates/scrinium-qa/src/lib.rs) | 計測結果の集計，依存関係と文書画像の検査 | なし |
+| [scrinium-e2e](../crates/scrinium-e2e/src/lib.rs) | 画面操作，原稿と配布物の検証，製品プロセスの観測 | scrinium-qa（Linux GNU） |
 | [docx-compare](../crates/docx-compare/src/bin/) | Scrinium Bib と WordCraft の DOCX 読み書きを比較する実験 | word-docx |
 | [pdf-compare](../crates/pdf-compare/src/bin/) | Hayro と PDFium の描画結果と抽出文字を比較する実験 | なし |
 | [inference-compare](../crates/inference-compare/src/main.rs) | 推論エンジンごとの出力と処理時間を比較する実験 | なし |

@@ -146,11 +146,13 @@ mise run PR
 
 ## 本体の構成とテスト
 
-ディレクトリの位置と Cargo の検査範囲は別々に決まります。ルートで `cargo nextest run --locked --workspace` を実行すると，対象は全 16 クレートのうち本体の 9 クレートです。GUI や比較ツールの依存関係を取得せずに本体を開発できます。
+ルートで `cargo nextest run --locked --workspace` を実行すると，全18パッケージのうち11パッケージを検査します。内訳は本体と CLI の9件，QA 用の2件です。画面を開かずに `mise run qa:test:core` と `mise run qa:automation:rust` でそれぞれを検査できます。実画面の試験には `mise run qa:e2e` を使います。
+
+Cargo のワークスペースは依存バージョンの解決やビルド設定を共有する単位です。GUI を必要とするかは各パッケージの依存先と有効な機能で決まります。`cargo tree --locked -p reference-services -e normal,build` で共通サービスの依存先を確認できます。
 
 | ワークスペース | 役割 | 主な検査 |
 | --- | --- | --- |
-| [ルート](../Cargo.toml) | 文献管理，共通サービス，開発用 CLI | `mise run test`。`qa:full` にも含みます |
+| [ルート](../Cargo.toml) | 文献管理，共通サービス，開発用 CLI，QA と E2E | `mise run test`。`qa:full` にも含みます |
 | [reference-runtime](../crates/reference-runtime/Cargo.toml) | 端末の設定，SQLite，HTTP，描画や推論を使うサービス | `mise run runtime:check`。`qa:full` にも含みます |
 | [reference-inference](../crates/reference-inference/Cargo.toml) | 推論の応答検証と RTen・Candle の実装 | `mise run runtime:check`。`qa:full` にも含みます |
 | [scrinium-bib](../crates/scrinium-bib/Cargo.toml) | デスクトップアプリと描画診断 | `mise run library:check`，`mise run library:e2e` |
