@@ -109,7 +109,7 @@ conversion	型や選択肢の変更では，既存の値を確認します。変
 save	保存
 value	値
 date-hint	日付（YYYY-MM-DD）
-ref-hint	固定の引用 ID，または下の候補から選択（先頭100件）
+ref-hint	固定の引用 ID を入力するか，下の文献から選択
 url-hint	URL（https:// または http://）
 multi-hint	候補をクリックして選択・解除，または半角カンマ区切りで入力
 cell-conflict	値または根拠が変わりました。下書きは残っています。保存前に最新の状態を確認してください。
@@ -434,4 +434,5 @@ index-queued	自動更新を予約しました。設定を再読込すると最�
 index-old	整理できる旧版のベクトル
 index-prune	確認した旧版だけを削除
 index-pruned	削除した旧版のベクトル数
+ref-search	タイトル・著者・固定の引用 ID でプロジェクト内を検索
 index-trial	試行した世代の保存済みベクトル

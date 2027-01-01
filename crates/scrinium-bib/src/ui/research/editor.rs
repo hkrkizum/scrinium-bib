@@ -33,6 +33,9 @@ pub(super) struct Edit {
     pub field: Field,
     pub previous: Observation,
     title: String,
+    targets: Vec<ReportId>,
+    page: usize,
+    query: String,
 }
 
 impl Edit {
@@ -40,6 +43,9 @@ impl Edit {
         Self {
             event: row.latest.clone(),
             title: row.title.clone(),
+            targets: Vec::new(),
+            page: 0,
+            query: String::new(),
             field: field.clone(),
             previous: Observation::read(&book.cells, &book.revisions, row.latest.report, field.id),
         }
@@ -250,12 +256,126 @@ impl Desk {
             )
     }
 
-    pub(super) fn edit_cell(&mut self, edit: Edit, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit_cell(&mut self, mut edit: Edit, w: &mut Window, cx: &mut Context<Self>) {
         let raw = match &edit.previous.value {
             Cell::Value(s) => s.clone(),
             _ => String::new(),
         };
-        self.form(Mode::Value(Box::new(edit)), &[&raw], w, cx);
+        if edit.field.spec.kind == FieldKind::Reference {
+            let Some(book) = &self.data.book else {
+                return self.fail(t("stale"), cx);
+            };
+            edit.targets = book
+                .rows
+                .iter()
+                .map(|row| row.latest.report)
+                .filter(|report| *report != edit.event.report)
+                .collect();
+            self.form(Mode::Value(Box::new(edit)), &[&raw, ""], w, cx);
+        } else {
+            self.form(Mode::Value(Box::new(edit)), &[&raw], w, cx);
+        }
+    }
+
+    fn find_targets(&mut self, cx: &mut Context<Self>) {
+        let Mode::Value(edit) = &self.mode else {
+            return;
+        };
+        if self.chosen_ids(cx).is_none() {
+            return self.fail(t("library-changed"), cx);
+        }
+        let event = edit.event.clone();
+        let query = self.value(1, cx);
+        let path = self.path.clone();
+        self.busy = true;
+        self.error.clear();
+        let task = cx.background_spawn(async move {
+            let result = crate::services::research::reference_targets(&path, &event, &query);
+            (event, query, result)
+        });
+        cx.spawn(async move |view, cx| {
+            let (event, query, result) = task.await;
+            let _ = view.update(cx, |d, cx| {
+                d.busy = false;
+                if let Mode::Value(edit) = &mut d.mode
+                    && edit.event == event
+                {
+                    match result {
+                        Ok(targets) => {
+                            edit.targets = targets;
+                            edit.page = 0;
+                            edit.query = query;
+                        }
+                        Err(reason) => d.error = data::explain(reason),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn target_picker(&self, edit: &Edit, book: &Book, cx: &Context<Self>) -> Div {
+        const LIMIT: usize = 20;
+        let total = edit.targets.len();
+        let pages = total.div_ceil(LIMIT);
+        let goto = |page| {
+            move |d: &mut Desk, _: &mut Window, cx: &mut Context<Desk>| {
+                if let Mode::Value(edit) = &mut d.mode {
+                    edit.page = page;
+                    cx.notify();
+                }
+            }
+        };
+        let mut area = v_flex().gap_2().child(self.input(1, "ref-search")).child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(button("find-ref", t("find-now"), cx, |d, _, cx| {
+                    d.find_targets(cx)
+                }))
+                .child(
+                    button("ref-prev", t("prev"), cx, goto(edit.page.saturating_sub(1)))
+                        .disabled(edit.page == 0),
+                )
+                .child(muted(if total == 0 {
+                    t("not-found").to_owned()
+                } else {
+                    format!("{} / {pages}  ({total})", edit.page + 1)
+                }))
+                .child(
+                    button("ref-next", t("next"), cx, goto(edit.page + 1))
+                        .disabled(edit.page + 1 >= pages),
+                ),
+        );
+        if !edit.query.is_empty() {
+            area = area.child(muted(format!("{}   {}", t("find-text"), edit.query)));
+        }
+        for (i, id) in edit
+            .targets
+            .iter()
+            .enumerate()
+            .skip(edit.page * LIMIT)
+            .take(LIMIT)
+        {
+            let Ok(at) = book.rows.binary_search_by_key(id, |r| r.latest.report) else {
+                area = area.child(muted(t("stale")));
+                continue;
+            };
+            let row = &book.rows[at];
+            let citation = id.citation_id();
+            let label = format!("{}   {}", row.title, citation);
+            area = area.child(
+                button(("ref", i), label, cx, move |d, w, cx| {
+                    d.inputs[0].update(cx, |input, cx| input.set_value(citation.clone(), w, cx));
+                    cx.notify();
+                })
+                .ghost()
+                .justify_start(),
+            );
+        }
+        area
     }
 
     fn commit_cell(&mut self, value: Cell, w: &mut Window, cx: &mut Context<Self>) {
@@ -428,23 +548,7 @@ impl Desk {
         if spec.kind == FieldKind::Reference
             && let Some(book) = &self.data.book
         {
-            for (i, row) in book
-                .rows
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.latest.report != edit.event.report)
-                .take(100)
-            {
-                let citation = row.latest.report.citation_id();
-                area = area.child(
-                    button(("ref", i), row.title.clone(), cx, move |d, w, cx| {
-                        d.inputs[0]
-                            .update(cx, |input, cx| input.set_value(citation.clone(), w, cx));
-                    })
-                    .ghost()
-                    .justify_start(),
-                );
-            }
+            area = area.child(self.target_picker(edit, book, cx));
         }
         area
     }

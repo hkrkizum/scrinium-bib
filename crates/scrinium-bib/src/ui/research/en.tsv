@@ -109,7 +109,7 @@ conversion	Changes to types and choices are checked against existing values. Inc
 save	Save
 value	Value
 date-hint	Date (YYYY-MM-DD)
-ref-hint	Permanent citation ID or pick from the first 100 candidates below
+ref-hint	Permanent citation ID or choose a paper below
 url-hint	URL (https:// or http://)
 multi-hint	Toggle the options or enter a comma-separated list
 cell-conflict	The value or its evidence changed. Your draft is still here. Review the latest version before saving.
@@ -434,4 +434,5 @@ index-queued	Index update queued. Reload settings to check progress.
 index-old	Obsolete vectors eligible for cleanup
 index-prune	Delete reviewed versions only
 index-pruned	Obsolete vectors removed
+ref-search	Search this project by title, author or permanent ID
 index-trial	Stored vectors for this trial model

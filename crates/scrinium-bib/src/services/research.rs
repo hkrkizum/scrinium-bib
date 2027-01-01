@@ -213,3 +213,12 @@ pub(crate) fn replacement_pages(
     let db = SqliteStore::reader(path).map_err(|_| Failure::Storage)?;
     Ok(db.evidence_pages(&edit.event, &edit.field)?)
 }
+
+pub(crate) fn reference_targets(
+    path: &Path,
+    member: &ResearchEvent,
+    query: &str,
+) -> Result<Vec<reference_domain::research::ReportId>, Failure> {
+    let db = SqliteStore::reader(path).map_err(|_| Failure::Storage)?;
+    Ok(db.reference_targets(member, query)?)
+}

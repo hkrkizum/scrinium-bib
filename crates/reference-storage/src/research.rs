@@ -360,3 +360,55 @@ impl ResearchStore for SqliteStore {
         Ok(result)
     }
 }
+
+impl SqliteStore {
+    /// Find other active reports by words in their title, personal or
+    /// collective authors, and permanent citation ID. Scan the narrow
+    /// projection once, without loading abstracts or attachment contents.
+    pub fn reference_targets(&self, member: &ResearchEvent, query: &str) -> Result<Vec<ReportId>> {
+        let tx = self.db.unchecked_transaction().map_err(storage)?;
+        require_active(&tx, member.report)?;
+        if member.action == ResearchAction::Removed
+            || latest(&tx, member.project, member.report)?.as_ref() != Some(member)
+        {
+            return Err(Error::Conflict);
+        }
+        let query = query.to_lowercase();
+        let words = query.split_whitespace().collect::<Vec<_>>();
+        let mut sql=tx.prepare_cached(
+            "SELECT e.token, w.title,
+              (SELECT group_concat(coalesce(organization, family || ' ' || given_name),' ')
+               FROM authors WHERE work_id=w.id)
+             FROM research_events e
+             JOIN citation_ids c ON c.token=e.token
+             JOIN works w ON w.id=c.work_id
+             WHERE e.project_id=?1 AND e.token<>?2 AND e.action!='remove'
+               AND e.seq=(SELECT max(seq) FROM research_events WHERE project_id=?1 AND token=e.token)
+               AND NOT EXISTS(SELECT 1 FROM trash WHERE work_id=w.id)
+             ORDER BY e.token"
+        ).map_err(storage)?;
+        let mut rows = sql
+            .query((member.project.0, member.report.0))
+            .map_err(storage)?;
+        let mut hits = Vec::new();
+        while let Some(row) = rows.next().map_err(storage)? {
+            let report = ReportId(row.get(0).map_err(storage)?);
+            if !words.is_empty() {
+                let title: String = row.get(1).map_err(storage)?;
+                let authors: Option<String> = row.get(2).map_err(storage)?;
+                let text = format!(
+                    "{} {} {}",
+                    title,
+                    authors.unwrap_or_default(),
+                    report.citation_id()
+                )
+                .to_lowercase();
+                if !words.iter().all(|word| text.contains(word)) {
+                    continue;
+                }
+            }
+            hits.push(report);
+        }
+        Ok(hits)
+    }
+}
