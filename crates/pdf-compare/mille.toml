@@ -6,6 +6,30 @@ root      = "."
 [[layers]]
 allow           = ["root"]
 dependency_mode = "opt-in"
+external_allow  = ["serde_json", "unicase"]
+external_mode   = "opt-in"
+name            = "analysis"
+paths           = ["src/analysis.rs"]
+
+[[layers]]
+allow           = ["analysis", "root"]
+dependency_mode = "opt-in"
+external_allow  = ["pdf_compare"]
+external_mode   = "opt-in"
+name            = "analyze"
+paths           = ["src/bin/analyze.rs", "src/bin/analyze/**"]
+
+[[layers]]
+allow           = ["analysis", "root"]
+dependency_mode = "opt-in"
+external_allow  = ["pdf_compare"]
+external_mode   = "opt-in"
+name            = "gaps"
+paths           = ["src/bin/gaps.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
 external_allow  = ["nix", "pdf_compare", "serde_json"]
 external_mode   = "opt-in"
 name            = "measure-pdf"

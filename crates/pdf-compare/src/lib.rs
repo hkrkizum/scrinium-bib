@@ -5,6 +5,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
+pub mod analysis;
+
 /// Propagate failures so the driver cannot silently include a partial sample.
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
