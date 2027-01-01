@@ -5,7 +5,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) use reference_storage::BackupReport;
 use reference_storage::{SqliteStore, StorageError};
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -126,9 +125,18 @@ pub(crate) fn explicit(path: &Path) -> Result<PathBuf> {
     }
 }
 
+/// The verified destination and counts displayed by the switch dialog.
+pub(crate) struct Relocation {
+    pub database: PathBuf,
+    pub works: u64,
+    pub managed: u64,
+    pub external: u64,
+    pub missing: u64,
+}
+
 /// Preserve the original library. Restore verifies the manifest and publishes
 /// only the checked copy, including portable settings and managed PDFs.
-pub(crate) fn relocate(db: &Path, folder: &Path) -> Result<BackupReport> {
+pub(crate) fn relocate(db: &Path, folder: &Path) -> Result<Relocation> {
     let folder = std::path::absolute(folder).map_err(|_| MOVE)?;
     let parent = folder.parent().ok_or(MOVE)?;
     if !absent(&folder)? && fs::read_dir(&folder).map_err(|_| MOVE)?.next().is_some() {
@@ -138,7 +146,14 @@ pub(crate) fn relocate(db: &Path, folder: &Path) -> Result<BackupReport> {
     let stage = tempfile::tempdir_in(parent).map_err(|_| MOVE)?;
     let snapshot = stage.path().join("snapshot");
     source.backup_to(&snapshot).map_err(|_| MOVE)?;
-    SqliteStore::restore_from(&snapshot, folder).map_err(|_| MOVE)
+    let copy = SqliteStore::restore_from(&snapshot, folder).map_err(|_| MOVE)?;
+    Ok(Relocation {
+        database: copy.database,
+        works: copy.works,
+        managed: copy.managed,
+        external: copy.external,
+        missing: copy.missing,
+    })
 }
 pub(crate) fn check_index(db: &Path) -> std::result::Result<bool, StorageError> {
     SqliteStore::open_existing(db)?.verify_search_index()

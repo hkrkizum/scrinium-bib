@@ -6,7 +6,6 @@ use crate::services::operations::files::plan;
 mod tests;
 
 use crate::services::backups::Failure;
-use crate::services::operations::files::RestoreOptions;
 use crate::ui::theme::rgb;
 use gpui::{
     App, Bounds, Context, Div, Entity, FontWeight, PathPromptOptions, Window, WindowBounds,
@@ -22,7 +21,7 @@ use gpui_kit::component::{
 };
 use std::path::{Path, PathBuf};
 
-use self::plan::{Mode, Plan, Preview};
+use self::plan::{Mode, Plan, Preview, RestoreInput};
 use super::text;
 use crate::ui::{backups, config};
 
@@ -236,11 +235,10 @@ impl Wizard {
             };
             Mode::Restore {
                 source: path(SOURCE)?,
-                options: RestoreOptions {
+                options: RestoreInput {
                     library: Some(path(ORIGINAL)?),
                     rescue,
                     relink: self.relink,
-                    allow_partial: false,
                 },
             }
         } else {

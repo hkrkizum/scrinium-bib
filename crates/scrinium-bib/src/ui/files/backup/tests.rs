@@ -60,21 +60,15 @@ fn preflight_detects_missing_and_requires_specific_partial_permission() -> TestR
         target: restored.clone(),
         mode: Mode::Restore {
             source: target,
-            options: RestoreOptions::default(),
+            options: RestoreInput::default(),
         },
     }
     .check(&db)?;
     assert_eq!(recovery.review.stats().missing, 1);
     assert!(recovery.execute(&db, false, |_, _| {}).is_err());
     assert!(!restored.exists());
-    SqliteStore::restore_snapshot(
-        &dir.path().join("copy"),
-        &restored,
-        &RestoreOptions {
-            allow_partial: true,
-            ..Default::default()
-        },
-    )?;
+    let restored_report = recovery.execute(&db, true, |_, _| {})?;
+    assert!(restored_report.message.contains(text("partial-restored")));
     assert!(restored.join("library.sqlite3").is_file());
     Ok(())
 }
@@ -107,7 +101,7 @@ fn destinations_must_not_replace_existing_work_or_be_inside_the_source() -> Test
         target: target.join("restored"),
         mode: Mode::Restore {
             source: target.clone(),
-            options: RestoreOptions::default(),
+            options: RestoreInput::default(),
         },
     };
     assert!(restore.check(&db).is_err());
@@ -131,7 +125,7 @@ fn restoring_uses_the_selected_original_database_as_a_pdf_source() -> TestResult
     SqliteStore::open_existing(&live)?.automatic_backup(&source)?;
     std::fs::rename(&live, dir.path().join("missing-db"))?;
     for (selected, missing) in [("", 1), (live.to_str().ok_or("path")?, 0)] {
-        let options = RestoreOptions {
+        let options = RestoreInput {
             library: Some(original_path(&current, selected).ok_or("original")?),
             ..Default::default()
         };

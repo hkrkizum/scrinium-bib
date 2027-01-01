@@ -14,6 +14,26 @@ fn word(key: &'static str) -> &'static str {
     crate::i18n::backups(key).unwrap_or(key)
 }
 
+/// Source selection cannot pre-authorize a partial restore. Only a reviewed
+/// plan receives that decision, separately, when execution is requested.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct RestoreInput {
+    pub library: Option<PathBuf>,
+    pub rescue: Option<PathBuf>,
+    pub relink: bool,
+}
+
+impl RestoreInput {
+    fn for_storage(&self, allow_partial: bool) -> RestoreOptions {
+        RestoreOptions {
+            library: self.library.clone(),
+            rescue: self.rescue.clone(),
+            relink: self.relink,
+            allow_partial,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     Backup {
@@ -21,7 +41,7 @@ pub(crate) enum Mode {
     },
     Restore {
         source: PathBuf,
-        options: RestoreOptions,
+        options: RestoreInput,
     },
 }
 
@@ -70,7 +90,7 @@ impl Plan {
                         return Err(Snapshot);
                     }
                 }
-                SqliteStore::review_restore(source, options)?
+                SqliteStore::review_restore(source, &options.for_storage(false))?
             }
         };
         let copies = if matches!(self.mode, Mode::Backup { zip: true }) {
@@ -192,8 +212,7 @@ impl Preview {
                 Ok(done)
             }
             Mode::Restore { source, options } => {
-                let mut options = options.clone();
-                options.allow_partial = allow_partial;
+                let options = options.for_storage(allow_partial);
                 let report = backups::restore(db, source, target, &options, &self.review)?;
                 let message = if report.missing > 0 {
                     "partial-restored"
