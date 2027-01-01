@@ -39,6 +39,7 @@ fn rendering<'a>(style: &'a str, locale: &'a str) -> Rendering<'a> {
     Rendering {
         directory: crate::ui::styles::catalog_dir(),
         style,
+        revision: "",
         locale,
         warning: crate::ui::styles::text::warning,
     }
@@ -59,7 +60,7 @@ fn open(
     target: Option<Target>,
     cx: &mut Context<crate::ui::LibraryView>,
 ) {
-    let preferred = prefs.style_id.clone();
+    let preferred = (prefs.style_id.clone(), prefs.style_revision.clone());
     let locale = prefs.style_locale.clone();
     let mut bounds = Bounds::centered(None, size(px(680.), px(800.)), cx);
     if let Some(display) = cx.primary_display() {
@@ -88,12 +89,12 @@ fn open(
 }
 
 #[derive(Clone)]
-struct Style(String, String);
+struct Style((String, String), String);
 
 impl SelectItem for Style {
-    type Value = String;
+    type Value = (String, String);
 
-    fn value(&self) -> &String {
+    fn value(&self) -> &Self::Value {
         &self.0
     }
 
@@ -103,7 +104,7 @@ impl SelectItem for Style {
 
     fn matches(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
-        self.1.to_lowercase().contains(&query) || self.0.to_lowercase().contains(&query)
+        self.1.to_lowercase().contains(&query) || self.0.0.to_lowercase().contains(&query)
     }
 }
 
@@ -161,7 +162,7 @@ struct Panel {
     tray: Tray,
     text_scale: u16,
     target: Option<Target>,
-    preferred: String,
+    preferred: (String, String),
     locale: String,
     source: Option<PathBuf>,
     path: Entity<InputState>,
@@ -180,7 +181,7 @@ struct Panel {
 
 impl Panel {
     fn new(
-        preferred: String,
+        preferred: (String, String),
         locale: String,
         target: Option<Target>,
         window: &mut Window,
@@ -341,26 +342,34 @@ impl Panel {
         }
         self.locked = true;
         self.notify(Notice::Key("loading"), false, cx);
-        let id = self.preferred.clone();
-        let task =
-            cx.background_spawn(async move { styles(&crate::ui::styles::catalog_dir(), &id) });
+        let (id, revision) = self.preferred.clone();
+        let task = cx.background_spawn(async move {
+            styles(&crate::ui::styles::catalog_dir(), &id, &revision)
+        });
         cx.spawn_in(window, async move |view, cx| {
             let entries = task.await;
             // The independent window can close during catalog resolution.
             let _ = view.update_in(cx, |this, window, cx| {
                 this.locked = false;
                 let rows = match entries {
-                    Ok(rows) if !rows.is_empty() => rows,
+                    Ok(rows) if !rows.rows.is_empty() => rows,
                     Ok(_) => return this.notify(Notice::Key("no-styles"), true, cx),
                     Err(error) => return this.notify(Notice::Error(error), true, cx),
                 };
+                let issue = rows.issue;
                 let choices: Vec<_> = rows
+                    .rows
                     .into_iter()
-                    .map(|(id, title)| Style(id, title))
+                    .map(|(id, title, revision)| Style((id, revision), title))
                     .collect();
                 let selector = cx.new(|cx| {
-                    SelectState::new(Catalog::new(choices), Some(IndexPath::new(0)), window, cx)
-                        .searchable(true)
+                    SelectState::new(
+                        Catalog::new(choices),
+                        issue.is_none().then(|| IndexPath::new(0)),
+                        window,
+                        cx,
+                    )
+                    .searchable(true)
                 });
                 cx.subscribe_in(
                     &selector,
@@ -376,6 +385,12 @@ impl Panel {
                 )
                 .detach();
                 this.catalog = Some(selector);
+                if let Some(key) = issue {
+                    this.session.invalidate();
+                    this.observed = None;
+                    this.tray = Tray::Settings;
+                    return this.notify(Notice::Key(key), true, cx);
+                }
                 this.read(Trigger::Changed, window, cx);
             });
         })
@@ -465,12 +480,15 @@ impl Panel {
             self.source = None;
             return self.notify(Notice::Key("invalid"), true, cx);
         }
-        let Some(style) = self
+        let Some((style, revision)) = self
             .catalog
             .as_ref()
             .and_then(|field| field.read(cx).selected_value().cloned())
         else {
-            return self.notify(Notice::Key("no-styles"), true, cx);
+            if trigger != Trigger::Poll {
+                self.notify(Notice::Key("choose-style"), true, cx);
+            }
+            return;
         };
         let Some(ticket) = self.session.begin(trigger) else {
             if trigger != Trigger::Poll {
@@ -501,7 +519,10 @@ impl Panel {
                 inspect_latest(
                     &path,
                     target.as_ref(),
-                    rendering(&style, &locale),
+                    Rendering {
+                        revision: &revision,
+                        ..rendering(&style, &locale)
+                    },
                     baseline.as_ref(),
                     verify,
                     snapshot.as_deref(),
@@ -549,6 +570,13 @@ impl Panel {
                         let preview = match result {
                             Ok(preview) => Arc::new(preview),
                             Err(error) => {
+                                if matches!(
+                                    error,
+                                    Failure::Label("style-replaced" | "style-missing")
+                                ) {
+                                    this.catalog = None;
+                                    this.tray = Tray::Settings;
+                                }
                                 if error.discard_observation() {
                                     this.observed = None;
                                 }

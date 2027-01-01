@@ -140,7 +140,12 @@ impl Document {
         mut self,
         current: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.publish_guard = Some(Box::new(current));
+        // A style check must not overwrite a previously registered project
+        // check. All dependencies remain authoritative at publication time.
+        let previous = self.publish_guard.take();
+        self.publish_guard = Some(Box::new(move || {
+            previous.as_ref().is_none_or(|check| check()) && current()
+        }));
         self
     }
 
