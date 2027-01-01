@@ -8,7 +8,25 @@ def main []: nothing -> nothing {
             assert ($arg in $command)
         }
     }
-    assert equal (components [L01 L02 L03] | get name) ['Desktop (debug)']
+    assert equal (components [L01 L02 L03] | get name) ['Desktop (debug)' 'Desktop QA (debug)']
+    for case in [
+        Q02
+        M01-docx
+        M01-odt
+        M02
+        T01
+        control
+    ] {
+        let command = components [$case] | where name == 'Desktop QA (debug)' | first | get args
+        assert equal $command [
+            build
+            '--locked'
+            '-p'
+            scrinium-e2e
+            '--bin'
+            desktop-qa
+        ]
+    }
     assert equal (
         components [S01 S02]
         | where name == 'Storage tests'

@@ -99,16 +99,15 @@ impl Workloads {
         Ok(json!({"samples_ms":timings,"measurements":measurements}))
     }
 
-    fn desktop_case(&self, case: &str, cycles: usize, idle: usize) -> Result<Value> {
-        let mut runner = Command::new("python3");
-        runner.arg("-B");
-        let script = match case {
-            "M01-docx" | "M01-odt" => "tests/bench_word_screen.py",
-            "Q02" => "tests/bench_library_screen.py",
-            _ => "tests/performance/desktop.py",
+    fn desktop_command(&self, case: &str, cycles: usize, idle: usize) -> Result<Command> {
+        let mut runner = Command::new(self.root.join("debug/desktop-qa"));
+        let handler = match case {
+            "M01-docx" | "M01-odt" => "word-screen",
+            "Q02" => "library-screen",
+            _ => "desktop",
         };
         runner
-            .arg(script)
+            .args(["perf", handler])
             .arg(self.desktop.join("debug/scrinium-bib"));
         match case {
             "M01-docx" | "M01-odt" => {
@@ -150,6 +149,11 @@ impl Workloads {
                 ]);
             }
         }
+        Ok(runner)
+    }
+
+    fn desktop_case(&self, case: &str, cycles: usize, idle: usize) -> Result<Value> {
+        let mut runner = self.desktop_command(case, cycles, idle)?;
         let output = execute(&mut runner, self.deadline, false)?;
         let mut data: Value = serde_json::from_str(
             output
@@ -278,6 +282,38 @@ impl Workloads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_graphical_cases_use_the_prepared_rust_driver() -> Result<()> {
+        let workloads = Workloads {
+            root: PathBuf::from("workspace"),
+            desktop: PathBuf::from("app"),
+            deadline: Instant::now() + Duration::from_secs(7600),
+        };
+        for (case, handler, flag) in [
+            ("Q02", "library-screen", "--samples"),
+            ("M01-docx", "word-screen", "--pages"),
+            ("M01-odt", "word-screen", "--odt"),
+            ("control", "desktop", "--control"),
+            ("M02", "desktop", "--cycles"),
+            ("T01", "desktop", "T01"),
+        ] {
+            let command = workloads.desktop_command(case, 16, 60)?;
+            assert_eq!(
+                command.get_program(),
+                workloads.root.join("debug/desktop-qa").as_os_str()
+            );
+            let args = command.get_args().collect::<Vec<_>>();
+            assert_eq!(args[0], "perf");
+            assert_eq!(args[1], handler);
+            assert_eq!(
+                args[2],
+                workloads.desktop.join("debug/scrinium-bib").as_os_str()
+            );
+            assert!(args.iter().any(|item| *item == flag));
+        }
+        Ok(())
+    }
 
     #[test]
     fn every_runtime_case_requires_each_selector_against_the_warmed_manifest() -> Result<()> {

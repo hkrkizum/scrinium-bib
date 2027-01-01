@@ -10,6 +10,10 @@ export def components [cases: list<any>]: nothing -> list<any> {
                 name: 'Desktop (debug)'
                 args: [...$build ...$desktop '--bin' scrinium-bib]
             }
+            {
+                name: 'Desktop QA (debug)'
+                args: [...$build '-p' scrinium-e2e '--bin' desktop-qa]
+            }
         ]
     }
     if ($cases | any {|id| $id in [Q01 S03 A01] }) {
