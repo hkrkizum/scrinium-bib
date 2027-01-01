@@ -209,6 +209,12 @@ fn tenth(value: f64) -> f64 {
     (value * 10.).round_ties_even() / 10.
 }
 
+fn positioned(geometry: &str) -> bool {
+    ["X=50", "Y=60", "WIDTH=540", "HEIGHT=730"]
+        .iter()
+        .all(|&field| geometry.lines().any(|line| line == field))
+}
+
 struct Preview<'a> {
     desktop: &'a Desktop,
     frame: Frame,
@@ -224,7 +230,33 @@ impl<'a> Preview<'a> {
         d.key(&["alt+shift+space"])?;
         d.xdo(&["windowsize", &id, "540", "730"])?;
         d.xdo(&["windowmove", &id, "50", "60"])?;
+        // The manager applies moves asynchronously and can focus the library
+        // during a resize. Attach only once the preview owns input again.
+        d.wait("floating preview placement", || {
+            Ok(positioned(&d.xdo(&[
+                "getwindowgeometry",
+                "--shell",
+                &id,
+            ])?))
+        })?;
         d.xdo(&["mousemove", "--window", &id, "21", "509"])?;
+        d.wait_stable("focused preview", || {
+            if d.window()? == id && d.xdo(&["getwindowfocus"])? == id {
+                return Ok(Some(()));
+            }
+            // Enter the floating client again without clicking in the document.
+            d.xdo(&[
+                "mousemove",
+                "700",
+                "600",
+                "mousemove",
+                "--window",
+                &id,
+                "21",
+                "509",
+            ])?;
+            Ok(None)
+        })?;
         let preview = Self {
             desktop: d,
             frame: Frame::attach(d)?,

@@ -164,3 +164,14 @@ fn release_builds_preserve_unavailable_subscription_counts() -> Result {
     assert!(lifetime(&file).is_err());
     Ok(())
 }
+
+#[test]
+fn only_attach_to_the_settled_floating_preview() {
+    let expected = "WINDOW=42\nX=50\nY=60\nWIDTH=540\nHEIGHT=730\nSCREEN=0";
+    assert!(positioned(expected));
+    assert!(!positioned("WINDOW=43\nX=0\nY=19\nWIDTH=1600\nHEIGHT=890"));
+    for field in ["X=50", "Y=60", "WIDTH=540", "HEIGHT=730"] {
+        assert!(!positioned(&expected.replace(field, &format!("{field}0"))));
+        assert!(!positioned(&expected.replace(field, "")));
+    }
+}
