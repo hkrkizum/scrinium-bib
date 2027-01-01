@@ -218,21 +218,3 @@ pub fn worker(task: impl FnOnce() -> Result) -> Result {
     }
     outcome
 }
-
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-    #[test]
-    fn double_fork_is_reaped_in_the_private_worker() -> Result {
-        worker(|| {
-            let status = Command::new("setsid").args(["-f", "true"]).status()?;
-            assert!(status.success());
-            Ok(())
-        })?;
-        assert!(matches!(
-            nix::sys::wait::waitpid(None, Some(nix::sys::wait::WaitPidFlag::WNOHANG)),
-            Err(nix::errno::Errno::ECHILD)
-        ));
-        Ok(())
-    }
-}

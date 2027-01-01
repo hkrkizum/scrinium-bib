@@ -476,7 +476,7 @@ paths = ["crates/scrinium-e2e/src/**"]
 [[layers]]
 allow           = ["e2e"]
 dependency_mode = "opt-in"
-external_allow  = ["scrinium_e2e"]
+external_allow  = ["scrinium_e2e","nix"]
 external_mode   = "opt-in"
 name            = "e2e-tests"
 paths           = ["crates/scrinium-e2e/tests/**"]
