@@ -459,6 +459,7 @@ external_allow = [
   "rusqlite",
   "scrinium_e2e",
   "tempfile",
+  "toml",
 ]
 external_mode = "opt-in"
 name = "e2e"

@@ -1,4 +1,6 @@
 //! Library page. Only this layer knows coordinates and render conditions.
+pub(crate) mod library;
+pub(crate) mod workspace;
 use crate::{
     driver::Desktop,
     environment::Result,

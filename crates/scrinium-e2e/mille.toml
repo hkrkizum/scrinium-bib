@@ -20,12 +20,20 @@ name            = "fixtures"
 paths           = ["src/fixtures.rs"]
 
 [[layers]]
-allow           = ["driver", "environment", "fixtures", "pages", "parity", "scenarios"]
+allow = [
+  "driver",
+  "environment",
+  "fixtures",
+  "pages",
+  "parity",
+  "runner",
+  "scenarios",
+]
 dependency_mode = "opt-in"
-external_allow  = []
-external_mode   = "opt-in"
-name            = "root"
-paths           = ["src/lib.rs"]
+external_allow = []
+external_mode = "opt-in"
+name = "root"
+paths = ["src/lib.rs"]
 
 [[layers]]
 allow           = ["environment"]
@@ -38,10 +46,10 @@ paths           = ["src/driver.rs"]
 [[layers]]
 allow           = ["driver", "environment", "fixtures"]
 dependency_mode = "opt-in"
-external_allow  = []
+external_allow  = ["toml"]
 external_mode   = "opt-in"
 name            = "pages"
-paths           = ["src/pages.rs"]
+paths           = ["src/pages.rs", "src/pages/**"]
 
 [[layers]]
 allow           = ["driver", "pages", "environment"]
@@ -52,7 +60,7 @@ name            = "scenarios"
 paths           = ["src/scenarios.rs"]
 
 [[layers]]
-allow           = []
+allow           = ["environment", "driver", "runner", "scenarios", "parity"]
 dependency_mode = "opt-in"
 external_allow  = ["scrinium_e2e"]
 external_mode   = "opt-in"
@@ -66,3 +74,11 @@ external_allow  = []
 external_mode   = "opt-in"
 name            = "parity"
 paths           = ["src/parity.rs"]
+
+[[layers]]
+allow           = ["environment"]
+dependency_mode = "opt-in"
+external_allow  = ["tempfile", "toml"]
+external_mode   = "opt-in"
+name            = "runner"
+paths           = ["src/runner.rs"]

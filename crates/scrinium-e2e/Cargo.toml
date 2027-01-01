@@ -12,6 +12,7 @@ workspace = true
 data-encoding = "2"
 rusqlite      = { features = ["bundled"], version = "0.44" }
 tempfile      = { default-features = false, version = "3" }
+toml          = "1"
 
 [target.'cfg(unix)'.dependencies]
 nix = { features = ["process", "signal"], version = "0.31" }
