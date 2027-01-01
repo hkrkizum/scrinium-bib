@@ -3,11 +3,11 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
     let manifest = try { open Cargo.toml } catch {|err| error make $err.raw }
     let root = $manifest.workspace.members | each {|dir| $"($dir)/Cargo.toml" }
     let commands = $config.policy.check | where scope in [fast full] | each {|row|
-        let command = $config.tasks | get -o $row.task
-        if $command == null {error make --unspanned $"Missing task ($row.task)"}
+        let command = $config.tasks | get --optional $row.task
+        if $command == null { error make --unspanned $"Missing task ($row.task)" }
         $command.run? | default []
     } | flatten | str join (char nl)
-    let manifests = $paths | where $it ends-with '/Cargo.toml'
+    let manifests = $paths | where $it ends-with /Cargo.toml
     for path in $root {
         if $path not-in $manifests { error make --unspanned $"Missing workspace member ($path)" }
     }
@@ -34,6 +34,7 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
     }
 }
 
+# Verify that every documented scope, ID and runner appears in the same order.
 export def check-table [manual: string, rows: table]: nothing -> nothing {
     let actual = $manual | parse --regex '(?m)^\| (fast|full|external|package) \| \x60([^\x60]+)\x60 \| ([^ |]+) \|' | each {|row| $row | values | str join ' ' }
     let expected = $rows | each {|row| $"($row.scope) ($row.id) ($row.os)" }

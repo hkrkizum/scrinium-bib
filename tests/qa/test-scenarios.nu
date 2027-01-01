@@ -16,9 +16,9 @@ def check [rows: list<any>, source: string]: nothing -> nothing {
     assert equal $dispatch.id $rows.id
     for row in $rows {
         assert ($row.id | str starts-with $"($row.suite).")
-        assert equal $row.owner 'desktop-qa'
+        assert equal $row.owner desktop-qa
         assert (
-            ($row.observation | is-not-empty) and ($row.function | is-not-empty) and ($row.source | str ends-with '.py')
+            ($row.observation | is-not-empty) and ($row.function | is-not-empty) and ($row.source | str ends-with .py)
         )
     }
 }
@@ -30,10 +30,10 @@ def main []: nothing -> nothing {
     for bad in [
         ($rows | drop)
         ($rows | append ($rows | first))
-        ($rows | update 0.owner 'legacy')
+        ($rows | update 0.owner legacy)
     ] {
         assert error { check $bad $source }
     }
-    assert error { check $rows ($source | str replace --all 'library.references' 'library.something') }
+    assert error { check $rows ($source | str replace --all library.references library.something) }
     print $"Verified ($rows | length) legacy observations against Rust dispatch"
 }

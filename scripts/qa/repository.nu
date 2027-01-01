@@ -74,13 +74,14 @@ def imports [name: path, ...paths: string]: nothing -> list<string> {
         let package = if $statement.package == null {
             ''
         } else {
-            $statement.package | str trim --left --char '.' | str replace --all '.' '/'
+            $statement.package | str trim --left --char . | str replace --all . /
         }
         let items = $statement.items | str replace --all --regex '[()]' '' | split row ',' | each {|item|
-            let member = $item | str trim | str replace --regex '\s+as\s+.*' '' | str replace --all '.' '/'
+            let imported = $item | str trim | str replace --regex '\s+as\s+.*' ''
+            let member = $imported | str replace --all . /
             if $package == '' { $member } else { $"($package)/($member)" }
         }
-        for module in ($items | append $package | where $it != '') {
+        for module in ($items | append $package | compact --empty) {
             let sibling = $"($parent)/($module).py"
             if $sibling in $paths {
                 $dependencies ++= [$sibling]
@@ -93,21 +94,23 @@ def imports [name: path, ...paths: string]: nothing -> list<string> {
     $dependencies | uniq | sort
 }
 
-def cycles [graph: record]: nothing -> list<string> {
-    $graph | columns | where {|origin|
-        mut pending = $graph | get -o $origin
+def cycles []: record -> list<string> {
+    let graph = $in
+    let cyclic = {|origin|
+        mut pending = $graph | get --optional $origin
         if $pending == null { error make --unspanned $"Missing origin: ($origin)" }
         mut visited = []
         while ($pending | is-not-empty) {
             let node = $pending | first
             if $node == $origin { return true }
             $visited ++= [$node]
-            let targets = $graph | get -o $node
-            if $targets == null {error make --unspanned $"Missing node: ($node)"}
+            let targets = $graph | get --optional $node
+            if $targets == null { error make --unspanned $"Missing node: ($node)" }
             $pending = $pending | skip 1 | append $targets | uniq | where $it not-in $visited
         }
         false
     }
+    $graph | columns | where $cyclic
 }
 
 def check-python [files: table, ledger: table]: nothing -> nothing {
@@ -141,8 +144,7 @@ def check-python [files: table, ledger: table]: nothing -> nothing {
         }
         $graph = $graph | insert $name $targets
     }
-    let cyclic = cycles $graph
-    print $"Python: ($paths | length) registered files. Modules in cycles: ($cyclic | length)."
+    let cyclic = $graph | cycles
     if ($cyclic | is-not-empty) { error make --unspanned $"Python dependency cycle: ($cyclic | str join ', ')" }
 }
 
@@ -154,9 +156,9 @@ def check-invocations [source: record, ledger: table]: nothing -> nothing {
     let calls = $content | str replace --all --regex '\\\r?\n\s*' ' ' | parse --regex '(?m)\bpython(?:3(?:\.\d+)?)?(?:\.exe)?[ \t]+(?<args>[^\r\n]+)'
     for call in $calls {
         let args = $call.args | str replace --regex '^(?:-[BIPs]+[ \t]+)*' ''
-        if $args =~ '^--version\b' { continue }
+        if $args =~ ^--version\b { continue }
         if $path in [scripts/dev/welcome.nu] and $args =~ "^= try" { continue }
-        if $path in [scripts/qa/yomiyasu.nu] and $args =~ '^\$linter\b' { continue }
+        if $path in [scripts/qa/yomiyasu.nu] and $args =~ ^\$linter\b { continue }
         if $path == tests/quality/test_experiments.nu and $args =~ '^-m (unittest discover|pydoc) ' { continue }
         let target = $args | str replace --regex '["\x27,\s].*$' ''
         if $target in $ledger.path { continue }
@@ -191,7 +193,7 @@ def check-inputs [files: table, ledger: table]: nothing -> nothing {
             check-invocations {path: $name, text: $text} $ledger
         }
         if $name =~ '^(qa/|experiments/|\.github/)' { continue }
-        let normalized = $text | str replace --all '\' '/'
+        let normalized = $text | str replace --all \ /
         let root_file = $normalized =~ '(?:\.\./)+(?:README|AGENTS)\.md|(?:open|read|include_str!|include_bytes!|cp|copy|readFile|\.join)\s*\(?\s*["\x27]?(?:\./)?(?:README|AGENTS)\.md'
         if $root_file or $normalized =~ '(?:^|[\s/"\x27(])docs(?:/|["\x27])' {
             error make --unspanned $"Forbidden documentation input: ($name)"
@@ -200,15 +202,22 @@ def check-inputs [files: table, ledger: table]: nothing -> nothing {
 }
 
 def inspect [output: path, files: table]: nothing -> record {
+    let policy = try {
+        open ($output | path join qa/policy.toml) | get documentation
+    } catch {|err|
+        error make $err.raw
+    }
     try {
         cd $output
-        let policy = (open qa/policy.toml).documentation
         if $policy.git_mode != '100644' { error make --unspanned 'Unsafe documentation mode' }
         check-docs $files $policy
         let ledger = open qa/python.tsv
         check-python $files $ledger
         check-inputs $files $ledger
-        $policy
+        {
+            policy: $policy
+            python: ($ledger | length)
+        }
     } catch {|err| error make $err.raw }
 }
 
@@ -218,7 +227,8 @@ export def isolate [snapshot: record, verify: closure]: nothing -> nothing {
     let temp = mktemp --directory
     let previous = $env.PWD
     try {
-        let product = $snapshot.paths | where {|name| not (in-docs $name $policy) }
+        let production = {|name| not (in-docs $name $policy) }
+        let product = $snapshot.paths | where $production
         materialize {tree: $snapshot.tree, paths: $product} $temp
         cd $temp
         hide-env --ignore-errors GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
@@ -235,19 +245,19 @@ export def isolate [snapshot: record, verify: closure]: nothing -> nothing {
 def build-products [repository: path]: nothing -> nothing {
 
     # Match each workspace's dependency cache while building from new source paths.
+    let core = $env.CARGO_TARGET_DIR? | default ($repository | path join target) | path expand
+    let desktop = $env.CARGO_TARGET_DIR? | default ($repository | path join crates/scrinium-bib/target) | path expand
     try {
-        let core = $env.CARGO_TARGET_DIR? | default ($repository | path join target) | path expand
-        let desktop = $env.CARGO_TARGET_DIR? | default ($repository | path join crates/scrinium-bib/target) | path expand
         cargo build --target-dir $core --locked --package reference-cli
         cargo build --target-dir $desktop --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib
         let config = open dist-workspace.toml
         let release = $"v($config.package.version)"
         let plan = dist plan --tag $release --output-format=json | from json
         for target in $config.dist.targets {
-            let ext = if $target =~ 'windows' { '.exe' } else { '' }
+            let ext = if $target =~ windows { '.exe' } else { '' }
             let archive = if $ext == "" { "tar.gz" } else { "zip" }
             let name = $"scrinium-bib-($target).($archive)"
-            let paths = $plan.artifacts | get -o $name | get -o assets.path
+            let paths = $plan.artifacts | get --optional $name | get --optional assets.path
             if $"scrinium-bib($ext)" not-in ($paths | default []) {
                 error make --unspanned $"Missing product in release plan: ($target)"
             }
@@ -255,7 +265,10 @@ def build-products [repository: path]: nothing -> nothing {
     } catch {|err| error make $err.raw }
 }
 
-def main [--commit: string, --without-docs]: nothing -> nothing {
+def main [
+    --commit: string # Git revision to check instead of the staged tree
+    --without-docs # Build the products in a temporary tree with documentation omitted
+]: nothing -> nothing {
     let reference = if $commit != null { $commit } else if $env.GITHUB_ACTIONS? == 'true' { 'HEAD' } else { null }
     let tree = if $reference == null {
         git-value write-tree | str trim
@@ -276,7 +289,9 @@ def main [--commit: string, --without-docs]: nothing -> nothing {
     try {
         let output = $temp | path join source
         materialize {tree: $tree, paths: $sources} $output
-        let policy = inspect $output $files
+        let summary = inspect $output $files
+        let policy = $summary.policy
+        print $"Python: ($summary.python) registered files. Modules in cycles: 0."
         if $without_docs {
             isolate {tree: $tree, paths: $sources, policy: $policy} { build-products $previous }
         }

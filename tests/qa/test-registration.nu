@@ -7,7 +7,7 @@ def main []: nothing -> nothing {
     let tasks = (read-config mise.toml).tasks
     let manual = read-text docs/qa-ja.md
     check-table $manual $policy.check
-    assert error { check-table ($manual | str replace -a 'qa:docs' 'other') $policy.check }
+    assert error { check-table ($manual | str replace --all qa:docs other) $policy.check }
     assert error { check-table $manual ($policy.check | drop) }
     let paths = git ls-files --cached --others --exclude-standard -z -- tests crates | split row (char nul) | compact --empty
     let config = {tasks: $tasks, policy: $policy}
