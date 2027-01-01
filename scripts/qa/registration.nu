@@ -1,34 +1,62 @@
+# Only the order of whole package selectors may vary. Reject filters, positional
+# arguments, skipped targets and options that bypass execution.
+def check-packages [line: string, rule: record]: nothing -> nothing {
+    let workspace = $rule.task == qa:test:core
+    let flag = if $workspace { '--exclude' } else { '-p' }
+    let start = [cargo nextest run '--locked'] | append (if $workspace { ['--workspace'] } else { [] })
+    let targets = if $rule.task == product:check { ['--all-targets' '--run-ignored' all] } else { [] }
+    let end = $targets | append ['--no-tests' fail]
+    let args = $line | split row ' '
+    let selectors = $args | skip ($start | length) | drop ($end | length) | chunks 2 | each {|pair| $pair | str join ' ' } | sort
+    let expected = $rule.names | each {|name| $"($flag) ($name)" } | sort
+    if ($args | first ($start | length)) != $start or ($args | last ($end | length)) != $end or $selectors != $expected {
+        error make --unspanned $"Invalid nextest selection in ($rule.task): ($line)"
+    }
+}
+
 # Compare actual registered commands and discovered suites, not just names in a policy.
 export def check-suites [paths: list<string>, config: record]: nothing -> nothing {
     let manifest = try { open Cargo.toml } catch {|err| error make $err.raw }
     let root = $manifest.workspace.members | each {|dir| $"($dir)/Cargo.toml" }
-    let commands = $config.policy.check | where scope in [fast full] | each {|row|
+    let scheduled = $config.policy.check | where scope in [fast full] | each {|row|
         let command = $config.tasks | get --optional $row.task
         if $command == null { error make --unspanned $"Missing task ($row.task)" }
-        $command.run? | default []
-    } | flatten | str join (char nl)
+        [$command.run?] | compact | flatten | each {|line| {task: $row.task, command: $line} }
+    } | flatten
+    let commands = $scheduled.command | str join (char nl)
     let manifests = $paths | where $it ends-with /Cargo.toml
     for path in $root {
         if $path not-in $manifests { error make --unspanned $"Missing workspace member ($path)" }
     }
-    let direct = $commands | lines | where $it starts-with 'cargo nextest run'
-    if not ($direct | any {|line| '--workspace' in $line }) { error make --unspanned 'Workspace tests missing' }
-    for member in $manifest.workspace.members {
-        let name = $member | path basename
-        let runs = $direct | each {|line|
-            let args = $line | split row ' '
-            let selected = if '--workspace' in $args { $name not-in $args } else { $name in $args }
-            if $selected and $member not-in $manifest.workspace.default-members {
-                for flag in ['--all-targets' '--run-ignored all' '--no-tests fail'] {
-                    if $flag not-in $line { error make --unspanned $"Missing ($flag) for ($name)" }
-                }
-            }
-            if $selected { $line }
-        }
-        if ($runs | length) != 1 { error make --unspanned $"Missing or repeated tests for ($name)" }
+    let qa = [scrinium-e2e scrinium-qa]
+    let defaults = $manifest.workspace.default-members
+    let product = $manifest.workspace.members | where $it not-in $defaults | path basename
+    if not ($qa | all {|name| $"crates/($name)" in $defaults and $"crates/($name)" in $manifest.workspace.members }) {
+        error make --unspanned 'Missing QA workspace members'
     }
-    for path in ($manifests | where $it not-in $root) {
-        if not ($direct | any {|line| $path in $line }) { error make --unspanned $"Unregistered manifest ($path)" }
+    let direct = $scheduled | where command =~ \bcargo\s+nextest\b
+    for rule in [
+        {task: 'qa:automation:rust', names: $qa}
+        {task: 'product:check', names: $product}
+        {
+            task: 'qa:test:core'
+            names: [...$qa ...$product]
+        }
+    ] {
+        let runs = $direct | where task == $rule.task
+        if ($runs | length) != 1 { error make --unspanned $"Missing or repeated nextest run for ($rule.task)" }
+        check-packages ($runs.command | first) $rule
+    }
+    let docs = $scheduled | where command =~ \bcargo\s+test\b
+    if $docs != [
+        {task: 'qa:test:core', command: 'cargo test --locked --doc'}
+    ] {
+        error make --unspanned 'Expected all core doctests'
+    }
+    let experiments = $manifests | where $it not-in $root | each {|path| $"cargo nextest run --locked --manifest-path ($path)" } | sort
+    let actual = $direct | where task == compare:check | get command | each {|line| $line | str replace --regex ' --no-tests fail$' '' } | sort
+    if $actual != $experiments or ($direct | length) != 3 + ($experiments | length) {
+        error make --unspanned 'Unexpected nextest run or unregistered comparison manifest'
     }
     let called = try {
         [
