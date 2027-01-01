@@ -2,9 +2,9 @@
 mod actions;
 mod fixture;
 mod soak;
+use self::actions::Screen;
 use super::{lifetime::Lifetime, session::Session};
 use crate::{driver::Desktop, environment::Result, fixtures::read_db};
-use actions::Screen;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

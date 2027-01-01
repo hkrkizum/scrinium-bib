@@ -11,6 +11,29 @@ fn main() -> Result {
         [cmd, engine, case, binary, reports] if cmd == "compare" => {
             scrinium_e2e::parity::compare(engine, case, binary, Path::new(reports))
         }
+        #[cfg(target_os = "linux")]
+        [cmd, task, rest @ ..] if cmd == "perf" => {
+            scrinium_e2e::environment::worker(|| match task.as_str() {
+                "desktop" => scrinium_e2e::perf::desktop::run(rest),
+                "library-screen" => scrinium_e2e::perf::library_screen::run(rest),
+                "word-many" => {
+                    let [binary] = rest else {
+                        return Err("word-many BINARY".into());
+                    };
+                    let dir = Path::new("target/e2e/word-many");
+                    let d = Desktop::new(Path::new(binary), dir)?;
+                    d.scenario("word-many");
+                    let result = scrinium_e2e::perf::word_many::measure(&d);
+                    let clean = d.finish();
+                    let row = result?;
+                    clean?;
+                    println!("{row}");
+                    Ok(())
+                }
+                "word-preview" => scrinium_e2e::perf::word_preview::run(rest),
+                _ => Err("unknown measurement".into()),
+            })
+        }
         [cmd] if cmd == "lease" => lease(),
         [cmd, binary, reports] if cmd == "run" => {
             let jobs = scrinium_e2e::runner::jobs(

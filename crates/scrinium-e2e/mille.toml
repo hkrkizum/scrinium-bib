@@ -69,12 +69,20 @@ name            = "scenarios"
 paths           = ["src/scenarios.rs"]
 
 [[layers]]
-allow           = ["documents", "environment", "driver", "runner", "scenarios", "parity"]
+allow = [
+  "documents",
+  "environment",
+  "driver",
+  "runner",
+  "scenarios",
+  "parity",
+  "perf",
+]
 dependency_mode = "opt-in"
-external_allow  = ["scrinium_e2e"]
-external_mode   = "opt-in"
-name            = "desktop-qa"
-paths           = ["src/bin/**"]
+external_allow = ["scrinium_e2e"]
+external_mode = "opt-in"
+name = "desktop-qa"
+paths = ["src/bin/**"]
 
 [[layers]]
 allow           = ["environment"]
@@ -109,9 +117,18 @@ name = "documents"
 paths = ["src/documents/**"]
 
 [[layers]]
-allow           = ["driver", "environment", "documents", "fixtures", "pages"]
+allow = ["driver", "environment", "documents", "fixtures", "pages"]
 dependency_mode = "opt-in"
-external_allow  = ["nix", "serde_json", "tempfile", "zip", "roxmltree", "sha2"]
-external_mode   = "opt-in"
-name            = "perf"
-paths           = ["src/perf.rs", "src/perf/**"]
+external_allow = [
+  "data_encoding",
+  "nix",
+  "rusqlite",
+  "serde_json",
+  "tempfile",
+  "zip",
+  "roxmltree",
+  "sha2",
+]
+external_mode = "opt-in"
+name = "perf"
+paths = ["src/perf.rs", "src/perf/**"]
