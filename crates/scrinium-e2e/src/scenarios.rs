@@ -6,36 +6,15 @@ use crate::{
 };
 use std::time::Duration;
 
-/// Matched subset of library.references, never credited as a full-suite pass.
-pub fn pilot(d: &Desktop, case: &str) -> Result {
-    d.scenario("library.pilot");
-    references(d, Some(case))?;
-    println!("PASS library.pilot");
-    Ok(())
-}
-
-fn references(d: &Desktop, case: Option<&str>) -> Result<(String, String)> {
+fn references(d: &Desktop) -> Result<(String, String)> {
     use crate::pages::library;
-    let full = case.is_none();
-    let case = case.unwrap_or_default();
     let a = Work("alpine", "ridge");
     let b = Work("boreal", "forest");
     let (ridge, forest) = d.start(None, |d| {
         pages::ready(d)?;
-        if case == "pilot-exit" {
-            d.interrupt()?;
-            d.wait("unexpected exit", || Ok(false))?;
-        }
-        if case == "pilot-timeout" {
-            d.wait_for("forced deadline", Duration::from_millis(200), || Ok(false))?;
-        }
-        if full {
-            library::shortcuts(d)?;
-        }
+        library::shortcuts(d)?;
         let ridge = a.register(d)?;
-        if full {
-            library::cancel_trash(d)?;
-        }
+        library::cancel_trash(d)?;
         pages::new_work(d)?;
         let forest = b.register(d)?;
         if ridge == forest {
@@ -46,22 +25,13 @@ fn references(d: &Desktop, case: Option<&str>) -> Result<(String, String)> {
     d.start(Some(&d.db), |d| {
         a.persisted(d, &ridge)?;
         b.persisted(d, &forest)?;
-        if full {
-            library::sort(d, &ridge, &forest)?;
-        }
-        if case == "pilot-wrong" {
-            a.search(d, &forest, Duration::from_secs(1))?;
-        }
+        library::sort(d, &ridge, &forest)?;
         a.search(d, &ridge, Duration::from_secs(25))?;
         b.search(d, &forest, Duration::from_secs(25))?;
-        if full {
-            library::save(d)?;
-        }
+        library::save(d)?;
         Ok(())
     })?;
-    if full {
-        d.start(Some(&d.db), |d| library::reopen(d, &ridge, &forest))?;
-    }
+    d.start(Some(&d.db), |d| library::reopen(d, &ridge, &forest))?;
     Ok((ridge, forest))
 }
 
@@ -100,7 +70,7 @@ pub fn suite(d: &Desktop, suite: &str) -> Result {
     match suite {
         "library" => {
             scenario(d, "library.retired-commands", retired)?;
-            let (ridge, forest) = scenario(d, "library.references", |d| references(d, None))?;
+            let (ridge, forest) = scenario(d, "library.references", references)?;
             scenario(d, "library.workspace", pages::workspace::exercise)?;
             scenario(d, "library.research", pages::research::research)?;
             scenario(d, "library.discovery", pages::research::discovery)?;

@@ -27,7 +27,6 @@ allow = [
   "environment",
   "fixtures",
   "pages",
-  "parity",
   "perf",
   "runner",
   "scenarios",
@@ -77,7 +76,6 @@ allow = [
   "driver",
   "runner",
   "scenarios",
-  "parity",
   "perf",
 ]
 dependency_mode = "opt-in"
@@ -85,14 +83,6 @@ external_allow = ["scrinium_e2e"]
 external_mode = "opt-in"
 name = "desktop-qa"
 paths = ["src/bin/desktop-qa.rs"]
-
-[[layers]]
-allow           = ["environment"]
-dependency_mode = "opt-in"
-external_allow  = []
-external_mode   = "opt-in"
-name            = "parity"
-paths           = ["src/parity.rs"]
 
 [[layers]]
 allow           = ["environment"]

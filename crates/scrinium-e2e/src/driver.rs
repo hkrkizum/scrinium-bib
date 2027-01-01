@@ -208,14 +208,6 @@ impl Desktop {
             .map(Owned::pid)
             .ok_or_else(|| "no active application".into())
     }
-    /// Explicit fault injection for the comparison only.
-    pub fn interrupt(&self) -> Result {
-        self.app
-            .borrow_mut()
-            .as_mut()
-            .ok_or("no process")?
-            .interrupt()
-    }
     /// Run an application session and require a normal WM_DELETE_WINDOW exit.
     pub fn start<T>(
         &self,

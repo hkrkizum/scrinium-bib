@@ -9,9 +9,9 @@ mod installer;
 #[path = "windows_ui.rs"]
 mod ui;
 #[cfg(windows)]
-pub(super) use installer::exercise;
+pub(super) use self::installer::exercise;
 #[cfg(windows)]
-pub(super) use ui::startup;
+pub(super) use self::ui::startup;
 
 fn selected(pid: u32, title: &str, visible: bool, expected: u32, name: &str) -> bool {
     visible && pid == expected && title.starts_with("Scrinium Bib - ") && title.ends_with(name)
