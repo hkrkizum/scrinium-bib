@@ -79,7 +79,7 @@ def exercise_recovery(desktop):
 
     def submit_enabled():
         # The right edge of the primary button is solid navy when enabled.
-        return min(desktop.pixels(1473, 845, 5, 5)) < 40
+        return min(desktop.pixels(1473, 816, 5, 5)) < 40
 
     def enter_path(y, path):
         def entered():
@@ -97,11 +97,11 @@ def exercise_recovery(desktop):
 
     def rejected():
         # The progress message and final error occupy the same status line.
-        rgb = desktop.pixels(20, 834, 225, 30)
+        rgb = desktop.pixels(20, 805, 225, 30)
         return any(red > blue + 75 for red, blue in zip(rgb[::3], rgb[2::3]))
 
     def preview(preview_y, result):
-        desktop.click(1440, 848)
+        desktop.click(1440, 819)
         desktop.wait(
             "preflight summary",
             lambda: text_at(32, preview_y, 280, 65) and submit_enabled(),
@@ -111,14 +111,14 @@ def exercise_recovery(desktop):
 
     def confirm(preview_y, result):
         preview(preview_y, result)
-        desktop.click(1440, 848)
+        desktop.click(1440, 819)
         # The file can appear while the progress message is still visible.
         # The wizard ignores close requests until it enables Submit again.
         desktop.wait(
             "completed backup or restore",
             lambda: (
                 result.is_file()
-                and text_at(20, 834, 225, 30)
+                and text_at(20, 805, 225, 30)
                 and submit_enabled()
                 and not rejected()
             ),
@@ -158,7 +158,7 @@ def exercise_recovery(desktop):
         desktop.click(188, 34)  # Restore to a different directory
         enter_path(303, snapshot)
         enter_path(391, desktop.db.parent)
-        desktop.click(1440, 848)
+        desktop.click(1440, 819)
         desktop.wait("non-empty destination rejected", rejected)
         enter_path(391, restored)
         confirm(550, recovered)
