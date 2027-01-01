@@ -115,6 +115,8 @@ impl From<Merge> for Event {
 
 #[derive(Default)]
 pub struct Review {
+    // Candidates, exclusion settings and undo all belong to one physical file.
+    owner: Option<(std::path::PathBuf, reference_storage::LibraryFile)>,
     pub committed: bool,
     scan: Option<Scan>,
     pair: Option<Pair>,
@@ -200,7 +202,20 @@ impl Review {
         action: Action,
     ) -> Result<&'static str, StorageError> {
         self.committed = false;
+        let file = reference_storage::LibraryFile::capture(path)?;
+        let changed = || StorageError::InvalidField("changed review library");
+        if self
+            .owner
+            .as_ref()
+            .is_some_and(|(db, id)| db != path || id != &file)
+        {
+            return Err(changed());
+        }
         let mut store = SqliteStore::open_existing(path)?;
+        if reference_storage::LibraryFile::capture(path)? != file {
+            return Err(changed());
+        }
+        self.owner.get_or_insert_with(|| (path.to_owned(), file));
         let no_pair = StorageError::InvalidField("no duplicate candidate");
         let mut message = "";
         self.history = None;
@@ -350,6 +365,38 @@ mod tests {
     use super::*;
     use reference_application::ReferenceStore;
     use reference_domain::{Bibliography, CitationKey, ReferenceKind};
+
+    #[test]
+    fn review_cannot_merge_or_undo_in_a_copy_or_replaced_database()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let a = dir.path().join("a.sqlite3");
+        let b = dir.path().join("b.sqlite3");
+        let mut store = SqliteStore::open(&a)?;
+        let work = &crate::services::samples::samples(None)?[0].bibliography;
+        for key in ["one", "two"] {
+            store.insert(&CitationKey::new(key).ok_or("invalid key")?, work)?;
+        }
+        drop(store);
+        std::fs::copy(&a, &b)?;
+        let mut review = Review::default();
+        review.perform(&a, Action::Again)?;
+        review.keeper = Some(0);
+        assert_eq!(review.perform(&b, Action::Merge), Err("changed"));
+        assert_eq!(SqliteStore::open_existing(&b)?.list()?.len(), 2);
+        review.keeper = Some(0);
+        assert_eq!(review.perform(&a, Action::Merge)?, "saved");
+        std::fs::copy(&a, &b)?;
+        assert_eq!(review.perform(&b, Action::Undo), Err("changed"));
+        assert!(review.can_undo());
+        assert_eq!(SqliteStore::open_existing(&b)?.list()?.len(), 1);
+        let old = dir.path().join("old");
+        std::fs::rename(&a, &old)?;
+        std::fs::copy(&old, &a)?;
+        assert_eq!(review.perform(&a, Action::Undo), Err("changed"));
+        assert_eq!(SqliteStore::open_existing(&a)?.list()?.len(), 1);
+        Ok(())
+    }
 
     #[test]
     fn accession_review_excludes_ris_numbers_after_endnote_abstract_updates()

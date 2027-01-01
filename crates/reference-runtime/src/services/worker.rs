@@ -15,7 +15,7 @@ use reference_application::{BrowsePage, PdfFilter, SearchFilter, SearchSort, Tra
 #[cfg(test)]
 use reference_domain::{Bibliography, LabelKind, ReferenceId};
 pub use reference_services::catalog::{Command, Event, Failure};
-use reference_storage::{SqliteStore, StorageError};
+use reference_storage::{LibraryFile, SqliteStore, StorageError};
 
 /// Map adapter-specific failures before delivering them to clients.
 pub fn storage_failure(error: StorageError) -> Failure {
@@ -111,7 +111,15 @@ impl Worker {
         let thread = thread::Builder::new()
             .name("library".into())
             .spawn(move || {
-                let store = match open(&path) {
+                let opened = || -> Result<_, StorageError> {
+                    let file = LibraryFile::capture(&path)?;
+                    let store = open(&path)?;
+                    if LibraryFile::capture(&path)? != file {
+                        return Err(StorageError::InvalidField("changed library"));
+                    }
+                    Ok((store, file))
+                };
+                let (store, file) = match opened() {
                     Ok(store) => store,
                     Err(error) => {
                         drop(requests);
@@ -119,6 +127,16 @@ impl Worker {
                         let _ = events.try_send(Event::OpenFailed(storage_failure(error)));
                         return;
                     }
+                };
+                // A publication opens a separate connection. Never redirect a stale
+                // request to a different library, even if its row IDs match.
+                let publish = |request: &PublishRequest| {
+                    if request.db != path
+                        || LibraryFile::capture(&path).as_ref().ok() != Some(&file)
+                    {
+                        return Err("sync-library");
+                    }
+                    publish(request)
                 };
                 report_cleanup(&events, store.pending_attachment_cleanup());
                 requests.interrupt_with(store.interrupt_handle());
@@ -192,6 +210,44 @@ mod tests {
     use reference_domain::{Author, ReferenceKind};
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn foreign_publication_never_reaches_the_injected_writer() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("catalog.sqlite3");
+        let other = dir.path().join("other.sqlite3");
+        drop(SqliteStore::open(&db)?);
+        std::fs::copy(&db, &other)?;
+        let (sent, received) = std::sync::mpsc::channel();
+        let (worker, events) = Worker::start(
+            db,
+            move |_| sent.send(()).map_err(|_| "unexpected disconnect"),
+            |_| Ok(()),
+        )?;
+        worker
+            .send(Command::Publish(ProjectCopy {
+                publication: PublishRequest {
+                    db: other,
+                    target: "Paper".into(),
+                    ids: vec![ReferenceId(1)],
+                    locator: None,
+                },
+                selection: vec![],
+                generation: 1,
+                ticket: crate::contracts::Copies::default().start(),
+            }))
+            .map_err(|_| "closed")?;
+        worker.shutdown().map_err(|_| "shutdown")?;
+        assert!(matches!(
+            events.recv_blocking()?,
+            Event::Published {
+                result: Err("sync-library"),
+                ..
+            }
+        ));
+        assert!(received.try_recv().is_err());
+        Ok(())
+    }
 
     #[test]
     fn publication_and_backup_hooks_run_in_order_on_the_worker() -> TestResult {
