@@ -18,7 +18,11 @@ def main []: nothing -> nothing {
             }
         }
         assert error { check-dependencies scrinium-bib $alias }
-        let internal = {dependencies: {foo: {path: ../reference-storage}}}
+        let internal = {
+            dependencies: {
+                foo: {path: ../reference-storage}
+            }
+        }
         assert error { check-dependencies scrinium-e2e $internal }
         let paths = glob crates/*/Cargo.toml
         assert ($paths | is-not-empty)
