@@ -57,7 +57,7 @@ pub(super) fn verify_pdf(profile: &Profile, binary: &Path, bytes: &[u8]) -> Resu
     )?)
 }
 
-fn worker(
+pub(crate) fn worker(
     profile: &Profile,
     binary: &Path,
     args: &[&str],
@@ -69,20 +69,42 @@ fn worker(
     source.write_all(input)?;
     source.rewind()?;
     let mut output = tempfile::tempfile_in(profile.root())?;
-    let status = Owned::spawn(
-        profile
-            .command(binary)
-            .args(args)
-            .stdin(source)
-            .stdout(output.try_clone()?),
-    )?
-    .wait(Duration::from_secs(seconds))?;
+    let mut command = profile.command(binary);
+    #[cfg(windows)]
+    {
+        command
+            .env("TEMP", profile.root())
+            .env("TMP", profile.root())
+            .env("USERPROFILE", profile.root());
+        for key in [
+            "SystemRoot",
+            "WINDIR",
+            "GITHUB_ACTIONS",
+            "RUNNER_ENVIRONMENT",
+            "SCRINIUM_TEST_STYLE_CLIPBOARD",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+    }
+    let status = Owned::spawn(command.args(args).stdin(source).stdout(output.try_clone()?))?
+        .wait(Duration::from_secs(seconds))?;
     if status.code().is_none() || status.success() != success {
         return Err(format!("{args:?}: unexpected worker exit {status}").into());
     }
     output.rewind()?;
     let mut frames = vec![];
-    output.take(32 * MIB).read_to_end(&mut frames)?;
+    // Three streamed BGRA rasters and a 32 MiB map must fit together.
+    let limit = if args == ["--docx-page-worker", "stream"] {
+        144 * MIB
+    } else {
+        32 * MIB
+    };
+    output.take(limit + 1).read_to_end(&mut frames)?;
+    if frames.len() as u64 > limit {
+        return Err("Oversized worker output".into());
+    }
     Ok(frames)
 }
 

@@ -11,6 +11,7 @@ pub use self::protocol::{check_odt_worker, frame, reply};
 use self::protocol::{odt_page, pdf_text};
 use super::{Document, MAIN, MIB, Package, Result, W, fs};
 use crate::environment::{Owned, Profile};
+pub(crate) use self::protocol::worker;
 #[cfg(test)]
 use serde_json::json;
 use std::{collections::BTreeMap, io::Read, path::Path, time::Duration};
