@@ -2,6 +2,10 @@
 
 このディレクトリには，検討時点の仕様や試験結果を残しています。現行の操作と検証コマンドは [利用者向けマニュアル](../README.md) と [開発者マニュアル](../development-ja.md) を参照してください。
 
+## v0.13.x の改善
+
+[実装レビュー](v0.13.0-review-ja.md) · [実装計画と受入条件](v0.13.x-plan-ja.md)
+
 ## 研究プロジェクトと文献分析
 
 [v0.13.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.13.0) で研究プロジェクト，PDF 全文索引，レビューと文献分析を公開しました。現行の[操作手順](../research-ja.md)と[依存方向](../architecture-ja.md#研究プロジェクトの判定と共有文献)を先に参照してください。下記は各段階での記録です。意味検索の初回設定には RTen INT8 を採用し，ONNX Runtime と Candle も選べます。
