@@ -5,7 +5,7 @@ use super::{
     staging::digest,
 };
 use crate::{Result, StorageError, StorageError::Attachment as Invalid};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::{fs, io};
 
 const SCHEMA: &str = "CREATE TABLE scrinium_cleanup_digest (
@@ -54,6 +54,37 @@ pub(crate) fn queue_work(tx: &Transaction<'_>, work: i64) -> Result<()> {
         queue(tx, id)?;
     }
     Ok(())
+}
+
+pub(super) fn retry(db: &mut Connection) -> Result<bool> {
+    let names = db
+        .prepare("SELECT path FROM attachment_cleanup")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for name in names {
+        let tx = crate::writers::foreground(db)?;
+        crate::migration::check_schema(&tx, false)?;
+        let sql = if installed(&tx)? {
+            "SELECT d.sha256 FROM attachment_cleanup c LEFT JOIN scrinium_cleanup_digest d USING(path) WHERE c.path=?1"
+        } else {
+            "SELECT NULL FROM attachment_cleanup WHERE path=?1"
+        };
+        // Re-read the receipt after acquiring the lock. Another opener may
+        // already have recovered or replaced it. One bad path cannot block
+        // unrelated jobs, and a failed job remains queued.
+        if let Some(expected) = tx
+            .query_row(sql, [&name], |row| row.get::<_, Option<String>>(0))
+            .optional()?
+            && matches!(
+                remove_unused(&tx, &name, Some(expected.as_deref().unwrap_or_default())),
+                Ok(true)
+            )
+        {
+            tx.execute("DELETE FROM attachment_cleanup WHERE path=?1", [&name])?;
+        }
+        tx.commit()?;
+    }
+    Ok(!db.prepare("SELECT 1 FROM attachment_cleanup")?.exists([])?)
 }
 
 pub(super) fn cleanup(tx: &Transaction<'_>) -> Result<()> {

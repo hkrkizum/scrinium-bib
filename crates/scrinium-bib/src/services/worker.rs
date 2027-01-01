@@ -316,9 +316,12 @@ fn execute<P>(
         Command::Restore(entries) => {
             Event::TrashChanged(library.restore(&entries).map_err(Failure::from))
         }
-        Command::DeletePermanently(entries) => {
-            Event::TrashChanged(library.delete_permanently(&entries).map_err(Failure::from))
-        }
+        Command::DeletePermanently(entries) => Event::TrashChanged(
+            library
+                .delete_permanently(&entries)
+                .map(|_| ())
+                .map_err(Failure::from),
+        ),
         Command::Index(query) => {
             let scope = match query.scope {
                 Scope::All => ListScope::Active(None),

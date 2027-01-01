@@ -670,3 +670,45 @@ fn rescue_truncated_managed_pdf_keeps_exact_previous_bytes() -> TestResult {
     assert_eq!(store.pending_attachment_cleanup()?, 0);
     Ok(())
 }
+
+#[test]
+fn cleanup_after_commit_keeps_failed_jobs_and_retries() -> TestResult {
+    use reference_application::Cleanup;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let managed = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let link = store.attach(work, &source, Role::Other, Mode::External)?;
+    let name = managed
+        .path
+        .file_name()
+        .ok_or("path")?
+        .to_str()
+        .ok_or("utf8")?;
+    assert_eq!(store.remove_attachment(&managed)?, Cleanup::Complete);
+    fs::create_dir(&managed.path)?;
+    let con = Connection::open(&path)?;
+    con.execute("INSERT INTO attachment_cleanup(path) VALUES(?1)", [name])?;
+    assert_eq!(store.remove_attachment(&link)?, Cleanup::Pending);
+    assert!(store.attachments(work)?.is_empty());
+    store.move_to_trash(&[work])?;
+    let id = con.query_row("SELECT id FROM trash WHERE work_id=?1", [work.0], |r| {
+        r.get(0)
+    })?;
+    assert_eq!(
+        store.delete_permanently(&[TrashEntry { id, work_id: work }])?,
+        Cleanup::Pending
+    );
+    assert!(!con.prepare("SELECT 1 FROM works")?.exists([])?);
+    assert_eq!(store.pending_attachment_cleanup()?, 1);
+    assert!(managed.path.is_dir());
+    fs::remove_dir(&managed.path)?;
+    assert_eq!(
+        SqliteStore::open_existing(path)?.pending_attachment_cleanup()?,
+        0
+    );
+    assert_eq!(fs::read(source)?, PDF);
+    Ok(())
+}

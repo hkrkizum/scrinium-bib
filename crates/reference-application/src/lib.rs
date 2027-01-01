@@ -28,6 +28,6 @@ pub use crate::search::{
 };
 pub use crate::snapshot::{ResearchSnapshotReader, WorksheetSession};
 pub use crate::sort::{SearchSort, SortColumn, SortDirection};
-pub use crate::trash::{TrashEntry, TrashError, TrashStore};
+pub use crate::trash::{Cleanup, TrashEntry, TrashError, TrashStore};
 pub use crate::viewport::{ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter};
 pub use crate::worksheet::{ThemeEdit, WorksheetStore};

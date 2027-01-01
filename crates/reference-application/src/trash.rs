@@ -4,6 +4,15 @@ use thiserror::Error;
 
 use crate::library::{Library, ReferenceStore};
 
+/// Post-commit result. Neither state calls for repeating the deletion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cleanup {
+    /// No managed copy is waiting for cleanup.
+    Complete,
+    /// A retry or inspection is needed. The durable queue is authoritative.
+    Pending,
+}
+
 /// Reason why the selected batch could not be changed.
 #[derive(Debug, Error)]
 pub enum TrashError<E> {
@@ -24,8 +33,10 @@ pub trait TrashStore: ReferenceStore {
     fn restore(&mut self, entries: &[TrashEntry]) -> Result<(), TrashError<Self::Error>>;
 
     /// Remove only the given trash receipts and their works, reserving citation keys.
-    fn delete_permanently(&mut self, entries: &[TrashEntry])
-    -> Result<(), TrashError<Self::Error>>;
+    fn delete_permanently(
+        &mut self,
+        entries: &[TrashEntry],
+    ) -> Result<Cleanup, TrashError<Self::Error>>;
 }
 
 impl<S: TrashStore> Library<S> {
@@ -43,7 +54,7 @@ impl<S: TrashStore> Library<S> {
     pub fn delete_permanently(
         &mut self,
         entries: &[TrashEntry],
-    ) -> Result<(), TrashError<S::Error>> {
+    ) -> Result<Cleanup, TrashError<S::Error>> {
         self.0.delete_permanently(entries)
     }
 }

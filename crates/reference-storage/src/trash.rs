@@ -1,4 +1,4 @@
-use reference_application::{TrashEntry, TrashError, TrashStore};
+use reference_application::{Cleanup, TrashEntry, TrashError, TrashStore};
 use reference_domain::ReferenceId;
 use rusqlite::Transaction;
 
@@ -56,7 +56,10 @@ impl TrashStore for SqliteStore {
         self.write_trash(|tx| Ok(remove_receipts(tx, entries)?))
     }
 
-    fn delete_permanently(&mut self, entries: &[TrashEntry]) -> WriteResult {
+    fn delete_permanently(
+        &mut self,
+        entries: &[TrashEntry],
+    ) -> Result<Cleanup, TrashError<StorageError>> {
         self.write_trash(|tx| {
             if !remove_receipts(tx, entries)? {
                 return Ok(false);
@@ -83,7 +86,7 @@ impl TrashStore for SqliteStore {
             crate::index::flush(tx)?;
             Ok(true)
         })?;
-        self.cleanup_attachments().map_err(storage)
+        Ok(self.cleanup_attachments())
     }
 }
 
