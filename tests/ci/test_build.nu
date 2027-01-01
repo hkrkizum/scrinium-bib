@@ -1,12 +1,16 @@
 use std/assert
 
-def command [job: record, id: string]: nothing -> string {
-    let matching = $job.steps | where {|step| $step.id? == $id }
+def step [job: record, id: string]: nothing -> record {
+    let matching = $job.steps | where id? == $id
     assert equal ($matching | length) 1 $"Expected exactly one step: ($id)"
-    $matching | first | get run
+    $matching | first
 }
 
-def verify [build: record]: nothing -> nothing {
+def command [job: record, id: string]: nothing -> string {
+    step $job $id | get run
+}
+
+def verify-common [build: record]: nothing -> nothing {
     let jobs = $build.jobs
     assert equal $build.permissions {contents: read}
     assert equal $build.on.push.branches [main]
@@ -19,11 +23,11 @@ def verify [build: record]: nothing -> nothing {
     assert ('release_version.nu check' in (command $jobs.changes version))
     assert ('scope.nu ci' in (command $jobs.changes diff))
     assert ('release.nu plan' in (command $jobs.changes release))
-    let refs = ($jobs.changes.steps | where {|step| $step.id? == diff } | first).env.BASE_SHA
+    let refs = (step $jobs.changes diff).env.BASE_SHA
     assert ('github.event.pull_request.base.sha || github.event.before' in $refs)
     let checks = $jobs.checks
     assert equal $checks.if "needs.changes.outputs.source == ''"
-    let setup = $checks.steps | where {|step| $step.uses? == './.github/actions/setup' } | first
+    let setup = $checks.steps | where uses? == ./.github/actions/setup | first
     assert equal $setup.with {profile: desktop lane: desktop}
     assert ('if' not-in $setup)
     assert ('mise run -j 1 qa:fast' in (command $checks fast))
@@ -34,14 +38,17 @@ def verify [build: record]: nothing -> nothing {
         $checks.steps
         | any {|step| 'run' in $step and 'scripts/ci/evidence.nu start' in $step.run }
     )
-    let cache = $checks.steps | where {|step| $step.id? == external-cache } | first
-    assert equal $cache.with.path "target/qa-external"
+    let cache = step $checks external-cache
+    assert equal $cache.with.path target/qa-external
     assert ("qa/external.toml" in $cache.with.key)
     for id in [fast full external] {
-        let step = $checks.steps | where {|entry| $entry.id? == $id } | first
+        let step = step $checks $id
         let scope = if $id == fast { 'fast' } else { 'full' }
         assert equal $step.if $"env.SCOPE == '($scope)'"
     }
+}
+
+def verify-distribution [jobs: record]: nothing -> nothing {
     assert equal $jobs.package.strategy.fail-fast false
     assert equal $jobs.package.strategy.matrix.platform [linux windows]
     assert equal $jobs.linux.strategy.fail-fast false
@@ -50,7 +57,7 @@ def verify [build: record]: nothing -> nothing {
     assert ('GITHUB_OUTPUT' in (command $jobs.linux runtime))
     assert ('GITHUB_OUTPUT' in (command $jobs.windows startup))
     assert ('GITHUB_OUTPUT' in (command $jobs.windows installer))
-    let helpers = $jobs.package.steps | where {|s| $s.id? == 'qa-helper' } | first
+    let helpers = step $jobs.package qa-helper
     assert equal $helpers.with.name 'distribution-qa-${{ matrix.platform }}'
     assert equal $helpers.with.path 'target/distribution-qa/*'
     assert ('tests/distribution/helper.nu' in (command $jobs.package helper))
@@ -58,9 +65,9 @@ def verify [build: record]: nothing -> nothing {
         {os: windows, job: $jobs.windows}
         {os: linux, job: $jobs.linux}
     ] {
-        let helper = $platform.job.steps | where {|s| $s.id? == 'qa-helper' } | first
+        let helper = step $platform.job qa-helper
         assert equal $helper.with.name $"distribution-qa-($platform.os)"
-        assert equal $helper.with.path 'target/distribution-qa'
+        assert equal $helper.with.path target/distribution-qa
         assert equal $helper.with.digest-mismatch error
     }
     let linux = command $jobs.linux runtime
@@ -73,13 +80,16 @@ def verify [build: record]: nothing -> nothing {
     assert (
         'desktop-qa.exe distribution installer "$setup" package' in (command $jobs.windows installer)
     )
-    let archive = $jobs.package.steps | where {|s| $s.id? == archive } | first
+    let archive = step $jobs.package archive
     assert equal ($archive.with.path | lines) [
         'target/distrib/*-setup.exe'
         'target/distrib/*.zip'
         'target/distrib/*.tar.gz'
         'target/distrib/*.sha256'
     ]
+}
+
+def verify-publication [jobs: record]: nothing -> nothing {
     let gate = $jobs.complete
     assert equal $gate.name 'QA complete'
     assert equal $gate.needs [changes checks package linux windows]
@@ -93,11 +103,17 @@ def verify [build: record]: nothing -> nothing {
     for job in [$jobs.publish $jobs.release-test] {
         assert equal $job.needs [changes complete]
         assert ("needs.complete.result == 'success'" in $job.if)
-        let download = $job.steps | where {|step| $step.id? == download } | first | get with
+        let download = (step $job download).with
         assert equal $download.digest-mismatch error
         assert equal $download.artifact-ids '${{ needs.complete.outputs.ids }}'
         assert equal $download.run-id '${{ needs.changes.outputs.source || github.run_id }}'
     }
+}
+
+def verify [build: record]: nothing -> nothing {
+    verify-common $build
+    verify-distribution $build.jobs
+    verify-publication $build.jobs
 }
 
 def main []: nothing -> nothing {
@@ -117,10 +133,12 @@ def main []: nothing -> nothing {
         assert equal ($text | split row 'mise run -j 1 qa:full' | length) 2
         let build = $text | from yaml
         verify $build
+        let repeated = $build.jobs.linux.steps | append (step $build.jobs.linux runtime)
+        assert error { verify ($build | update jobs.linux.steps $repeated) }
         assert error { verify ($text | str replace 'evidence.nu start' 'evidenceXnu start' | from yaml) }
-        assert error { verify ($build | update jobs.windows.steps ($build.jobs.windows.steps | where {|step| $step.id? != 'qa-helper' })) }
+        assert error { verify ($build | update jobs.windows.steps ($build.jobs.windows.steps | where id? != qa-helper)) }
         assert error { verify ($build | update jobs.linux.strategy.matrix.ubuntu ['22.04']) }
-        assert error { verify ($build | update jobs.checks.steps ($build.jobs.checks.steps | where {|step| $step.id? != external })) }
+        assert error { verify ($build | update jobs.checks.steps ($build.jobs.checks.steps | where id? != external)) }
         assert error { verify ($build | update jobs.complete.needs [checks package linux windows]) }
     } catch {|err| error make --unspanned $"Build workflow regression: ($err.msg)" }
     print "Build routing and publication guards verified"
