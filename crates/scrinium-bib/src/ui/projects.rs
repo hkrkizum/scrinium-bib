@@ -2,7 +2,7 @@
 mod check;
 mod dialog;
 mod panel;
-pub(crate) mod record;
+mod record;
 mod repair;
 #[cfg(test)]
 mod tests;

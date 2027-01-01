@@ -4,6 +4,7 @@ pub(crate) mod files;
 pub(crate) mod journals;
 pub(crate) mod libraries;
 pub(crate) mod query;
+pub(crate) mod record;
 pub(crate) mod sources;
 pub(crate) mod styles;
 #[cfg(test)]

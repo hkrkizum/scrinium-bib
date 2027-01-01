@@ -372,8 +372,8 @@ fn output_tracks_cited_word_metadata_even_with_multiple_urls() -> Test {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");
     let path = dir.path().join("paper.odt");
-    crate::ui::document_samples::seed(&db)?;
-    let [alpha, beta] = crate::ui::document_samples::keys(&db)?;
+    crate::services::research::samples::seed(&db)?;
+    let [alpha, beta] = crate::services::research::samples::keys(&db)?;
     let mut odt = craft_odf::PackageWriter::new(craft_odf::mime::TEXT);
     let content = format!(
         r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>[[cite:{alpha}--Earlier-Label]]</text:p></office:text></office:body></office:document-content>"#
@@ -525,7 +525,7 @@ fn every_changed_position_is_searchable_even_beyond_the_first_twenty() -> Test {
     after.positions = Some(many);
     let report = after.compare(&before);
     assert!(report.contains("part60.qmd"));
-    let mut list = view::Listing::new(Vec::new(), &report);
+    let mut list = Listing::new(Vec::new(), &report);
     assert!(!list.visible().any(|(_, s)| s.contains("part60.qmd")));
     while list.advance() {}
     assert!(list.visible().any(|(_, s)| s.contains("part60.qmd")));
@@ -584,7 +584,7 @@ fn output_candidates_past_the_first_twenty_can_be_inspected() -> Test {
         receipts::remember(dir.path(), &source, &copy, &revision)?;
     }
     source.associate(dir.path(), &copy)?;
-    let mut list = view::Listing::new(source.options(), "");
+    let mut list = Listing::new(source.options(), "");
     assert_eq!(list.count(), 28);
     list.filter("style-27 EN-us");
     assert_eq!(list.count(), 1);
@@ -641,7 +641,7 @@ fn manually_confirmed_editions_keep_provenance_and_reject_stale_choices() -> Tes
     };
     let mut current = prepare(&original)?;
     let choices = current.choices()?;
-    let mut list = view::Listing::new(choices.iter().map(receipts::Choice::caption).collect(), "");
+    let mut list = Listing::new(choices.iter().map(receipts::Choice::caption).collect(), "");
     list.filter("ja-JP manual");
     let selected = &choices[list.visible().next().ok_or(BAD)?.0];
     let mut absent = original.clone();
@@ -675,5 +675,43 @@ fn manually_confirmed_editions_keep_provenance_and_reject_stale_choices() -> Tes
         selected.apply(&mut prepare(&original)?),
         Err("record-stale-choice")
     );
+    Ok(())
+}
+
+#[test]
+fn submission_commands_protect_final_records_without_a_window() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let id = Library::new(SqliteStore::open(&db)?).register("alpha", &item())?;
+    let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let path = dir.path().join("record.json");
+    let submission = Request {
+        db,
+        project,
+        style: Style::default(),
+        chapters: Vec::new(),
+        output: None,
+        selected: None,
+        hide_names: false,
+        path: path.clone(),
+    };
+    let run = |task| {
+        let snapshot = collect(
+            &submission.db,
+            &submission.project,
+            Style::default(),
+            &[],
+            false,
+        )?;
+        submission.finish(task, snapshot)
+    };
+    assert!(run(Task::Check)?.status.contains(label("record-unscanned")));
+    assert!(matches!(run(Task::Save), Err("record-required")));
+    assert!(!path.exists());
+    run(Task::Working)?;
+    assert!(Snapshot::load(&path)?.evidence.working);
+    let comparison = run(Task::Compare)?.comparison.ok_or(BAD)?;
+    assert!(comparison.candidates.is_empty());
+    assert!(matches!(run(Task::Working), Err(WRITE)));
     Ok(())
 }

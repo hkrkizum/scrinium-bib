@@ -219,7 +219,7 @@ impl Snapshot {
 // A selection belongs to one exact manuscript, output and set of citation
 // inputs. Never infer provenance from the position of a result in the list.
 #[derive(Clone)]
-pub(super) struct Choice {
+pub(crate) struct Choice {
     source: String,
     output: String,
     references: String,
