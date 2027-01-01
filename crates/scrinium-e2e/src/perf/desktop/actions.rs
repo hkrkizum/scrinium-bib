@@ -24,7 +24,7 @@ impl<'a> Screen<'a> {
     ) -> Result<Self> {
         Ok(Self {
             d,
-            frame: Frame::attach(d)?,
+            frame: Frame::monocle(d)?,
             main: d.window()?,
             toolbar: Vec::new(),
             monitor,

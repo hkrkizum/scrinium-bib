@@ -34,6 +34,11 @@ impl Frame {
         )
     }
 
+    /// Read the fixed dwm monocle client below its 20-pixel bar and 1-pixel border.
+    pub(crate) fn monocle(d: &Desktop) -> Result<Self> {
+        Self::open(&d.home().join("Xvfb_screen0"), 1, 20)
+    }
+
     fn open(path: &Path, x: usize, y: usize) -> Result<Self> {
         let mut source = File::open(path)?;
         let mut bytes = [0; 100];
