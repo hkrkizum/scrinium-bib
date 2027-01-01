@@ -17,19 +17,6 @@ use gpui_kit::component::{
 };
 use std::{collections::HashMap, sync::Arc};
 
-/// Change only a matching suffix when the user changes export dialects.
-pub(crate) fn suggest_path(path: &Path, old: Format, new: Format) -> PathBuf {
-    if old.extension() != new.extension()
-        && path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(old.extension()))
-    {
-        path.with_extension(new.extension())
-    } else {
-        path.to_owned()
-    }
-}
-
 fn report(works: &[Reference], export: &quarto::Export) -> String {
     let mut lines = Vec::new();
     let names = works
@@ -70,7 +57,9 @@ fn report(works: &[Reference], export: &quarto::Export) -> String {
     lines.join("\n")
 }
 
-use crate::services::operations::formatting::quarto::{Bibliography, Published, path_label};
+use crate::services::operations::formatting::quarto::{
+    Bibliography, Published, path_label, suggest_path,
+};
 use crate::services::publishing::Source;
 
 struct Review {

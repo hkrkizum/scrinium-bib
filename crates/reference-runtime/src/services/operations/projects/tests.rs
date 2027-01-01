@@ -66,3 +66,22 @@ fn manual_selection_keeps_explicit_chapters_and_optional_config_only() {
         assert!(paths(base, invalid).is_none());
     }
 }
+
+#[test]
+fn page_input_is_independent_of_marker_syntax_and_cannot_inject_an_extra_citation() {
+    assert_eq!(page_locator(" 45 ").as_deref(), Some("p. 45"));
+    assert_eq!(page_locator("45-47").as_deref(), Some("pp. 45-47"));
+    for bad in ["", "4-", "45; @b", "3]", "-1", "2-1", "0", "1\n9"] {
+        assert!(page_locator(bad).is_none());
+    }
+}
+
+#[test]
+fn chapter_or_section_can_be_copied_without_injecting_other_citations() {
+    for locator in ["chap. 4", "sec. 2.1"] {
+        assert_eq!(page_locator(locator).as_deref(), Some(locator));
+    }
+    for invalid in ["sec. -1", "sec. 4; B", "chap. 4 | suffix=test", "sec. .."] {
+        assert!(page_locator(invalid).is_none());
+    }
+}

@@ -1,7 +1,6 @@
 //! Opt in to a new or reviewed bibliography. Never edit the manuscript or its YAML.
-use super::{
-    Format, LibraryView, Path, PathBuf, label, store, style_clipboard, suggest_path, yaml,
-};
+use super::{Format, LibraryView, Path, PathBuf, label, store, style_clipboard};
+use crate::services::operations::formatting::quarto::{detect, suggest_path, yaml};
 use crate::ui::theme::{ACCENT, ERROR, TINT, rgb};
 use gpui::{Context, Entity, WeakEntity, Window, div, prelude::*, px};
 use gpui_kit::component::{
@@ -14,7 +13,7 @@ use gpui_kit::component::{
 use std::cell::Cell;
 
 use crate::services::operations::projects::{
-    Decision, Registration, change_syntax, impact::Impact,
+    Decision, Registration, change_syntax, impact::Impact, page_locator,
 };
 mod impact;
 mod markers;
@@ -747,7 +746,7 @@ impl LibraryView {
                                     if input.is_composing() {
                                         return;
                                     }
-                                    let Some(page) = super::page_locator(&input.value()) else {
+                                    let Some(page) = page_locator(&input.value()) else {
                                         window.push_notification(
                                             crate::ui::feedback::Toast::warning(label(
                                                 "project-invalid-page",
@@ -782,14 +781,6 @@ impl LibraryView {
     }
 }
 
-fn detect(path: &Path, format: Format) -> Format {
-    match path.extension() {
-        Some(ext) if ext.eq_ignore_ascii_case("bib") && format == Format::CslJson => Format::BibTex,
-        Some(ext) if ext.eq_ignore_ascii_case("json") => Format::CslJson,
-        _ => format,
-    }
-}
-
 impl Create {
     fn set_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = path.to_str() {
@@ -805,20 +796,5 @@ impl Create {
             self.error = Some("quarto-manual");
         }
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod locator_tests {
-    use super::super::page_locator;
-
-    #[test]
-    fn chapter_or_section_can_be_copied_without_injecting_other_citations() {
-        for locator in ["chap. 4", "sec. 2.1"] {
-            assert_eq!(page_locator(locator).as_deref(), Some(locator));
-        }
-        for invalid in ["sec. -1", "sec. 4; B", "chap. 4 | suffix=test", "sec. .."] {
-            assert!(page_locator(invalid).is_none());
-        }
     }
 }

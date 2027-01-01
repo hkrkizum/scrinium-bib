@@ -2,7 +2,7 @@
 use super::repair;
 use crate::services::publishing::{Outcome, projects as store};
 use reference_citation::quarto::{Format, scan};
-use reference_word_docx::draft::Syntax;
+pub use reference_word_docx::draft::Syntax;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -179,4 +179,27 @@ fn paths(root: &Path, value: &str) -> Option<Vec<PathBuf>> {
         }
     }
     chapters.then_some(result)
+}
+
+/// Accept a structured locator or normalize a numeric page or range.
+pub fn page_locator(page: &str) -> Option<String> {
+    let page = page.trim();
+    if reference_word_docx::draft::valid_locator(page) {
+        return Some(page.to_string());
+    }
+    let mut pages = page.split(['-', '\u{2013}']);
+    let first = pages.next()?.trim().parse::<u32>().ok()?;
+    if first == 0 {
+        return None;
+    }
+    let locator = if let Some(last) = pages.next() {
+        let last = last.trim().parse::<u32>().ok()?;
+        if last < first || pages.next().is_some() {
+            return None;
+        }
+        format!("pp. {first}-{last}")
+    } else {
+        format!("p. {first}")
+    };
+    Some(locator)
 }

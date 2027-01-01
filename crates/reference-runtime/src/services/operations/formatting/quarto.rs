@@ -167,3 +167,76 @@ fn destination(path: &Path, format: Format) -> Result<PathBuf, &'static str> {
         Err(_) => Err("quarto-write"),
     }
 }
+
+/// Explicit citation commands always use Quarto. The default plain key
+/// mode keeps the original Quarto behavior for a multiple selection.
+pub fn copy_text(format: &str, keys: &[String], citation: bool) -> Option<String> {
+    let first = keys.first()?;
+    if !citation && format == "key" && keys.len() == 1 {
+        return Some(first.clone());
+    }
+    let mut seen = std::collections::HashSet::new();
+    if keys.iter().any(|key| !seen.insert(key)) {
+        return None;
+    }
+    Some(
+        if citation || format == "quarto" || (format == "key" && keys.len() > 1) {
+            quarto::citation(keys)
+        } else if format == "at" {
+            format!("@{}", keys.join("\n@"))
+        } else {
+            first.clone()
+        },
+    )
+}
+
+/// Use a sibling file in the usual case. Quoted JSON strings are valid YAML
+/// scalars even for filenames starting with a YAML directive or containing '#'.
+pub fn yaml(path: &Path) -> Option<String> {
+    let suffix = path.extension()?;
+    if !suffix.eq_ignore_ascii_case("json") && !suffix.eq_ignore_ascii_case("bib") {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?;
+    let value = if name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        name.to_string()
+    } else {
+        serde_json::to_string(name).ok()?
+    };
+    Some(format!("bibliography: {value}"))
+}
+
+/// Include the companion filter for projects that use display labels.
+pub fn project_yaml(path: &Path, labeled: bool) -> Option<String> {
+    let mut setup = yaml(path)?;
+    if labeled {
+        setup.push_str("\nfilters: [scrinium.lua]");
+    }
+    Some(setup)
+}
+
+/// Infer the dialect from a recognized extension. Preserve a chosen BibLaTeX dialect.
+pub fn detect(path: &Path, format: Format) -> Format {
+    match path.extension() {
+        Some(ext) if ext.eq_ignore_ascii_case("bib") && format == Format::CslJson => Format::BibTex,
+        Some(ext) if ext.eq_ignore_ascii_case("json") => Format::CslJson,
+        _ => format,
+    }
+}
+
+/// Change only a matching suffix when the user changes export dialects.
+pub fn suggest_path(path: &Path, old: Format, new: Format) -> PathBuf {
+    if old.extension() != new.extension()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(old.extension()))
+    {
+        path.with_extension(new.extension())
+    } else {
+        path.to_owned()
+    }
+}

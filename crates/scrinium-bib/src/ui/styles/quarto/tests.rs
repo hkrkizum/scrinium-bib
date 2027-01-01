@@ -30,23 +30,6 @@ fn preflight_preserves_keys_and_reports_every_unresolved_item() -> Test {
 }
 
 #[test]
-fn switching_format_changes_only_the_previous_extension() -> Test {
-    let dir = tempfile::tempdir()?;
-    let json = dir.path().join("other.name.JSON");
-    let bib = dir.path().join("other.name.bib");
-    let wrong = dir.path().join("wrong.txt");
-    for fmt in [Format::BibLaTex, Format::BibTex] {
-        assert_eq!(suggest_path(&json, Format::CslJson, fmt), bib);
-        assert_eq!(suggest_path(&wrong, Format::CslJson, fmt), wrong);
-        assert_eq!(
-            suggest_path(&bib, fmt, Format::CslJson),
-            json.with_extension("json")
-        );
-    }
-    Ok(())
-}
-
-#[test]
 fn legacy_key_preview_explains_the_exported_alias() -> Test {
     let mut works = samples(Some(0))?;
     let original = "\u{5c71}\u{7530}2024";

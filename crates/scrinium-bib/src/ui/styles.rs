@@ -12,7 +12,6 @@ mod launcher;
 pub(crate) use crate::services::operations::formatting::catalog_dir;
 use crate::services::operations::formatting::{self, Choice, preflight};
 mod quarto;
-pub(crate) use self::quarto::suggest_path;
 mod recommend;
 mod repository;
 #[cfg(test)]

@@ -239,8 +239,11 @@ impl LibraryView {
         request: style_clipboard::KeyCopy,
         cx: &mut App,
     ) {
-        if let Some(value) = crate::ui::naming::copy_text(&request.format, &keys, request.formatted)
-        {
+        if let Some(value) = crate::services::operations::formatting::quarto::copy_text(
+            &request.format,
+            &keys,
+            request.formatted,
+        ) {
             style_clipboard::plain(value, cx);
             self.results.notice = Some("keys-copied");
         } else if !keys.is_empty() {

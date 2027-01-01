@@ -1,30 +1,6 @@
 use super::*;
 
 #[test]
-fn yaml_is_relative_to_the_manuscript_and_quotes_special_characters() {
-    assert_eq!(
-        yaml(Path::new("review/references.json")).as_deref(),
-        Some("bibliography: references.json")
-    );
-    assert_eq!(
-        yaml(Path::new("review/notes #1.bib")).as_deref(),
-        Some(r#"bibliography: "notes #1.bib""#)
-    );
-    assert_eq!(yaml(Path::new("")), None);
-}
-
-#[test]
-fn switching_dialects_preserves_the_chosen_basename() {
-    let path = Path::new("project/refs.json");
-    assert_eq!(
-        suggest_path(path, Format::CslJson, Format::BibTex),
-        Path::new("project/refs.bib")
-    );
-    let other = Path::new("custom.txt");
-    assert_eq!(suggest_path(other, Format::BibTex, Format::CslJson), other);
-}
-
-#[test]
 fn context_copy_follows_the_clicked_work_and_suppresses_late_results() {
     let mut copies = style_clipboard::Copies::default();
     let selected = [ReferenceId(3)];
@@ -51,15 +27,6 @@ fn context_copy_follows_the_clicked_work_and_suppresses_late_results() {
 }
 
 #[test]
-fn page_input_is_independent_of_marker_syntax_and_cannot_inject_an_extra_citation() {
-    assert_eq!(page_locator(" 45 ").as_deref(), Some("p. 45"));
-    assert_eq!(page_locator("45-47").as_deref(), Some("pp. 45-47"));
-    for bad in ["", "4-", "45; @b", "3]", "-1", "2-1", "0", "1\n9"] {
-        assert!(page_locator(bad).is_none());
-    }
-}
-
-#[test]
 fn marker_picker_explains_its_choices_and_invalid_delimiters() {
     for key in [
         "project-syntax-edit",
@@ -71,25 +38,6 @@ fn marker_picker_explains_its_choices_and_invalid_delimiters() {
     ] {
         assert_ne!(label(key), key);
     }
-}
-
-#[test]
-fn a_manuscript_or_yaml_config_is_not_a_bibliography_suggestion() {
-    for name in [
-        "paper.qmd",
-        "draft.docx",
-        "paper.ODT",
-        "_quarto.yml",
-        "book.yaml",
-        "draft",
-        "notes.txt",
-    ] {
-        assert!(yaml(Path::new(name)).is_none(), "{name}");
-    }
-    assert_eq!(
-        yaml(Path::new("dir/refs.BIB")).as_deref(),
-        Some("bibliography: refs.BIB")
-    );
 }
 
 #[test]
@@ -231,14 +179,7 @@ fn submission_repair_blocks_unread_prose_even_with_the_right_bibliography()
 }
 
 #[test]
-fn labeled_projects_copy_setup_for_the_sibling_filter() {
-    let path = Path::new("paper/refs 1.json");
-    assert_eq!(
-        project_yaml(path, true).as_deref(),
-        Some("bibliography: \"refs 1.json\"\nfilters: [scrinium.lua]")
-    );
-    assert_eq!(project_yaml(path, false), yaml(path));
-    assert!(project_yaml(Path::new("manuscript.docx"), true).is_none());
+fn labeled_project_options_have_translations() {
     for key in [
         "project-labels-on",
         "project-labels-off",

@@ -61,7 +61,7 @@ impl Owner for ImportView {
 mod tests {
     use super::super::FORMATS;
     use super::*;
-    use reference_import::Format;
+    use crate::services::imports::Format;
 
     #[test]
     fn stored_profiles_round_trip_all_formats_and_require_root_review()

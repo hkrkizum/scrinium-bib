@@ -7,12 +7,13 @@ mod repair;
 #[cfg(test)]
 mod tests;
 
+use crate::services::operations::formatting::quarto::project_yaml;
 use crate::services::publishing::projects as store;
 use crate::ui::{
     LibraryView, ReferenceId,
     contracts::{ProjectCopy, PublishRequest},
     style_clipboard,
-    styles::{suggest_path, text::label},
+    styles::text::label,
     worker::Command,
 };
 use crate::widgets::disclosure::Disclosure;
@@ -28,34 +29,6 @@ use gpui_kit::{
 };
 use reference_citation::quarto::Format;
 use std::path::{Path, PathBuf};
-
-/// Use a sibling file in the usual case. Quoted JSON strings are valid YAML
-/// scalars even for filenames starting with a YAML directive or containing '#'.
-fn yaml(path: &Path) -> Option<String> {
-    let suffix = path.extension()?;
-    if !suffix.eq_ignore_ascii_case("json") && !suffix.eq_ignore_ascii_case("bib") {
-        return None;
-    }
-    let name = path.file_name()?.to_str()?;
-    let value = if name.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    {
-        name.to_string()
-    } else {
-        serde_json::to_string(name).ok()?
-    };
-    Some(format!("bibliography: {value}"))
-}
-
-fn project_yaml(path: &Path, labeled: bool) -> Option<String> {
-    let mut setup = yaml(path)?;
-    if labeled {
-        setup.push_str("\nfilters: [scrinium.lua]");
-    }
-    Some(setup)
-}
 
 // Owned by the active repair dialog or its one pending approval. Never persisted.
 #[derive(Default)]
@@ -492,26 +465,4 @@ impl LibraryView {
                 )
             })
     }
-}
-
-fn page_locator(page: &str) -> Option<String> {
-    let page = page.trim();
-    if reference_word_docx::draft::valid_locator(page) {
-        return Some(page.to_string());
-    }
-    let mut pages = page.split(['-', '\u{2013}']);
-    let first = pages.next()?.trim().parse::<u32>().ok()?;
-    if first == 0 {
-        return None;
-    }
-    let locator = if let Some(last) = pages.next() {
-        let last = last.trim().parse::<u32>().ok()?;
-        if last < first || pages.next().is_some() {
-            return None;
-        }
-        format!("pp. {first}-{last}")
-    } else {
-        format!("p. {first}")
-    };
-    Some(locator)
 }

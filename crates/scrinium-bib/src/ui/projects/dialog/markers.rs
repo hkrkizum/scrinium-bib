@@ -1,6 +1,6 @@
 //! Shared by enrollment and editing. Only the confirmed syntax reaches disk.
 use super::*;
-use reference_word_docx::draft::Syntax;
+use crate::services::operations::projects::Syntax;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Choice {
