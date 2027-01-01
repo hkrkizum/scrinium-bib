@@ -24,7 +24,7 @@ trash-hint	Restoring also recovers tags and collections.
 empty-trash	Trash is empty
 delete-request	Delete permanently...
 delete-confirm	Delete permanently
-delete-warning	item(s) will be deleted permanently. This cannot be undone.
+delete-warning	item(s) and managed PDFs will be deleted permanently. Research history, values, quotes and search caches may remain. External PDFs and earlier backups are kept.
 moved	Moved to trash
 restored	References restored
 deleted	References permanently deleted

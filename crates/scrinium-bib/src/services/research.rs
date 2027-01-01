@@ -205,3 +205,11 @@ mod tests {
         Ok(())
     }
 }
+
+pub(crate) fn replacement_pages(
+    path: &Path,
+    edit: &crate::contracts::research::CellEdit,
+) -> Result<Vec<(String, u32)>, Failure> {
+    let db = SqliteStore::reader(path).map_err(|_| Failure::Storage)?;
+    Ok(db.evidence_pages(&edit.event, &edit.field)?)
+}

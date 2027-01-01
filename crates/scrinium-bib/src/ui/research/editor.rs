@@ -258,14 +258,86 @@ impl Desk {
         self.form(Mode::Value(Box::new(edit)), &[&raw], w, cx);
     }
 
-    fn commit_cell(&mut self, value: Cell, cx: &mut Context<Self>) {
+    fn commit_cell(&mut self, value: Cell, w: &mut Window, cx: &mut Context<Self>) {
         let Mode::Value(edit) = &self.mode else {
             return;
         };
         if !edit.field.spec.accepts(&value) {
             return self.fail(t("invalid"), cx);
         }
-        self.run(Operation::Cell(edit.request(), value, None), cx);
+        self.review_cell(edit.request(), value, w, cx, |d, edit, value, _, cx| {
+            d.run(Operation::Cell(edit, value, None), cx);
+        });
+    }
+
+    // Keep the original input and observed revision until the user authorizes
+    // this exact change. The writer still checks the revision in its transaction.
+    pub(super) fn review_cell(
+        &mut self,
+        edit: Box<data::CellEdit>,
+        value: Cell,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        save: impl FnOnce(&mut Self, Box<data::CellEdit>, Cell, &mut Window, &mut Context<Self>)
+        + 'static,
+    ) {
+        if self.chosen_ids(cx).is_none() {
+            return self.fail(t("library-changed"), cx);
+        }
+        if edit.previous.value == value || edit.previous.value == Cell::Empty {
+            save(self, edit, value, window, cx);
+            return;
+        }
+        let path = self.path.clone();
+        self.busy = true;
+        self.error.clear();
+        let task = cx.background_spawn(async move {
+            let pages = crate::services::research::replacement_pages(&path, &edit);
+            (pages, edit)
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let (pages, edit) = task.await;
+            let accepted = match pages {
+                Ok(pages) if pages.is_empty() => true,
+                Ok(pages) => {
+                    let message = replacement_message(&edit, &value, &pages);
+                    let Ok(answer) = view.update_in(cx, |_, w, cx| {
+                        w.prompt(
+                            gpui::PromptLevel::Warning,
+                            t("replace"),
+                            Some(&message),
+                            &[
+                                gpui::PromptButton::cancel(t("cancel")),
+                                gpui::PromptButton::new(t("replace-confirm")),
+                            ],
+                            cx,
+                        )
+                    }) else {
+                        return;
+                    };
+                    matches!(answer.await, Ok(1))
+                }
+                Err(error) => {
+                    let _ = view.update(cx, |d, cx| {
+                        d.busy = false;
+                        d.fail(&data::explain(error), cx);
+                    });
+                    return;
+                }
+            };
+            let _ = view.update_in(cx, |d, w, cx| {
+                d.busy = false;
+                if accepted {
+                    if d.chosen_ids(cx).is_none() {
+                        return d.fail(t("library-changed"), cx);
+                    }
+                    save(d, edit, value, w, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub(super) fn value_form(&self, edit: &Edit, cx: &Context<Self>) -> Div {
@@ -327,8 +399,8 @@ impl Desk {
                 .gap_2()
                 .flex_wrap()
                 .child(
-                    button("save-cell", t("save"), cx, |d, _, cx| {
-                        d.commit_cell(Cell::Value(d.value(0, cx)), cx)
+                    button("save-cell", t("save"), cx, |d, w, cx| {
+                        d.commit_cell(Cell::Value(d.value(0, cx)), w, cx)
                     })
                     .primary(),
                 )
@@ -339,8 +411,8 @@ impl Desk {
                         ("clear", Cell::Empty),
                     ]
                     .map(|(key, value)| {
-                        button(key, t(key), cx, move |d, _, cx| {
-                            d.commit_cell(value.clone(), cx)
+                        button(key, t(key), cx, move |d, w, cx| {
+                            d.commit_cell(value.clone(), w, cx)
                         })
                     }),
                 )
@@ -376,4 +448,29 @@ impl Desk {
         }
         area
     }
+}
+
+fn replacement_message(edit: &data::CellEdit, value: &Cell, pages: &[(String, u32)]) -> String {
+    fn label(value: &Cell) -> &str {
+        match value {
+            Cell::Empty => t("empty"),
+            Cell::Missing => t("missing"),
+            Cell::NotApplicable => t("na"),
+            Cell::Value(raw) => raw,
+        }
+    }
+    let mut message = format!(
+        "{}   {}\n{}  ->  {}",
+        t("replace-count"),
+        pages.len(),
+        label(&edit.previous.value),
+        label(value)
+    );
+    for (name, page) in pages.iter().take(8) {
+        message.push_str(&format!("\n{name} p.{page}"));
+    }
+    if pages.len() > 8 {
+        message.push_str(" ...");
+    }
+    message
 }

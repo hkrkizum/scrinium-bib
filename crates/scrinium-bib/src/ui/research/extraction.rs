@@ -254,12 +254,31 @@ impl Desk {
         if r.pending.is_some() && source.is_none() {
             return self.fail(t("stale"), cx);
         }
+        self.review_cell(
+            edit.request(),
+            value,
+            w,
+            cx,
+            move |d, edit, value, w, cx| {
+                d.write_source(edit, value, source, w, cx);
+            },
+        );
+    }
+
+    fn write_source(
+        &mut self,
+        edit: Box<data::CellEdit>,
+        value: Cell,
+        source: Option<Evidence>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = self.path.clone();
         self.busy = true;
         self.error.clear();
         let key = (edit.event.report, edit.field.id);
         let project = edit.event.project;
-        let action = Operation::Cell(edit.request(), value, source.map(Box::new));
+        let action = Operation::Cell(edit, value, source.map(Box::new));
         let job = cx.background_spawn(async move { execute(&path, Some(project), action) });
         cx.spawn_in(w, async move |this, cx| {
             let result = job.await;

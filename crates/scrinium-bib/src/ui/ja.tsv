@@ -24,7 +24,7 @@ trash-hint	元に戻すと，タグとコレクションも復元されます。
 empty-trash	ごみ箱は空です
 delete-request	完全に削除…
 delete-confirm	完全に削除する
-delete-warning	件を完全に削除します。元に戻せません。
+delete-warning	件の文献と管理 PDF を完全に削除します。研究の履歴・値・抜粋と検索キャッシュが残る場合があります。外部 PDF と過去のバックアップは削除しません。
 moved	ごみ箱に移動しました
 restored	文献を元に戻しました
 deleted	文献を完全に削除しました
