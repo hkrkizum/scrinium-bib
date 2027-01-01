@@ -816,7 +816,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "reference-citation"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "hayagriva",
  "reference-domain",
@@ -832,11 +832,11 @@ dependencies = [
 
 [[package]]
 name = "reference-domain"
-version = "0.13.1"
+version = "0.13.2"
 
 [[package]]
 name = "reference-word"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "reference-domain",
  "roxmltree",
@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "reference-word-docx"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "reference-citation",
  "reference-domain",
