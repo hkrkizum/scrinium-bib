@@ -45,13 +45,24 @@
 
 [作業画面](../crates/scrinium-bib/src/ui/dock.rs)は先頭の文献一覧と，各ウィンドウが作成した GPUI のエンティティを保持します。[選択規則](../crates/scrinium-bib/src/ui/dock/tabs.rs)が表示対象と操作対象を決めます。上部の共通ナビバーと下部のステータスバーは，文献一覧の状態を監視する独立したエンティティで，ウィンドウの全幅を使います。その間にある左右のグループはそれぞれタブバーと表示範囲を持ち，分割線を引いた位置から各ビューの幅を求めます。文献一覧はグループの幅に合わせて両端を折りたたみます。固定幅のフォームはその内側でスクロールします。移動時にフォームや検索処理を作り直さず，表示先だけを変えます。分割中の Esc は操作中の画面にだけ渡します。確認の必要な処理は，タブの × とウィンドウを閉じる操作の両方で同じ検査を通します。親の終了とライブラリ切替は作業タブが残っている間は保留します。
 
+### 新しい画面から機能を呼ぶ手順
+
+1. 不変条件や判断規則を共有ドメイン，またはデスクトップ固有の `scrinium_model` に置く。例えば[添付の選択](../crates/reference-domain/src/attachment.rs)は，主文書が複数あるときに勝手に一つを選ばない。現在のファイルの有無を調べる処理は保存側が担う。
+2. [操作サービス](../crates/scrinium-bib/src/services/operations/)は画面のハンドルを受け取らず，入力値，対象の版，必要に応じて中止フラグや通知先を受け取る。例として[提出記録](../crates/scrinium-bib/src/services/operations/record.rs)の `Request::run` は，照合，保存，作業版，差分の確認を実行し，画面が表示する結果を返す。
+3. 保存が確定したら，[変更通知](../crates/scrinium-bib/src/services/committed.rs)で影響を受ける文献や取込単位を伝える。画面の再描画と索引・書誌の更新は別の寿命を持つ。ファイルの後処理や次の候補の取得に失敗しても，保存済みの操作を再実行しない。
+4. 画面側に残すのは，入力の収集，利用者への確認，バックグラウンド実行の開始，結果の表示。画面を開かないテストで成功，競合，部分成功，取消を確認したうえで，実画面ではフォーカスや選択，引継ぎ，解放を確認する。
+
+これらは同じ実行ファイル内の Rust API。外部クライアント向けの通信やプロセス間の API は公開していない。[依存方向の回帰試験](../tests/test_desktop_boundaries.py)，Mille，cargo-bylaw を組み合わせる。検査は直接依存と特定の保存後処理を対象にする。規則が画面の条件分岐に紛れ込んでいないかは，レビューで確認する。
+
 ## ライブラリの登録と編集で使う依存性の逆転
 
 実行時にはアプリケーションから保存処理を呼びます。コード上では，**操作を定義する側が必要な契約をトレイトで定め，保存側が実装します。** この関係が依存性の逆転です。
 
-1. [Library](../crates/reference-application/src/library.rs) は，登録と一覧取得に `ReferenceStore`，編集に `ReferenceEditor` を要求します。編集時は，元の文献が消えた場合と，別の操作で変更された場合を区別します。
+1. [Library](../crates/reference-application/src/library.rs) は，登録に `ReferenceRegistration`，一覧取得に `ReferenceReader`，編集に `ReferenceEditor` を要求します。編集時は，元の文献が消えた場合と，別の操作で変更された場合を区別します。
 2. [SqliteStore](../crates/reference-storage/src/records.rs) は，元の文献との照合と更新を一つのトランザクションで行います。アプリケーションは SQL や接続の型を参照しません。
 3. [デスクトップ版のワーカー](../crates/scrinium-bib/src/services/worker.rs)と [CLI](../crates/reference-cli/src/main.rs) が保存先を選び，`Library` に渡します。
+
+検索には `ReferenceSearch`，仮想一覧には `ListStore`，索引の再構築には `IndexMaintenance` を使います。読取専用の実装に書込みや再構築の機能を要求しません。
 
 [ラベルの自動生成](../crates/reference-application/src/naming.rs)では著者や年を組み合わせ，登録元キーの重複だけを連番で区別します。ラベルは重複できます。引用をコピーするときはプロジェクトのラベル指定を優先し，[共通の整形・読取規則](../crates/reference-citation/src/quarto/annotation.rs)でラベル付き引用と ID を相互に変換します。書誌と照合するのは ID です。PDF の表示名には同じ命名機能を使い，[保存側](../crates/reference-storage/src/naming.rs)で重複を防ぎます。
 
