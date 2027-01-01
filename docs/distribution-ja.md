@@ -175,7 +175,7 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)の全検査では，Ubuntu 24.04 で `QA-full`（依存方向の検査を含む），`compare:check`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。[インストール試験](../tests/test_windows_installer.py)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
+[Build ワークフロー](../.github/workflows/build.yml)の Full では，Ubuntu 24.04 で [画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する) を含む `qa:full` と，Quarto・RTen を検証する `qa:external` を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。[インストール試験](../tests/test_windows_installer.py)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
 
 | 実行のきっかけ | コードと画面の検査 | 配布物の作成と検査 | GitHub Releases で公開 |
 | --- | --- | --- | --- |
@@ -184,11 +184,11 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 | 手動実行（既定） | 実施 | 両 OS | なし |
 | `v` で始まるタグの push | 再利用できない場合に実施 | 検証済みの配布物を再利用するか，再ビルドして検査 | 配布物とタグの照合に合格した場合のみ |
 
-**タグを付けずに配布候補を試す場合**は，[Actions の Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) で「Run workflow」から対象ブランチを選び，直前のコミットだけを調べる選択肢はオフのまま実行します。成果物は `scrinium-bib-windows-x64` と `scrinium-bib-linux-x64` で，保存期間は 14 日間です。ダウンロードした外側の ZIP を展開すると，OS ごとの配布ファイルとそれぞれの `.sha256` が入っています。Windows 用には単体版 ZIP とインストーラの両方を収録しています。
+**タグを付けずに配布候補を試す場合**は，[Actions の Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) で「Run workflow」から対象ブランチを選び，`release_test` を `none` のまま実行します。成果物は `scrinium-bib-windows-x64` と `scrinium-bib-linux-x64` で，保存期間は 14 日間です。ダウンロードした外側の ZIP を展開すると，OS ごとの配布ファイルとそれぞれの `.sha256` が入っています。Windows 用には単体版 ZIP とインストーラの両方を収録しています。
 
 ### 検証済みのコミットにタグを付ける
 
-版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。本体の各クレートはこの値を継承します。デスクトップ版，ローカルのサービス，推論，PDF レンダラー，[cargo-dist](../dist-workspace.toml) の版番号と各 `Cargo.lock` のローカルパッケージは [更新タスク](../scripts/release_version.py) で同期します。比較ツール自身は `0.0.0` のままです。外部依存は更新しません。
+版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。本体の各クレートはこの値を継承します。デスクトップ版，ローカルのサービス，推論，PDF レンダラー，[cargo-dist](../dist-workspace.toml) の版番号と各 `Cargo.lock` のローカルパッケージは [更新タスク](../scripts/release/release_version.nu) で同期します。比較ツール自身は `0.0.0` のままです。外部依存は更新しません。
 
 版番号には `0.12.0` や `0.12.0-rc.1` のような形式を使います。Windows のバージョン情報に合わせて各数値は 0 から 65535，投稿記録に合わせて全体で 128 文字以内とします。ビルドメタデータ（`+build` など）は使えません。
 
@@ -215,7 +215,7 @@ do {
 
 タグの push 後に，タグ名と配布バージョンが一致し，対象コミットが `main` の履歴にあることを確認します。次に，同じリポジトリの `main` への push で実行した Build のうち，コミットの SHA が完全に一致するものを探します。
 
-- 全検査と両 OS の起動試験に合格した実行があれば，その実行の ID と成果物の ID を指定して配布物を取得します。PR や手動実行の成果物は使いません。
+- [公開候補の選択](../scripts/ci/release.nu)では，Full の成功記録，検査一覧の版と内容，必須の検査 ID，両 OS の起動を含む全ジョブの結果を照合します。確認した実行と成果物の ID を指定して配布物を取得します。Fast，PR，手動実行の成果物は使いません。
 - 該当する実行がない場合や，検査の省略，成果物の欠落や期限切れがある場合は，タグのコミットから再ビルドして全検査を行います。
 - 成果物の出所やハッシュが一致しない場合は，公開を中止します。
 

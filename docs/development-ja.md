@@ -94,30 +94,29 @@ mise run library:e2e
 
 作業ブランチの自動検査は PR の作成時と更新時に走ります。同じ PR に続けて push すると古い実行を中止します。`main` の更新時はマージした変更を改めて検査します。PR の作成前に試すには [Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) の「Run workflow」でブランチを選択してください。
 
-最初の changes ジョブが[版番号の一致](distribution-ja.md#検証済みのコミットにタグを付ける)を確認し，[変更ファイルを分類](../tests/ci_scope.py)します。PR はマージ先からの差分全体を調べるので，最後のコミットが文書だけでも，先に変更したコードが検査対象に残ります。
+最初の changes ジョブが[版番号の一致](distribution-ja.md#検証済みのコミットにタグを付ける)を確認し，[変更ファイルを分類](../scripts/ci/scope.nu)します。PR ではマージ先のコミットと検査対象のマージ結果を比較します。`main` では push 前後のコミットを比較します。最後のコミットが文書だけでも，先に変更したコードが検査対象に残ります。
 
-| ログの表示 | 変更例 | 実行する検査 |
+| 検査範囲 | 適用条件 | 実行する検査 |
 | --- | --- | --- |
-| `docs` | README，マニュアル，画面例，練習用ファイル | 文書の表記，リンク，画像，引用例，検査範囲の回帰テスト。Nix は起動しません |
-| `core` | CLI の Rust コード，ドメイン・サービス・保存・取込・引用などの結合テスト | `mise run QA-full`。文書検査，Clippy，nextest，Mille と cargo-bylaw による依存方向の検査，依存関係の監査を含みます |
-| `compare` | DOCX・PDF・推論の比較ツール | `core` に加え `compare:check`。デスクトップ版のビルドや画面操作は省略します |
-| `desktop` | GUI から使う共通コード，ローカルのサービス，推論，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `compare` に加え Quarto の書誌出力検査，`library:check` と `library:e2e` |
-| `full` | ビルド設定，依存関係，CI，OS 別の処理を含むアプリのソース，分類できない変更 | `desktop` に加え [Linux・Windows の配布と起動の検査](distribution-ja.md#リリースを公開する) |
+| Fast | 比較元と対象の両方で[配置規約](../qa/policy.toml)が有効で，許可された文書と画像だけを変更 | `mise run qa:fast`。コアの Clippy，Mille，文書と配置，自動化の回帰試験を含みます |
+| Full | コード，設定，見本，実験を含む変更，権限変更，不明な差分，手動ビルド，マージキュー | `mise run qa:full` で Fast と追加検査を実行し，`mise run qa:external` と [Linux・Windows の配布と起動の検査](distribution-ja.md#リリースを公開する)を行います |
 
-複数の範囲にまたがる場合は広い方を選びます。差分が空の場合や比較元を取得できない場合は全検査に進みます。ローカルで分類と文書リンクを確認するには `mise run lint:ci` を実行してください。
+比較できない場合，差分が空の場合，Fast が無効の場合は Full に進みます。文書領域に規約外のファイルがあれば，どちらでも配置検査が失敗します。文書だけの変更にも Nix を使います。実行結果の Summary で比較した SHA，変更数，判定理由を確認してください。
 
-手動実行は既定で全検査です。直前の 1 コミットだけで検査範囲を選ぶには，ブランチを指定して `last_commit` を有効にしてください。`v` で始まるタグの push では，`main` で同じコミットの全検査に合格した[配布物を再利用](distribution-ja.md#検証済みのコミットにタグを付ける)します。利用できる配布物がない場合は全検査を実行します。
+両方で [QA complete](../scripts/ci/evidence.nu) が必須の検査 ID と実行結果を照合します。ブランチ保護を切り替える場合，まず PR の Checks に表示される名前と現在の必須チェックを照合してください。管理者が `QA complete` を必須に設定し，配布ジョブなど Full 専用のチェックを必須から外します。ワークフローを変更しただけでは，GitHub 側の保護設定は変わりません。
 
-**公開せずに配布手順を試すには**，手動実行の `release_test` を選びます。この試験では `last_commit` を無視します。どちらも `release-test` ジョブで配布物と SHA-256 のファイルを照合し，`publish` ジョブは実行しません。
+`v` で始まるタグの push では，`main` への push で同じコミットの Full に合格した[配布物を再利用](distribution-ja.md#検証済みのコミットにタグを付ける)できます。Fast だけに合格した場合や配布物が失効した場合は，同じコミットで Full を実行します。
 
-- `reuse` は現在の `main` の先頭で[再利用できる成果物を検索](../tests/ci_release.py)します。見つからなければ試験は失敗します。作業ブランチのコードはビルドしません。
-- `fallback` は成果物がない状態を再現し，選択したブランチの全検査とビルドを行います。保存済みの成果物は削除しません。
+**公開せずに配布手順を試すには**，手動実行の `release_test` を選びます。どちらも `release-test` ジョブで配布物と SHA-256 のファイルを照合し，`publish` ジョブは実行しません。
+
+- `reuse` は選択したコミットで[再利用できる成果物を検索](../scripts/ci/release.nu)します。`main` への push で Full に合格した SHA を選んでください。見つからなければ試験は失敗します。
+- `fallback` は成果物がない状態を再現し，選択したコミットで Full とビルドを行います。保存済みの成果物は削除しません。
 
 ### キャッシュの再利用
 
-[環境の準備](../.github/actions/setup/action.yml)では，Nix の開発環境をデスクトップ用と配布用に分けます。配布用は Linux 版と Windows 版で共有し，Linux のジョブが保存します。Rust の依存関係は本体の検査，比較ツールを含む検査，画面を含む検査，Linux 配布，Windows 配布の 5 種類に分けます。Nix の設定や Rust のバージョンが変わると保存先のキーも変わります。
+[環境の準備](../.github/actions/setup/action.yml)では，Nix より先に[固定版の Nushell](../.github/actions/nu/action.yml) を取得し，SHA-256 を照合してから展開します。Nix の開発環境をデスクトップ用と配布用に分けます。配布用は Linux 版と Windows 版で共有し，Linux のジョブが保存します。Rust の依存関係はデスクトップ，Linux 配布，Windows 配布に分けます。環境確認と起動表示のスクリプトを `scripts/dev/` に移したため，初回は Nix と Cargo のキーが変わります。
 
-[Build](../.github/workflows/build.yml) の `desktop`・`full` と [Performance](../.github/workflows/performance.yml) は `desktop` の依存を共有します。[共通設定](../tests/ci_cache.py)がキャッシュを検索する前に `CARGO_BUILD_JOBS=2`，`CARGO_INCREMENTAL=0`，`CARGO_TERM_COLOR=always` を設定します。配布用の `cross` は 4 並列のままです。Cargo の色設定だけでも復元キーが変わります。片方のワークフローだけにビルド用の環境変数を追加するときは，キーに含まれるかを確認してください。
+[Build](../.github/workflows/build.yml) の共通検査と [Performance](../.github/workflows/performance.yml) は `desktop` の依存を共有します。[共通設定](../scripts/ci/cache.nu)がキャッシュを検索する前に `CARGO_BUILD_JOBS=2`，`CARGO_INCREMENTAL=0`，`CARGO_TERM_COLOR=always` を設定します。配布用の `cross` は 4 並列のままです。Cargo の色設定だけでも復元キーが変わります。片方のワークフローだけにビルド用の環境変数を追加するときは，キーに含まれるかを確認してください。
 
 Build が保存するのは `main` の更新時とブランチの手動実行時です。PR とリリースタグでは読み出しだけを行います。GitHub は[参照できるキャッシュをブランチごとに制限](https://docs.github.com/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)します。作業ブランチで保存したキャッシュを `main` から参照することはできません。キャッシュがない場合も通常どおりビルドします。
 
@@ -242,7 +241,7 @@ PDF や原稿の描画，ネイティブ推論を実際に動かすときは，�
 1. 新しいクレートは `crates/<名前>/` に置きます。本体に加える場合はルートの `members` に登録し，版番号を `version.workspace = true` で継承します。内部の非公開クレートへの依存には `path` を使います。
 2. [Mille の設定](../mille.toml)で依存先のレイヤーと外部クレートを確認します。ルートでは全 Rust ファイルを，クレート直下の `mille.toml` では `src/` の各ファイルを 1 つのレイヤーに割り当てます。パスにはファイル名か，末尾が `/**` のディレクトリを指定します。テストやビルド専用の依存は本体と分けてください。
 3. `mise run lint:architecture` で [対象範囲の検査](../tests/test_architecture.py)と Mille を実行します。空のレイヤー，割り当て漏れ，重複を検出します。Mille が `use` 文から取得できない依存にも対応するため，Windows 限定の依存を含めて Cargo の宣言と許可リストを照合します。
-4. 独立したワークスペースを追加するときは，[mise のタスク](../mise.toml) に整形と Clippy の対象を登録します。[版番号の検査](../scripts/release_version.py)，[CI の分類](../tests/ci_scope.py)，[キャッシュの対象](../.github/actions/setup/action.yml)も確認します。
+4. 独立したワークスペースを追加するときは，[mise のタスク](../mise.toml) に整形と Clippy の対象を登録します。[版番号の検査](../scripts/release/release_version.nu)，[CI の分類](../scripts/ci/scope.nu)，[キャッシュの対象](../.github/actions/setup/action.yml)も確認します。
 
 ### 主なタスク
 
@@ -331,7 +330,7 @@ with-env {SCRINIUM_E2E_JOBS: "1"} { mise run library:e2e }
 
 `E2E suite=` は系統ごとの所要時間，`E2E jobs=` はビルドを除く全体の経過時間を秒で示します。片方が失敗しても両方の結果を集め，タスクを失敗として終了します。最初に表示する `target/e2e/jobs-…/` に各系統のログを残します。アプリの操作中に例外が起きると，終了前に仮想画面の画像も保存します。Actions で失敗した場合は `e2e-failure-…` から 7 日間ダウンロードできます。
 
-Build を手動で起動し，`compare_e2e` を有効にすると，同じランナーで直列と並列を 1 回ずつ測れます。実行番号の偶奇で順序を入れ替えます。`last_commit` で範囲を絞る場合，画面試験は `desktop` と `full` のときだけ実行します。
+Build を手動で起動し，`compare_e2e` を有効にすると，標準の 2 並列に加え，同じランナーで直列の画面試験も行えます。
 
 | シナリオ | 確認すること |
 | --- | --- |
