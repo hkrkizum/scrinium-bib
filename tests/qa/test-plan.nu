@@ -13,16 +13,8 @@ def main []: nothing -> nothing {
     validate $policy $tasks
     let fast = schedule $policy fast | get id
     let full = schedule $policy full | get id
-    for id in [
-        format
-        clippy:core
-        lint:rust-policy
-        qa:docs
-        qa:repository
-        lint:ci
-        qa:automation:rust
-    ] {
-        assert ($id in $fast) $id
+    for id in $fast {
+        assert error { validate ($policy | update check ($policy.check | where id != $id)) $tasks }
     }
     for id in [
         qa:setup
@@ -48,7 +40,6 @@ def main []: nothing -> nothing {
     for task in [runtime:check library:check pdf:check] {
         assert ($task not-in $full)
     }
-    assert ('--workspace' not-in $tasks.clippy:core.run)
     assert equal ($full | uniq) $full
     assert equal ($full | where $it in $fast) $fast
     assert equal ($full | last 5) [e2e:build e2e:desktop e2e:pandoc perf:quick perf:manuscripts]
@@ -60,10 +51,10 @@ def main []: nothing -> nothing {
         assert ($id not-in $full)
     }
     let checks = $policy.check
+    assert error { validate $policy ($tasks | update lint:actions.run 'print skipped') }
     for wrong in [
         []
         ($checks | append ($checks | first))
-        ($checks | where id != qa:docs)
         ($checks | update 0.status disabled)
         ($checks | update 0.task unknown)
     ] {

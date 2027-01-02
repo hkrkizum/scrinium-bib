@@ -23,6 +23,7 @@ pub(super) struct Layout {
     pub right: u16,
     pub open: bool,
     path: PathBuf,
+    writer: Option<config::layout::Writer>,
     drag: Option<Resize>,
     column_drag: Option<ColumnResize>,
     left_collapsed: bool,
@@ -117,6 +118,7 @@ impl Layout {
             drag: None,
             column_drag: None,
             path,
+            writer: None,
             left_collapsed: false,
             right_collapsed: false,
             compact: false,
@@ -349,22 +351,49 @@ impl Layout {
         Ok(())
     }
 
-    pub fn save(&self) -> io::Result<()> {
-        config::update_library(&self.path, |lib| {
-            let mut next = self.saved();
-            // A pane or column edit must not revert an order committed by
-            // another window. Only move_label writes these two preferences.
-            if let Some(latest) = lib.list.take() {
-                next.collection_order = latest.collection_order;
-                next.tag_order = latest.tag_order;
-            } else {
-                config::legacy::list(&self.path)?;
-                next.collection_order.clear();
-                next.tag_order.clear();
+    pub(super) fn background(&mut self, cx: &mut gpui::Context<super::LibraryView>) {
+        // Without a worker, retain the synchronous headless save path.
+        let Ok((writer, failed)) = config::layout::Writer::start(&self.path) else {
+            return;
+        };
+        self.writer = Some(writer);
+        cx.spawn(async move |view, cx| {
+            while failed.recv().await.is_ok() {
+                if view
+                    .update(cx, |this, cx| {
+                        this.results.notice = Some("action-failed");
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
             }
-            lib.list = Some(next);
-            Ok(())
         })
+        .detach();
+    }
+
+    pub(super) fn flush(&mut self) -> io::Result<()> {
+        if let Some(writer) = &mut self.writer {
+            writer.flush()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn replace(&mut self, list: &SavedList) -> Option<()> {
+        let mut next = Self::restore(&self.path, list)?;
+        next.writer = self.writer.take();
+        *self = next;
+        Some(())
+    }
+
+    pub fn save(&mut self) -> io::Result<()> {
+        let snapshot = self.saved();
+        if let Some(writer) = &mut self.writer {
+            writer.submit(snapshot)
+        } else {
+            config::layout::save(&self.path, snapshot)
+        }
     }
 }
 #[cfg(test)]
@@ -406,7 +435,7 @@ mod tests {
         assert_eq!(loaded.right, 440);
         assert_eq!(loaded.columns, layout.columns);
         std::fs::write(config::library_path(&path), "invalid")?;
-        let defaults = Layout::load(&path);
+        let mut defaults = Layout::load(&path);
         assert_eq!(defaults.left, 228);
         assert!(defaults.save().is_err());
         Ok(())

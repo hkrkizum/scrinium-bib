@@ -1,6 +1,7 @@
 //! Read and publish saved manuscripts using an immutable preview.
 #[cfg(debug_assertions)]
 pub mod exercise;
+pub mod history;
 
 use super::{
     files, record,
@@ -67,6 +68,10 @@ impl Refresh<'_> {
         )?;
         Ok(update.map(|(observed, result)| {
             let reviewed = result.map(|preview| Reviewed {
+                position: preview
+                    .reading
+                    .as_ref()
+                    .and_then(|_| history::Saved::read(self.path)),
                 observed: observed.clone(),
                 preview,
             });
@@ -101,6 +106,56 @@ pub struct Published {
     pub privacy: Result<Option<String>>,
 }
 
+/// Issues that need attention after a file has already been written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Warning<'a> {
+    /// The project could not verify that the output matches the reviewed draft.
+    Rendering,
+    /// Metadata inspection failed.
+    Metadata,
+    /// The saved document contains potentially identifying metadata.
+    Privacy(&'a str),
+}
+
+impl Published {
+    /// Report all follow-up warnings without asking the caller to repeat a save.
+    pub fn warnings(&self) -> Vec<Warning<'_>> {
+        let mut warnings = Vec::new();
+        if self.rendering_unverified {
+            warnings.push(Warning::Rendering);
+        }
+        match &self.privacy {
+            Ok(Some(note)) => warnings.push(Warning::Privacy(note)),
+            Err(_) => warnings.push(Warning::Metadata),
+            Ok(None) => {}
+        }
+        warnings
+    }
+}
+
+/// Destinations for the result of an authorized export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recipient {
+    /// The visible requester, if still present.
+    Requester,
+    /// The application that owns the export after confirmation.
+    Application,
+}
+
+/// Inline status may be replaced by the next preview refresh. Also deliver
+/// errors and warnings to the main window for a persistent notification.
+/// A rejected notification never causes the export itself to run again.
+pub fn deliver(
+    result: &Result<Published>,
+    mut send: impl FnMut(Recipient, &Result<Published>) -> bool,
+) -> bool {
+    let visible = send(Recipient::Requester, result);
+    let ordinary = result
+        .as_ref()
+        .is_ok_and(|saved| saved.warnings().is_empty());
+    (visible && ordinary) || send(Recipient::Application, result) || visible
+}
+
 fn check_destination(input: &Path, expected: Stamp, kind: Output, dest: &Path) -> Result<()> {
     let path_error = Failure::Document(Error::Destination);
     let (_, extension) = kind.suffix().rsplit_once('.').ok_or(path_error)?;
@@ -114,6 +169,7 @@ fn check_destination(input: &Path, expected: Stamp, kind: Output, dest: &Path) -
 /// An immutable comparison bound to the exact saved manuscript and project.
 /// Read-only access exposes the preview without allowing it to be replaced.
 pub struct Reviewed {
+    position: Option<history::Saved>,
     observed: Observation,
     preview: Preview,
 }
@@ -127,6 +183,11 @@ impl std::ops::Deref for Reviewed {
 }
 
 impl Reviewed {
+    /// Reading position loaded alongside the manuscript, outside the UI thread.
+    pub fn saved_position(&self) -> Option<history::Saved> {
+        self.position
+    }
+
     /// Path used to read this comparison and suggest a destination.
     pub fn source(&self) -> &Path {
         &self.observed.inputs.path

@@ -131,17 +131,12 @@ def manifests [tasks: record]: nothing -> nothing {
             }
         }
     }
-    let product = $tasks.product:check.run
-    for cmd in [
-        'cargo clippy --locked'
-        'nu --no-config-file scripts/qa/nextest.nu -- --locked'
-    ] {
-        let runs = $product | where $it starts-with $cmd | where $it !~ '--features probe'
-        assert equal ($runs | length) 1
-        assert ('--all-targets' in ($runs | first))
-        for package in [reference-inference reference-runtime reference-pdf scrinium-bib] {
-            assert ($"-p ($package)" in ($runs | first)) $package
-        }
+    # The full nextest selection is validated by test-registration.nu.
+    let runs = $tasks.product:check.run | where $it starts-with 'cargo clippy --locked' | where $it !~ '--features probe'
+    assert equal ($runs | length) 1
+    assert ('--all-targets' in ($runs | first))
+    for package in [reference-inference reference-runtime reference-pdf scrinium-bib] {
+        assert ($"-p ($package)" in ($runs | first)) $package
     }
     assert ('--workspace' not-in $tasks.clippy:core.run)
     let desktop = read-config crates/scrinium-bib/Cargo.toml

@@ -93,10 +93,8 @@ fn move_needs_confirmation_and_restore_needs_the_same_receipt() {
     assert!(
         matches!(hit.confirmed(Some(1), Some(ReferenceId(53))), Some(Command::MoveToTrash(ids)) if ids == [hit.id])
     );
-    let receipt = TrashEntry {
-        work_id: hit.id,
-        id: 3,
-    };
+    let session = reference_domain::TrashSession::default();
+    let receipt = session.issue(hit.id, 3);
     replace_row(&mut data, hit.id, Some(receipt));
     let trashed = Target::new(4, 50, &data.window.rows()[0]);
     assert!(trashed.confirmed(Some(1), None).is_none());
@@ -104,6 +102,6 @@ fn move_needs_confirmation_and_restore_needs_the_same_receipt() {
         trashed.row(&data, 4, true).and_then(|row| row.trash),
         Some(receipt)
     );
-    replace_row(&mut data, hit.id, Some(TrashEntry { id: 4, ..receipt }));
+    replace_row(&mut data, hit.id, Some(session.issue(hit.id, 4)));
     assert!(trashed.row(&data, 4, true).is_none());
 }

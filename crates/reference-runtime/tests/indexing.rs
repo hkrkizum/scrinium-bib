@@ -78,8 +78,9 @@ fn submit(path: &Path, indexing: &Indexing) -> Test<ReferenceId> {
     let file = root.join("paper.pdf");
     fs::write(&file, format!("%PDF-1.7\n{name}\n%%EOF"))?;
     let action = Action::Add(vec![file], AttachmentRole::Main, AttachmentMode::External);
-    let outcome =
-        files::execute_with_indexing(path, Some(id), action, indexing).map_err(|_| "attachment")?;
+    let outcome = files::Session::default()
+        .execute_with_indexing(path, Some(id), action, indexing)
+        .map_err(|_| "attachment")?;
     assert!(outcome.changed);
     Ok(id)
 }

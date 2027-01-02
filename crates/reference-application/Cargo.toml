@@ -13,3 +13,6 @@ reference-domain      = { path = "../reference-domain" }
 sha2                  = "0.11"
 thiserror             = "2"
 unicode-normalization = "0.1"
+
+[dev-dependencies]
+proptest.workspace = true

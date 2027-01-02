@@ -103,6 +103,7 @@ paths = [
   "src/ui/naming/**",
   "src/ui/naming.rs",
   "src/ui/preferences.rs",
+  "src/ui/presets.rs",
   "src/ui/projects/**",
   "src/ui/projects.rs",
   "src/ui/saved_views/**",

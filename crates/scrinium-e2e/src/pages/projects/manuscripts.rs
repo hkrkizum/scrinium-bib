@@ -53,6 +53,31 @@ fn edit(d: &Desktop) -> Result {
     active(d, "standard notation selected", 613, 448)
 }
 
+fn copy_enabled(sample: &[u8]) -> bool {
+    let (pixels, remainder) = sample.as_chunks::<3>();
+    pixels.len() == 16
+        && remainder.is_empty()
+        && [[0, 70, 139], [0, 60, 120]]
+            .iter()
+            .any(|color| pixels.iter().all(|p| p == color))
+}
+
+fn copy_citation(d: &Desktop, case: &Project, label: &str, expected: &str) -> Result {
+    // Plain Ctrl+C can succeed before the project catalog has loaded. Check
+    // the enabled fill above the label on the Draft toolbar button first.
+    d.wait_stable("enabled manuscript copy button", || {
+        let sample = d.pixels(925, 22, 8, 2)?;
+        Ok(copy_enabled(&sample).then_some(sample))
+    })?;
+    d.key(&["ctrl+shift+c"])?;
+    d.copied(label, expected).map_err(|error| {
+        let count = case
+            .catalog()
+            .map(|catalog| catalog["projects"][0]["keys"].as_array().map(Vec::len));
+        format!("{error}, registered key count: {count:?}").into()
+    })
+}
+
 fn pandoc(d: &Desktop, toolbar: &[u8], standard: &str) -> Result {
     let select = || -> Result {
         d.click(782, 457)?;
@@ -110,8 +135,7 @@ fn change(
 ) -> Result<String> {
     let labeled = format!("{key}--Alpha");
     let standard = format!("[[cite:{labeled}]]");
-    d.key(&["ctrl+shift+c"])?;
-    d.copied("manuscript citation copy", &standard)?;
+    copy_citation(d, case, "manuscript citation copy", &standard)?;
     unchanged()?;
     let catalog = case.catalog()?;
     let original = &catalog["projects"][0];
@@ -173,8 +197,7 @@ fn manuscript(d: &Desktop, kind: &str, name: &str, bytes: &[u8]) -> Result {
     })?;
     case.reopen(d, |d| {
         first(d, &key)?;
-        d.key(&["ctrl+shift+c"])?;
-        d.copied("edited citation after restart", &citation)?;
+        copy_citation(d, &case, "edited citation after restart", &citation)?;
         ensure(
             case.catalog()?["projects"][0]["keys"] == json!([key]),
             "Changing notation modified project keys",
@@ -195,6 +218,20 @@ pub fn project_odt(d: &Desktop) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_copy_requires_the_enabled_button_not_just_a_selected_row() {
+        for color in [[0, 70, 139], [0, 60, 120]] {
+            assert!(copy_enabled(&color.repeat(16)));
+        }
+        for color in [[255, 255, 255], [217, 227, 238], [24, 39, 52]] {
+            assert!(!copy_enabled(&color.repeat(16)));
+        }
+        let mut partial = [0, 70, 139].repeat(16);
+        partial[0] = 255;
+        assert!(!copy_enabled(&partial));
+        assert!(!copy_enabled(&[]));
+    }
 
     #[test]
     fn require_six_full_rows_for_impact_approval() {

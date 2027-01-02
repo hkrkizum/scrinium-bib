@@ -18,7 +18,7 @@ fn syntax_switch_is_local_persistent_and_requires_the_reviewed_manuscript() -> T
     let original = loaded.active().ok_or(LOCAL)?;
     assert_eq!(original.syntax, custom);
     let removal = store.preview(original, Change::Remove(a))?;
-    assert_eq!(removal.old_text.trim(), format!("{{{{{key}}}}}"));
+    assert_eq!(removal.excerpts().0.trim(), format!("{{{{{key}}}}}"));
     let updated = store.set_syntax(original, Syntax::Pandoc)?;
     assert_eq!(updated.active().ok_or(LOCAL)?.ids, [a]);
     assert_eq!(store.set_syntax(original, Syntax::Standard), Err(CHANGED));
@@ -139,7 +139,7 @@ fn word_copy_retains_local_membership_after_edits_and_never_writes_the_docx() ->
     );
     assert!(store.prepare(p, &Change::Refresh).is_err());
     let removal = store.preview(p, Change::Remove(a))?;
-    assert_eq!(removal.keys, [second]);
+    assert_eq!(removal.keys(), [second]);
     assert_eq!(store.apply(&removal)?.active().ok_or(LOCAL)?.ids, [b]);
     assert!(store.apply(&removal).is_err());
     assert_eq!(fs::read(&doc)?, b"author saved changes");
@@ -310,7 +310,7 @@ fn word_membership_can_remove_multiple_missing_records_one_by_one() -> Test {
         catalog = store.apply(&review)?;
         let after = catalog.active().ok_or(LOCAL)?;
         assert!(!after.ids.contains(&id));
-        assert_eq!(after.keys, review.keys);
+        assert_eq!(after.keys, review.keys());
     }
     assert_eq!(store.load()?.active().ok_or(LOCAL)?.count(), 0);
     assert_eq!(fs::read(&doc)?, b"draft");

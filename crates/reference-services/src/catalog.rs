@@ -181,6 +181,11 @@ where
         + ListStore<Error = E>
         + ReferenceSearch<Error = E>,
 {
+    if let Command::Restore(entries) | Command::DeletePermanently(entries) = &command
+        && !library.owns_trash(entries)
+    {
+        return Event::TrashChanged(Err(Failure::Conflict));
+    }
     // Snapshot on the worker, after older queued writes and before a purge
     // or a bulk move. A failed preflight must not apply the command.
     if (matches!(&command, Command::DeletePermanently(_))
@@ -204,6 +209,7 @@ where
                 EditError::NotFound => Failure::NotFound,
                 EditError::Conflict => Failure::Conflict,
                 EditError::InvalidTitle => Failure::InvalidTitle,
+                EditError::InvalidCitationLabel => Failure::InvalidKey,
                 EditError::Storage(error) => classify(error),
             },
         )),

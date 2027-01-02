@@ -753,7 +753,18 @@ fn partial_recovery_preserves_expected_digests_until_manual_relink_or_removal() 
     library.backup_to(&archive)?;
     let moved = SqliteStore::restore_from(&archive, root.join("moved"))?;
     let mut relocated = SqliteStore::open_existing(&moved.database)?;
-    assert_eq!(relocated.attachments(id)?, files);
+    let moved_files = relocated.attachments(id)?;
+    assert_eq!(moved_files.len(), files.len());
+    for (old, current) in files.iter().zip(&moved_files) {
+        assert_ne!(old.source, current.source);
+        let mut expected = old.clone();
+        expected.source = current.source.clone();
+        assert_eq!(&expected, current);
+    }
+    assert!(relocated.review_relink(&files[0], &source).is_err());
+    assert!(relocated.remove_attachment(&files[1]).is_err());
+    assert_eq!(relocated.attachments(id)?, moved_files);
+    let files = moved_files;
     fs::write(&source, LINK)?;
     assert!(relocated.relink_if_unchanged(&files[0], &source).is_err());
     let relink = relocated.review_relink(&files[0], &source)?;

@@ -224,7 +224,7 @@ fn changed_lineage_during_import_staging_keeps_the_managed_directory_empty() -> 
 #[test]
 fn managed_retirement_measures_two_writer_leases_and_a_concurrent_tag()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
-    use reference_application::{TrashEntry, TrashStore};
+    use reference_application::TrashStore;
     use rusqlite::trace::{TraceEvent, TraceEventCodes};
     use std::{sync::mpsc, time::Instant};
 
@@ -237,7 +237,7 @@ fn managed_retirement_measures_two_writer_leases_and_a_concurrent_tag()
     fs::write(&source, &sample)?;
     let managed = store.attach(work, &source, AttachmentRole::Main, AttachmentMode::Managed)?;
     store.move_to_trash(&[work])?;
-    let id = other.query_row("SELECT id FROM trash", [], |r| r.get(0))?;
+    let receipt = store.trash_entry(work)?;
 
     let (start, wait) = mpsc::channel();
     let (observe, times) = mpsc::channel();
@@ -271,7 +271,7 @@ fn managed_retirement_measures_two_writer_leases_and_a_concurrent_tag()
         Some(begin.elapsed().as_micros())
     });
     staging::HASHES.set(0);
-    let cleanup = store.delete_permanently(&[TrashEntry { id, work_id: work }])?;
+    let cleanup = store.delete_permanently(&[receipt])?;
     let tag_us = tag
         .join()
         .map_err(|_| "tag thread stopped")?

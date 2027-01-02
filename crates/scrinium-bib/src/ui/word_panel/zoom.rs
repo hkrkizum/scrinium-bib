@@ -13,7 +13,7 @@ use gpui_kit::{
     },
 };
 
-pub(super) use super::pages::flow::Zoom;
+pub(super) use crate::services::operations::documents::history::Zoom;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
@@ -213,17 +213,18 @@ impl Panel {
 
 #[cfg(test)]
 mod tests {
+    use super::super::pages::flow::scale;
     use super::*;
 
     #[test]
     fn a_page_tracks_column_width_or_height_until_manual_zoom() {
         let sheet = [800., 1120.];
-        assert_eq!(Zoom::default().scale([500., 560.], sheet), 0.625);
-        assert_eq!(Zoom::Whole.scale([500., 560.], sheet), 0.5);
-        assert_eq!(Zoom::Whole.scale([400., 710.], sheet), 0.5);
+        assert_eq!(scale(Zoom::default(), [500., 560.], sheet), 0.625);
+        assert_eq!(scale(Zoom::Whole, [500., 560.], sheet), 0.5);
+        assert_eq!(scale(Zoom::Whole, [400., 710.], sheet), 0.5);
         let manual = Zoom::Percent(125);
-        assert_eq!(manual.scale([400., 560.], sheet), 1.25);
-        assert_eq!(manual.scale([1024., 810.], sheet), 1.25);
+        assert_eq!(scale(manual, [400., 560.], sheet), 1.25);
+        assert_eq!(scale(manual, [1024., 810.], sheet), 1.25);
     }
 
     #[test]

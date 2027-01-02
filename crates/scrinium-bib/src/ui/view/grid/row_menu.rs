@@ -47,7 +47,7 @@ impl Target {
     fn row(self, table: &Table, generation: u64, trash: bool) -> Option<&ListRow> {
         if generation != self.generation
             || self.receipt.is_some() != trash
-            || self.receipt.is_some_and(|entry| entry.work_id != self.id)
+            || self.receipt.is_some_and(|entry| entry.work_id() != self.id)
             || !table.visible.contains(&self.index)
             || table.ids.get(self.index) != Some(&self.id)
         {

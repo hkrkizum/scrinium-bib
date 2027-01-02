@@ -38,7 +38,7 @@ fn a_passive_reload_preserves_submission_inputs_only_for_the_reviewed_revision()
     writing.reloaded(other);
     let (review, inputs) = writing.review.as_ref().ok_or("lost review")?;
     let inputs = inputs.as_ref().ok_or("lost submission")?;
-    assert_eq!(review.before, before);
+    assert_eq!(review.before(), &before);
     assert_eq!(writing.stale, ["old-key"]);
     assert_eq!(writing.message, Some("project-key"));
     assert_eq!(inputs.filename, "submission.zip");

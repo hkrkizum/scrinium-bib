@@ -78,9 +78,10 @@ impl LibraryView {
         if self.classification.form.is_some() {
             return Err("finish-label");
         }
+        self.layout.flush().map_err(|_| "preset-write-error")?;
         let (mut query, list) =
             snapshot.open(name, &self.classification.labels, self.layout.saved())?;
-        self.layout = Layout::restore(&self.database, &list).ok_or("view-invalid")?;
+        self.layout.replace(&list).ok_or("view-invalid")?;
         self.results.horizontal = Default::default();
         self.results.picks = Default::default();
         self.selected = None;

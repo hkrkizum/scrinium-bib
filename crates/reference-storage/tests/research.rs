@@ -1,7 +1,7 @@
 //! AT-01: membership, decisions and audit history are local to a research project.
 mod support;
 
-use reference_application::{Library, ResearchError, ResearchStore, TrashEntry};
+use reference_application::{Library, ResearchError, ResearchStore};
 use reference_domain::research::{Assessment, Decision, ProjectSpec, ReportId, ResearchAction};
 use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore, StorageError};
 use rusqlite::Connection;
@@ -151,19 +151,13 @@ fn membership_is_atomic_and_rechecks_identity_and_trash_before_writing() -> Test
     ));
     assert!(lib.research_history(project.id, report)?.is_empty());
     assert!(lib.remove_report(&changed).is_err());
-    let receipt = TrashEntry {
-        work_id: second,
-        id: Connection::open(&path)?.query_row("SELECT id FROM trash", [], |r| r.get(0))?,
-    };
+    let receipt = writer.trash_entry(second)?;
     writer.restore(&[receipt])?;
     assert!(lib.past_reports(project.id)?.is_empty());
     assert_eq!(lib.research_rows(project.id, None, 1)?[0].latest, changed);
     writer.move_to_trash(&[second])?;
     assert_eq!(lib.past_reports(project.id)?, [report_b]);
-    let receipt = TrashEntry {
-        work_id: second,
-        id: Connection::open(&path)?.query_row("SELECT id FROM trash", [], |r| r.get(0))?,
-    };
+    let receipt = writer.trash_entry(second)?;
     writer.delete_permanently(&[receipt])?;
     assert_eq!(lib.past_reports(project.id)?, [report_b]);
     assert_eq!(

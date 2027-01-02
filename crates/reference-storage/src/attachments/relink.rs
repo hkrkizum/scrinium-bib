@@ -113,6 +113,9 @@ impl SqliteStore {
     pub fn review_relink(&self, item: &Attachment, path: impl AsRef<Path>) -> Result<RelinkReview> {
         let path = path.as_ref();
         local_path(path)?;
+        if !self.file.matches(&self.db) {
+            return Err(Invalid);
+        }
         require_active(&self.db, item.work_id)?;
         check_original(&self.db, item)?;
         let source = std::path::absolute(path)?;
@@ -136,7 +139,9 @@ impl SqliteStore {
     /// any file or changing the association.
     pub fn save_previous_pdf(&self, review: &RelinkReview, target: &Path) -> Result<()> {
         local_path(target)?;
-        if !review.preserves_copy()
+        require_active(&self.db, review.item.work_id)?;
+        if !self.file.matches(&self.db)
+            || !review.preserves_copy()
             || !target
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
@@ -154,6 +159,8 @@ impl SqliteStore {
         if Some(digest(tmp.path())?) != review.previous {
             return Err(StorageError::AttachmentHashMismatch);
         }
+        require_active(&self.db, review.item.work_id)?;
+        check_original(&self.db, &review.item)?;
         tmp.persist_noclobber(parent.join(file_name(target)?))
             .map_err(|err| err.error)?;
         Ok(())

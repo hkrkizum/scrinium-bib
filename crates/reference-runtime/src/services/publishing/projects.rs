@@ -129,7 +129,9 @@ pub const BUSY: &str = "project-publishing";
 
 /// Poll only the committed catalog path. Recovery belongs to an explicit writer.
 pub fn published_file(db: &Path) -> Outcome<PathBuf> {
-    Store::at(&config::config_dir(), db)?.published_file()
+    Store::at(&config::config_dir(), db)?
+        .published_file()?
+        .ok_or(LIBRARY)
 }
 
 /// Read only the last atomic commit, without creating lock files or recovering outputs.
@@ -289,8 +291,10 @@ impl Store {
         }
     }
 
-    fn published_file(&self) -> Outcome<PathBuf> {
-        let file = self.catalog_path()?;
+    fn published_file(&self) -> Outcome<Option<PathBuf>> {
+        let Some(file) = self.bound_path()? else {
+            return Ok(None);
+        };
         if file
             .with_extension("pending")
             .try_exists()
@@ -298,17 +302,23 @@ impl Store {
         {
             Err(BUSY)
         } else {
-            Ok(file)
+            Ok(Some(file))
         }
     }
 
     fn published(&self) -> Outcome<Catalog> {
-        let file = self.published_file()?;
+        self.committed_snapshot()?.ok_or(LIBRARY)
+    }
+
+    fn committed_snapshot(&self) -> Outcome<Option<Catalog>> {
+        let Some(file) = self.published_file()? else {
+            return Ok(None);
+        };
         let catalog = Self::committed(&file)?;
-        if self.published_file()? != file {
+        if self.published_file()?.as_ref() != Some(&file) {
             return Err(LIBRARY);
         }
-        Ok(catalog)
+        Ok(Some(catalog))
     }
 
     fn committed(path: &Path) -> Outcome<Catalog> {

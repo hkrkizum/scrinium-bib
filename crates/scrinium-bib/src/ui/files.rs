@@ -17,7 +17,7 @@ use crate::i18n::file_text as text;
 pub(super) use crate::services::operations::files::row_pdf;
 use crate::services::operations::files::{
     Action, Attachment, AttachmentMode, AttachmentReview, AttachmentRole, FileFailure,
-    RelinkReview, can_open, default_role, execute, preferred_mode,
+    RelinkReview, Session, can_open, default_role, preferred_mode,
 };
 #[cfg(test)]
 use crate::services::operations::fixtures::SqliteStore;
@@ -65,6 +65,7 @@ enum Picker {
 }
 
 struct Files {
+    session: Session,
     db: PathBuf,
     selected: Option<ReferenceId>,
     items: Vec<Attachment>,
@@ -97,9 +98,10 @@ impl Files {
         self.message = text(progress).to_owned();
         let db = self.db.clone();
         let selected = self.selected;
+        let session = self.session.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { execute(&db, selected, action) });
+            .spawn(async move { session.execute(&db, selected, action) });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
             // A closed window has no recipient for the completed task.
@@ -633,6 +635,7 @@ pub(super) fn open_for_library(
             });
             let mode = preferred_mode(&crate::config::library(&db).unwrap_or_default());
             let mut panel = Files {
+                session: Session::default(),
                 db,
                 selected,
                 items: Vec::new(),
@@ -825,6 +828,7 @@ mod tests {
 
     fn missing_file() -> Attachment {
         Attachment {
+            source: reference_domain::attachment::AttachmentSource::new(()),
             id: 1,
             work_id: ReferenceId(1),
             name: "main.pdf".into(),

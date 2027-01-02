@@ -1,6 +1,6 @@
 mod support;
 
-use reference_application::{EditError, Library, RegistrationError, TrashEntry};
+use reference_application::{EditError, Library, RegistrationError};
 use reference_domain::{Author, MetadataField, ReferenceKind, field_name_ja};
 use reference_storage::SqliteStore;
 use rusqlite::Connection;
@@ -141,19 +141,11 @@ fn metadata_follows_trash_and_restore_until_purge() -> TestResult {
         .push(field("affiliation", "Institute", Some(0)));
     let work_id = library.register("sample", &work)?;
     let db = Connection::open(&path)?;
-    let entry = || -> TestResult<TrashEntry> {
-        let id = db.query_row(
-            "SELECT id FROM trash WHERE work_id = ?1",
-            [work_id.0],
-            |row| row.get(0),
-        )?;
-        Ok(TrashEntry { id, work_id })
-    };
     library.move_to_trash(&[work_id])?;
-    library.restore(&[entry()?])?;
+    library.restore(&[library.trash_entry(work_id)?])?;
     assert_eq!(library.list()?[0].bibliography, work);
     library.move_to_trash(&[work_id])?;
-    library.delete_permanently(&[entry()?])?;
+    library.delete_permanently(&[library.trash_entry(work_id)?])?;
     assert!(!db.prepare("SELECT 1 FROM work_metadata")?.exists([])?);
     Ok(())
 }

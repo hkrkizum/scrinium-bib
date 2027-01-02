@@ -863,3 +863,63 @@ fn process_exit_during_settings_save_recovers_only_the_reviewed_pair() -> io::Re
     }
     Ok(())
 }
+
+#[test]
+fn resizing_leaves_output_subscribers_idle_but_a_mixed_write_wakes_them() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let sub = changes::subscribe(&db);
+    for width in [245, 246] {
+        update_library(&db, |cfg| {
+            cfg.list.get_or_insert_with(SavedList::default).left = width;
+            Ok(())
+        })?;
+        assert!(sub.events.is_empty());
+    }
+    update_library(&db, |cfg| {
+        cfg.list = None;
+        cfg.searches.insert("Tracked".into(), "year:2025".into());
+        Ok(())
+    })?;
+    assert!(sub.take().all);
+    Ok(())
+}
+
+#[test]
+fn queued_geometry_drains_in_order_and_never_reverts_label_order() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let sub = changes::subscribe(&db);
+    let (mut writer, failures) = layout::Writer::start(&db)?;
+    for left in 220..320 {
+        writer.submit(SavedList {
+            left,
+            ..Default::default()
+        })?;
+    }
+    writer.flush()?;
+    let saved = library(&db)?.list.ok_or_else(invalid)?;
+    assert_eq!(saved.left, 319);
+    layout::reorder(&db, &saved, layout::LabelKind::Tag, vec![3, 1])?;
+    assert!(layout::reorder(&db, &saved, layout::LabelKind::Tag, vec![1, 3]).is_err());
+    writer.submit(SavedList { left: 320, ..saved })?;
+    drop(writer);
+    let latest = library(&db)?.list.ok_or_else(invalid)?;
+    assert_eq!(latest.left, 320);
+    assert_eq!(latest.tag_order, [3, 1]);
+    assert!(failures.is_empty() && sub.events.is_empty());
+    Ok(())
+}
+
+#[test]
+fn queued_layout_failures_reach_the_subscriber_and_the_barrier() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let (mut writer, failures) = layout::Writer::start(&db)?;
+    fs::write(library_path(&db), "not a table")?;
+    writer.submit(SavedList::default())?;
+    assert!(writer.flush().is_err());
+    assert!(failures.try_recv().is_ok());
+    assert_eq!(fs::read_to_string(library_path(&db))?, "not a table");
+    Ok(())
+}

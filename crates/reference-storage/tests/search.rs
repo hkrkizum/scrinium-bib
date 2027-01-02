@@ -370,13 +370,13 @@ fn trash_is_scoped_before_counting_paging_and_reading_memberships() -> TestResul
     assert_eq!(first.page.total, 2);
     assert_eq!(keys(&first.page), ["group2025"]);
     assert_eq!(first.trash_entries.len(), 1);
-    assert_eq!(first.trash_entries[0].work_id, c);
+    assert_eq!(first.trash_entries[0].work_id(), c);
     assert_eq!(first.memberships, [(c, tag.id)]);
     query.offset = 1;
     let second = library.browse_trash(query)?;
     assert_eq!(keys(&second.page), ["study2024a"]);
     assert_eq!(second.trash_entries.len(), 1);
-    assert_eq!(second.trash_entries[0].work_id, a);
+    assert_eq!(second.trash_entries[0].work_id(), a);
     library.restore(&second.trash_entries)?;
     assert_eq!(
         keys(&library.browse(query, Some(tag.id))?.page),

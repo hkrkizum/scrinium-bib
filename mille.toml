@@ -276,7 +276,7 @@ paths = ["crates/scrinium-bib/tests/**"]
 [[layers]]
 allow           = ["domain"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_domain"]
+external_allow  = ["proptest", "reference_domain"]
 external_mode   = "opt-in"
 name            = "domain-tests"
 paths           = ["crates/reference-domain/tests/**"]
@@ -336,7 +336,7 @@ paths = ["crates/reference-storage/tests/**"]
 [[layers]]
 allow           = ["domain", "word"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_domain", "reference_word"]
+external_allow  = ["proptest", "reference_domain", "reference_word"]
 external_mode   = "opt-in"
 name            = "word-tests"
 paths           = ["crates/reference-word/tests/**"]
@@ -361,7 +361,7 @@ paths = ["crates/reference-word-docx/tests/**"]
 [[layers]]
 allow           = ["application", "domain"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_application", "reference_domain"]
+external_allow  = ["proptest", "reference_application", "reference_domain"]
 external_mode   = "opt-in"
 name            = "application-tests"
 paths           = ["crates/reference-application/tests/**"]
@@ -509,6 +509,8 @@ external_allow = [
   "nix",
   "serde_json",
   "tempfile",
+  "proc_macro2",
+  "syn",
   "scrinium_qa",
 ]
 external_mode = "opt-in"

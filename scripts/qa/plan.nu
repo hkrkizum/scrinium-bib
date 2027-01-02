@@ -47,6 +47,9 @@ def validate-binding [row: record, tasks: record]: nothing -> nothing {
     if ($binding.run? | is-empty) and ($row.id != format or ($binding.depends? | is-empty)) {
         error make --unspanned $"Missing implementation for ($row.id)"
     }
+    if $task == lint:actions and $binding.run != actionlint {
+        error make --unspanned "Expected actionlint to check the workflows"
+    }
     if $external {
         let mode = if $task == external:quarto { 'quarto' } else { 'rten' }
         if $binding.run != $"nu --no-config-file scripts/qa/external.nu ($mode)" {
@@ -73,7 +76,15 @@ export def validate [policy: record, tasks: record]: nothing -> nothing {
         qa:repository
         lint:ci
         clippy:core
+        lint:actions
+        lint:dist
+        lint:nix
+        lint:nu
+        lint:python
         lint:rust-policy
+        lint:toml
+        lint:yaml
+        qa:automation:rust
     ]
     let fast = schedule $policy fast
     if not ($must | all {|id| $id in $fast.id }) { error make --unspanned 'Incomplete Fast' }

@@ -316,10 +316,10 @@ pub fn transfer(
     active: Option<&Active>,
     review: &projects::Review,
 ) -> Outcome<String> {
-    let current = preview_transfer(db, works, active, &review.before)?;
+    let current = preview_transfer(db, works, active, review.before())?;
     if current != *review {
         return Err("paper-stale");
     }
     projects::apply(db, review)?;
-    Ok(review.before.name.clone())
+    Ok(review.before().name.clone())
 }

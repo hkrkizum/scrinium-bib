@@ -2,6 +2,7 @@
 pub mod architecture;
 pub mod baseline;
 pub mod images;
+pub mod line_coverage;
 pub mod metrics;
 pub mod performance;
 pub mod plan;

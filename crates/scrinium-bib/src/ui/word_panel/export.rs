@@ -1,6 +1,8 @@
 //! Output permissions are specific to the exact preview shown in this window.
 use super::*;
+use crate::services::operations::documents::{Published, Recipient, Warning};
 use crate::services::publishing::projects::ProjectFormat;
+use crate::ui::feedback::Toast;
 use gpui_kit::component::WindowExt as _;
 use std::sync::Weak;
 
@@ -116,47 +118,44 @@ impl Panel {
     ) {
         self.locked = true;
         self.notify(Notice::Key("saving"), false, cx);
+        let main = crate::ui::dock::main_handle(cx);
+        let view = cx.weak_entity();
         let task = cx.background_spawn(async move { preview.publish(kind, &destination) });
-        cx.spawn(async move |view, cx| {
+        // Once authorized, the write and its result belong to the application.
+        App::spawn(cx, async move |cx| {
             let result = task.await;
-            // Only the originating document window can display this result.
-            let _ = view.update(cx, |this, cx| {
-                this.locked = false;
-                match result {
-                    Ok(published) => {
-                        let mut warnings = Vec::new();
-                        if published.rendering_unverified {
-                            warnings.push(crate::ui::label("record-not-rendered").to_owned());
-                        }
-                        match published.privacy {
-                            Ok(Some(note)) => warnings.push(note),
-                            Err(_) => warnings.push(crate::ui::label("record-metadata").to_owned()),
-                            Ok(None) => {}
-                        }
-                        let saved = match kind {
-                            Output::WordStandard => "word-standard-saved",
-                            Output::BibTex => "bib-saved",
-                            Output::Pdf => "pdf-saved",
-                            Output::Csl | Output::Submission | Output::Odt => "saved",
-                        };
-                        this.notify(
-                            Notice::Text(format!(
-                                "{}  {}  {}",
-                                label(saved),
-                                published.path.display(),
-                                warnings.join(" ")
-                            )),
-                            !warnings.is_empty(),
-                            cx,
-                        );
-                    }
-                    Err(error) => {
-                        if error.invalidates_preview() {
-                            this.session.invalidate();
-                            this.observed = None;
-                        }
-                        this.notify(Notice::Error(error), true, cx);
-                    }
+            // Only closing the application itself can remove both destinations.
+            let _ = documents::deliver(&result, |recipient, outcome| {
+                let (notice, attention) = publication_notice(kind, outcome);
+                match recipient {
+                    Recipient::Requester => view
+                        .update(cx, |this, cx| {
+                            this.locked = false;
+                            if let Err(error) = outcome
+                                && error.invalidates_preview()
+                            {
+                                this.session.invalidate();
+                                this.observed = None;
+                            }
+                            this.notify(notice, attention, cx);
+                            crate::widgets::dismiss::visible(cx.entity_id(), main, cx)
+                                .is_some_and(|host| cx.active_window() == Some(host))
+                        })
+                        .unwrap_or(false),
+                    Recipient::Application => main
+                        .update(cx, |_, window, cx| {
+                            let message = notice.text().to_owned();
+                            let toast = if outcome.is_err() {
+                                Toast::error(message)
+                            } else if attention {
+                                Toast::warning(message)
+                            } else {
+                                Toast::success(message)
+                            };
+                            let transient = !attention && window.is_window_active();
+                            window.push_notification(toast.autohide(transient), cx);
+                        })
+                        .is_ok(),
                 }
             });
         })
@@ -164,9 +163,54 @@ impl Panel {
     }
 }
 
+fn publication_notice(kind: Output, result: &Result<Published, Failure>) -> (Notice, bool) {
+    let published = match result {
+        Ok(saved) => saved,
+        Err(error) => return (Notice::Error(*error), true),
+    };
+    let saved = match kind {
+        Output::WordStandard => "word-standard-saved",
+        Output::BibTex => "bib-saved",
+        Output::Pdf => "pdf-saved",
+        Output::Csl | Output::Submission | Output::Odt => "saved",
+    };
+    let mut text = format!("{}  {}", label(saved), published.path.display());
+    let warnings = published.warnings();
+    for warning in &warnings {
+        text.push_str("  ");
+        text.push_str(match warning {
+            Warning::Rendering => crate::ui::label("record-not-rendered"),
+            Warning::Metadata => crate::ui::label("record-metadata"),
+            Warning::Privacy(note) => note,
+        });
+    }
+    (Notice::Text(text), !warnings.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_export_reports_the_saved_copy_and_each_warning_together() {
+        let outcome = Ok(documents::Published {
+            path: PathBuf::from("paper.odt"),
+            rendering_unverified: true,
+            privacy: Ok(Some("Creator".to_owned())),
+        });
+        let (notice, attention) = publication_notice(Output::Odt, &outcome);
+        assert!(attention);
+        assert!(notice.text().contains("paper.odt"));
+        assert!(
+            notice
+                .text()
+                .contains(crate::ui::label("record-not-rendered"))
+        );
+        assert!(notice.text().contains("Creator"));
+        let (notice, attention) = publication_notice(Output::Odt, &Err(Failure::Missing));
+        assert!(attention);
+        assert_eq!(notice.text(), Failure::Missing.label());
+    }
 
     #[test]
     fn source_observation_keeps_the_reason_until_it_is_displayed() -> std::io::Result<()> {

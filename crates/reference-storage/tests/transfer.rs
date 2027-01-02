@@ -197,11 +197,7 @@ fn original_records_survive_edits_and_are_removed_on_permanent_deletion() -> Tes
     );
     library.move_to_trash(&[first.id])?;
     let conn = rusqlite::Connection::open(&db)?;
-    let receipt = conn.query_row("SELECT id FROM trash", [], |r| r.get(0))?;
-    library.delete_permanently(&[reference_application::TrashEntry {
-        work_id: first.id,
-        id: receipt,
-    }])?;
+    library.delete_permanently(&[library.trash_entry(first.id)?])?;
     assert_eq!(
         conn.query_row(
             "SELECT count(*) FROM import_lines WHERE original IS NOT NULL",
@@ -814,11 +810,7 @@ fn separated_history_survives_reorder_edits_stale_confirm_and_deletion() -> Test
     );
     library.move_to_trash(&[alpha.id])?;
     assert_eq!(preview(&db, &file)?.rows[0].status, Status::Trashed);
-    let conn = rusqlite::Connection::open(&db)?;
-    library.delete_permanently(&[reference_application::TrashEntry {
-        work_id: alpha.id,
-        id: conn.query_row("SELECT id FROM trash", [], |r| r.get(0))?,
-    }])?;
+    library.delete_permanently(&[library.trash_entry(alpha.id)?])?;
     let replay = preview(&db, &file)?;
     assert_eq!(replay.rows[0].status, Status::Trashed);
     assert!(replay.rows[0].existing.is_none());

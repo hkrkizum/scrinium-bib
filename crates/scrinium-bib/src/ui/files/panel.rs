@@ -19,7 +19,7 @@ use gpui_kit::component::{
 use reference_domain::ReferenceId;
 
 use crate::ui::files::{
-    Action, can_open, default_role, execute, mode_name, open_files, role_name, text,
+    Action, Session, can_open, default_role, mode_name, open_files, role_name, text,
 };
 
 fn pasted_path(value: &str) -> Option<PathBuf> {
@@ -40,6 +40,7 @@ pub(crate) enum AttachmentsChanged {
 
 /// Cached attachment list pinned to the original work across selection changes.
 pub(crate) struct AttachmentPanel {
+    session: Session,
     database: PathBuf,
     id: ReferenceId,
     items: Vec<Attachment>,
@@ -54,6 +55,7 @@ impl AttachmentPanel {
     /// Request the initial list without blocking the window or its first render.
     pub(crate) fn new(database: PathBuf, id: ReferenceId, cx: &mut Context<Self>) -> Self {
         let mut panel = Self {
+            session: Session::default(),
             database,
             id,
             items: Vec::new(),
@@ -78,7 +80,8 @@ impl AttachmentPanel {
         if writing.is_some() {
             cx.emit(AttachmentsChanged::Started);
         }
-        let task = cx.background_spawn(async move { execute(&db, Some(id), action) });
+        let session = self.session.clone();
+        let task = cx.background_spawn(async move { session.execute(&db, Some(id), action) });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             // Ignore completed reads for panels that have already been dismissed.

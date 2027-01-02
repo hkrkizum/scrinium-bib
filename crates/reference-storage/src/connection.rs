@@ -20,6 +20,17 @@ impl SqliteStore {
         )?)
     }
 
+    /// Recheck the pinned library before any startup recovery or file operation.
+    pub fn open_attachment_library(path: &Path, expected: &crate::LibraryFile) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        Self::connect_checked(db, false, |tx| {
+            if !expected.matches(tx) {
+                return Err(StorageError::Attachment);
+            }
+            Ok(())
+        })
+    }
+
     pub(super) fn from_connection(db: Connection) -> Result<Self> {
         Self::connect(db, false)
     }
@@ -29,16 +40,15 @@ impl SqliteStore {
     }
 
     pub(super) fn connect_checked(
-        mut db: Connection,
+        db: Connection,
         create: bool,
         check: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
     ) -> Result<Self> {
-        if db.path() == Some("") {
-            return Err(StorageError::TemporaryDatabase);
-        }
+        let mut store = Self::bind(db)?;
+        let db = &mut store.db;
         db.pragma_update(None, "foreign_keys", true)?;
-        index::register_functions(&db)?;
-        let tx = writers::foreground(&mut db)?;
+        index::register_functions(db)?;
+        let tx = writers::foreground(db)?;
         check(&tx)?;
         if !create && tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? == 0
         {
@@ -47,6 +57,6 @@ impl SqliteStore {
         check_schema(&tx, true)?;
         attachments::recover(&tx)?;
         tx.commit()?;
-        Ok(Self { db })
+        Ok(store)
     }
 }

@@ -178,6 +178,7 @@ impl SqliteStore {
         } else {
             format!(" AND a.work_id IN ({})", vec!["?"; ids.len()].join(","))
         };
+        let library = self.attachment_library()?;
         let digest = attachments::missing::digest_column(&self.db)?;
         let mut sql=self.db.prepare(&format!("SELECT work_id,name,role,mode,path,{digest},id,origin
             FROM attachments a WHERE NOT EXISTS(SELECT 1 FROM trash t WHERE t.work_id=a.work_id){filter} ORDER BY id"))?;
@@ -186,7 +187,12 @@ impl SqliteStore {
         while let Some(row) = rows.next()? {
             let work = ReferenceId(row.get(0)?);
             if selected.as_ref().is_none_or(|s| s.contains(&work)) {
-                files.push(attachments::read_attachment(&self.db, row.get(6)?, row)?);
+                files.push(attachments::read_attachment(
+                    &self.db,
+                    &library,
+                    row.get(6)?,
+                    row,
+                )?);
             }
         }
         Ok(files)

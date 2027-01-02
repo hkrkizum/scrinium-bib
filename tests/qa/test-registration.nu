@@ -70,6 +70,19 @@ def main []: nothing -> nothing {
     let paths = git ls-files --cached --others --exclude-standard -z -- tests crates | split row (char nul) | compact --empty
     let config = {tasks: $tasks, policy: $policy}
     check-suites $paths $config
+    let commands = $tasks.lint:ci.run
+    for suite in [
+        'nu --no-config-file tests/ci/test_scope.nu'
+        'python3 -B crates/reference-runtime/test_semantic_worker.py'
+    ] {
+        let display = $commands | each {|line| if $line == $suite { $"print '($line)'" } else { $line } }
+        for altered in [
+            $display
+            ($commands | append $suite)
+        ] {
+            assert error { check-suites $paths ($config | update tasks.lint:ci.run $altered) }
+        }
+    }
     for option in [
         "-E 'package(=reference-cli)'" '--filterset=package(reference-cli)'
         '--lib'

@@ -1019,8 +1019,8 @@ fn rten_worker_needs_no_python_and_rejects_bad_weights_and_other_engines() -> Te
     Ok(())
 }
 
-// The verify-model task runs just this test in its own nextest process.
-// Missing local files must fail the task, while ordinary CI needs no weights.
+// verify-model runs this process check and the native graph check separately.
+// Ordinary offline runs need no local weights.
 #[test]
 fn rten_candidate_round_trip() -> Test {
     let Some(candidate) = std::env::var_os("SCRINIUM_RTEN_CANDIDATE") else {

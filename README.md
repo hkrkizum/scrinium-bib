@@ -1,5 +1,7 @@
 # Scrinium Bib
 
+[![Rust 行カバレッジ（Linux，最終成功日付き）](https://raw.githubusercontent.com/hkrkizum/scrinium-bib/coverage/coverage.svg)](https://github.com/hkrkizum/scrinium-bib/blob/coverage/summary.md)
+
 Scrinium Bib は，Windows・Linux 向けの文献管理アプリです。手元の論文や PDF を検索し，研究ごとに結果を比較して，Word・LibreOffice Writer・Quarto の原稿に引用できます。多言語モデルを有効にすると，日本語の問いから英語の論文も探せます。
 
 [配布版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [インストール](docs/installation-ja.md) · [はじめての Scrinium Bib](docs/getting-started-ja.md) · [文献検索と自然言語処理](docs/search-ja.md) · [マニュアル一覧](docs/README.md) · [開発に参加する](docs/development-ja.md) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)

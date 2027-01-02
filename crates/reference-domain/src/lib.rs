@@ -30,13 +30,53 @@ pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ReferenceId(pub i64);
 
-/// Identifies one particular move of a work to the trash.
+/// Issues receipts for one open catalog. Keep the issuer inside the repository.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TrashSession(u64);
+
+impl Default for TrashSession {
+    fn default() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // Only lives in memory. No receipt can cross a process restart.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl TrashSession {
+    /// Bind the two identities read in the same snapshot to this session.
+    pub fn issue(self, work_id: ReferenceId, id: i64) -> TrashEntry {
+        TrashEntry {
+            work_id,
+            id,
+            session: self,
+        }
+    }
+
+    /// Reject foreign receipts even when both row numbers happen to match.
+    pub fn owns(self, entry: TrashEntry) -> bool {
+        self == entry.session
+    }
+}
+
+/// Immutable receipt for one particular move of a work to the trash.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TrashEntry {
-    /// Permanent library identity of the work.
-    pub work_id: ReferenceId,
-    /// Unique receipt, renewed if the work is restored and trashed again.
-    pub id: i64,
+    work_id: ReferenceId,
+    id: i64,
+    session: TrashSession,
+}
+
+impl TrashEntry {
+    /// Permanent identity of the work within its library.
+    pub fn work_id(self) -> ReferenceId {
+        self.work_id
+    }
+
+    /// Number renewed if the work is restored and trashed again.
+    pub fn id(self) -> i64 {
+        self.id
+    }
 }
 
 /// A stable identifier shared by all members of a tag or collection.

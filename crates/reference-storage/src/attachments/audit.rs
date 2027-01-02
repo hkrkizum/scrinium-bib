@@ -153,7 +153,7 @@ impl SqliteStore {
     pub fn audit_attachments(path: &Path, root: Option<&Path>) -> Result<AttachmentAudit> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.pragma_update(None, "trusted_schema", false)?;
-        let store = Self { db };
+        let store = Self::bind(db)?;
         // Release SQLite's read statement before hashing any file.
         let mut rows = store
             .review(true)?

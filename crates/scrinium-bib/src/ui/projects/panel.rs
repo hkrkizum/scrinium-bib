@@ -309,18 +309,8 @@ impl LibraryView {
                     ),
             );
         if let Some((review, _)) = &w.review {
-            let before = review.before.all_keys();
-            let removed = before
-                .iter()
-                .filter(|k| !review.keys.contains(k))
-                .cloned()
-                .collect::<Vec<_>>();
-            let added = review
-                .keys
-                .iter()
-                .filter(|k| !before.contains(k))
-                .cloned()
-                .collect::<Vec<_>>();
+            let (added, removed) = review.key_changes();
+            let (old_text, new_text) = review.excerpts();
             body = body
                 .child(label(if manuscript {
                     "project-word-diff"
@@ -345,16 +335,8 @@ impl LibraryView {
                 } else {
                     "project-excerpt"
                 }))
-                .child(
-                    div()
-                        .text_color(rgb(ERROR))
-                        .child(format!("- {}", review.old_text)),
-                )
-                .child(
-                    div()
-                        .text_color(rgb(ACCENT))
-                        .child(format!("+ {}", review.new_text)),
-                );
+                .child(div().text_color(rgb(ERROR)).child(format!("- {old_text}")))
+                .child(div().text_color(rgb(ACCENT)).child(format!("+ {new_text}")));
             panel = panel.child(body).child(
                 h_flex()
                     .gap_2()
@@ -376,7 +358,12 @@ impl LibraryView {
                     .child(button("cancel").disabled(busy).on_click(cx.listener(
                         |this, _, window, cx| {
                             if let Some((review, Some(inputs))) = this.writing.review.take() {
-                                this.open_submission(review.before, Some(inputs), window, cx);
+                                this.open_submission(
+                                    review.before().clone(),
+                                    Some(inputs),
+                                    window,
+                                    cx,
+                                );
                             }
                             cx.notify();
                         },

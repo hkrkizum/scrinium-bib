@@ -219,7 +219,7 @@ paths           = ["src/sort_keys.rs"]
 [[layers]]
 allow           = []
 dependency_mode = "opt-in"
-external_allow  = ["rusqlite", "same_file", "thiserror"]
+external_allow  = ["reference_domain", "rusqlite", "same_file", "thiserror"]
 external_mode   = "opt-in"
 name            = "store"
 paths           = ["src/store.rs"]

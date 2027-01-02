@@ -79,10 +79,7 @@ fn repair_only_unique_exact_matches_and_never_managed_or_trashed_files() -> Test
         SqliteStore::audit_attachments(&db, Some(&root))?.repairable(),
         0
     );
-    store.restore(&[TrashEntry {
-        id: 1,
-        work_id: work,
-    }])?;
+    store.restore(&[store.trash_entry(work)?])?;
     assert_eq!(store.repair_external_links(&preview)?, 2);
     assert!(store.repair_external_links(&preview).is_err());
     let updated = store.attachments(work)?;

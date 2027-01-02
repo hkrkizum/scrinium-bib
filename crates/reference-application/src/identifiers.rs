@@ -5,7 +5,11 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Normalize compatibility forms and letter case without folding separators.
 pub fn normalized(text: &str) -> String {
-    text.nfkc().flat_map(char::to_lowercase).collect()
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    // Lowercasing can make combining marks composable (e.g. j + caron).
+    text.nfkc().flat_map(char::to_lowercase).nfc().collect()
 }
 
 /// Compare exact text fields without surrounding whitespace.
@@ -63,6 +67,17 @@ pub fn number(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalizing_a_comparison_key_cannot_change_it() {
+        for letter in 'A'..='Z' {
+            for mark in '\u{300}'..='\u{36f}' {
+                let key = normalized(&format!("{letter}{mark}"));
+                assert_eq!(key, normalized(&key), "{letter} + {mark:?}");
+            }
+        }
+        assert_eq!(normalized("J\u{030c}"), normalized("\u{01f0}"));
+    }
 
     #[test]
     fn equivalent_identifiers_share_a_key_without_erasing_leading_zeros() {

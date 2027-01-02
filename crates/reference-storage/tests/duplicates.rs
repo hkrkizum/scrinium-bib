@@ -303,10 +303,9 @@ fn history_records_the_exact_trash_receipt_and_distinguishes_a_manual_restore() 
     assert!(!entry.active && entry.undone);
     let next = store.merge_duplicate(&pair, ReferenceId(2))?;
     let moved = store.duplicate_history()?.remove(0);
-    store.restore(&[reference_application::TrashEntry {
-        work_id: ReferenceId(1),
-        id: moved.receipt,
-    }])?;
+    let receipt = store.trash_entry(ReferenceId(1))?;
+    assert_eq!(receipt.id(), moved.receipt);
+    store.restore(&[receipt])?;
     store.move_to_trash(&[ReferenceId(1)])?;
     let log = store.duplicate_history()?;
     assert_eq!(log.len(), 2);

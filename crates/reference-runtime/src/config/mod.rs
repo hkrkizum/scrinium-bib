@@ -1,5 +1,6 @@
 //! Portable per-library settings are independent of machine preferences.
 pub mod changes;
+pub mod layout;
 pub mod legacy;
 mod validation;
 pub use self::validation::absolute;
@@ -282,6 +283,19 @@ pub fn update_library(
     db: &Path,
     change: impl FnOnce(&mut LibraryConfig) -> io::Result<()>,
 ) -> io::Result<()> {
+    update(db, |value| {
+        let before = value.clone();
+        change(value)?;
+        Ok(!before.same_sources(value))
+    })
+}
+
+// The boolean is the effect on bibliography sources. Narrow operations such
+// as saving geometry can prove no effect without copying the whole catalog.
+fn update(
+    db: &Path,
+    change: impl FnOnce(&mut LibraryConfig) -> io::Result<bool>,
+) -> io::Result<()> {
     let _guard = SAVING.lock().map_err(|_| invalid())?;
     let path = library_path(db);
     let _file = lock_settings(&path)?;
@@ -291,7 +305,7 @@ pub fn update_library(
     let multiple = value.uses_order(order::multiple);
     let sidebar = value.list.as_ref().is_some_and(SavedList::custom_sidebar);
     let bound = value.has_source_ids();
-    change(&mut value)?;
+    let changed = change(&mut value)?;
     value.validate()?;
     let staged = stage(&path, &value)?;
     if !multiple && value.uses_order(order::multiple) {
@@ -306,7 +320,9 @@ pub fn update_library(
         preserve_settings(&path, ".before-sidebar-order")?;
     }
     staged.persist(path)?;
-    changes::changed(db);
+    if changed {
+        changes::changed(db);
+    }
     Ok(())
 }
 

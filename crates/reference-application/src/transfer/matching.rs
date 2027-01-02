@@ -82,8 +82,12 @@ pub fn candidate<C: Catalog>(db: &C, work: &Bibliography) -> Result<Candidate, C
         if ids.is_empty() {
             ids = db.titles(&normalized(&work.title), work.year)?;
         }
-        let Some(&id) = ids.first() else {
-            return Ok(Candidate::unmatched(Status::New));
+        // A history-free match belongs to the entire set, not the first row
+        // SQLite happens to return. Never present a guessed update target.
+        let id = match ids.as_slice() {
+            [] => return Ok(Candidate::unmatched(Status::New)),
+            [only] => *only,
+            _ => return Ok(Candidate::unmatched(Status::Ambiguous)),
         };
         (id, None)
     };

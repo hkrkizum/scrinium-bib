@@ -1,24 +1,16 @@
 //! Continuous page coordinates in logical pixels, independent of GPUI.
 use std::ops::Range;
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum Zoom {
-    #[default]
-    Width,
-    Whole,
-    Percent(u16),
-}
+use crate::services::operations::documents::history::Zoom;
 
-impl Zoom {
-    pub(crate) fn scale(self, viewport: [f32; 2], sheet: [f32; 2]) -> f32 {
-        let horizontal = viewport[0] / sheet[0];
-        match self {
-            Self::Width => horizontal,
-            Self::Whole => horizontal.min(viewport[1] / sheet[1]),
-            Self::Percent(n) => f32::from(n) / 100.,
-        }
-        .max(0.001)
+pub(crate) fn scale(zoom: Zoom, viewport: [f32; 2], sheet: [f32; 2]) -> f32 {
+    let horizontal = viewport[0] / sheet[0];
+    match zoom {
+        Zoom::Width => horizontal,
+        Zoom::Whole => horizontal.min(viewport[1] / sheet[1]),
+        Zoom::Percent(n) => f32::from(n) / 100.,
     }
+    .max(0.001)
 }
 
 pub(super) const PAD: f32 = 10.;
@@ -47,7 +39,7 @@ impl Strip {
         let mut cells = sizes
             .iter()
             .map(|&size| {
-                let factor = zoom.scale(available, size);
+                let factor = scale(zoom, available, size);
                 let cell = Cell {
                     left: 0.,
                     top,

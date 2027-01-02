@@ -4,6 +4,12 @@ use scrinium_qa::{Result, architecture, baseline, images, performance, plan};
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [action] if action == "coverage" => {
+            let data = std::io::read_to_string(std::io::stdin())?;
+            let files = scrinium_qa::line_coverage::read(&std::env::current_dir()?, &data)?;
+            println!("{}", serde_json::to_string(&files)?);
+            Ok(())
+        }
         [action] if action == "product-dependencies" => scrinium_qa::product::check(),
         [action, paths @ ..] if action == "images" => images::check(paths),
         [action] if action == "architecture" => {
@@ -34,6 +40,6 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
-        _ => Err("expected architecture, bylaw, collect, images, plan, measure, product-dependencies or report".into()),
+        _ => Err("expected architecture, bylaw, collect, coverage, images, plan, measure, product-dependencies or report".into()),
     }
 }

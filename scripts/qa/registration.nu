@@ -23,7 +23,6 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
         if $command == null { error make --unspanned $"Missing task ($row.task)" }
         [$command.run?] | compact | flatten | each {|line| {task: $row.task, command: $line} }
     } | flatten
-    let commands = $scheduled.command | str join (char nl)
     let manifests = $paths | where $it ends-with /Cargo.toml
     for path in $root {
         if $path not-in $manifests { error make --unspanned $"Missing workspace member ($path)" }
@@ -62,16 +61,31 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
     if $actual != $experiments or ($direct | length) != 3 + ($experiments | length) {
         error make --unspanned 'Unexpected nextest run or unregistered comparison manifest'
     }
-    let called = try {
+    # Count direct suite invocations. A path in a comment, echo or prefix
+    # cannot stand in for a command that executes that suite.
+    let calls = try {
         [
+            ...$scheduled.command
             ...(open --raw scripts/qa/architecture.nu | lines)
             ...(open --raw tests/distribution/test-dist.nu | lines)
-        ] | str join (char nl)
+        ] | str trim
     } catch {|err| error make $err.raw }
     for path in $paths {
         if $path =~ '(?i)^crates/pdf-compare/.*\.py$' { error make --unspanned $"PDF comparison must use Rust: ($path)" }
-        if $path =~ '^tests/(.*/)?test[^/]*\.nu$|^(tests/|crates/[^/]+/tests/|crates/reference-runtime/test_).*\.py$' and $path not-in $commands and $path not-in $called {
-            error make --unspanned $"Unregistered suite ($path)"
+        let argv = if $path =~ '^tests/(.*/)?test[^/]*\.nu$' {
+            [nu '--no-config-file' $path]
+        } else if $path =~ '^(tests/|crates/[^/]+/tests/|crates/reference-runtime/test_).*\.py$' {
+            [
+                python3
+                '-B'
+                $path
+            ]
+        } else {
+            continue
+        }
+        let command = $argv | str join ' '
+        if ($calls | where $it == $command | length) != 1 {
+            error make --unspanned $"Expected one invocation of ($path)"
         }
     }
 }

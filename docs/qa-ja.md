@@ -12,11 +12,26 @@ mise run qa:full
 
 上の3行はそれぞれ単独で使えます。Full は Fast を1回含みます。Full の前に Fast を手動で済ませる必要はありません。従来の `QA` は `qa:fast`，`QA-full` と `QA-ci` は `qa:full` の別名です。コミット時のフックは Fast を実行します。プッシュ用のフックは不要です。
 
+実行ファイルを使うローカル QA では，`CARGO_BUILD_TARGET` を未設定にするか，`rustc --print host-tuple` と同じ値にします。明示した場合は Cargo の出力先の下にあるターゲット別のディレクトリを参照します。以前のビルドが別のディレクトリに残っていても代用しません。
+
 - **Fast** は書式，コアの Clippy，Mille，安全規約，文書と見本，配置と依存，CI と QA 自体の試験を行います。GUI や外部モデルを起動しません。
 - **Full** は環境確認，Fast，`qa:test`，`qa:audit`，`qa:e2e`，`perf:quick`，`perf:manuscripts` の順です。各グループは個別にも実行できます。デスクトップの試験だけなら `mise run qa:test:desktop` を使います。
 - **外部資産** は `mise run qa:external` で公開元から [Quarto と RTen のモデル，トークナイザー](../qa/external.toml)を取得します。アーカイブとファイルの SHA-256 を毎回照合します。ネットワークが必要です。
 - **配布** は CI が Linux で両 OS 向けにビルドし，Ubuntu 2版と Windows で実物を検証します。CI の Full 合格にはローカル共通検査，外部資産，配布のすべてが必要です。
 - **長時間測定** は [Performance](performance-ja.md) の別枠です。`perf:standard` と `perf:weekly` を定期実行し，原因調査には `perf:diagnose`，結果の確認には `perf:report` を使います。測定版と CPU が異なる結果を混ぜません。
+
+## Rust の行カバレッジ
+
+[README のバッジ](../README.md)には，Linux で最後に成功した main の測定値と UTC の日付を表示します。初回の測定までは準備中です。[クレート別の結果](https://github.com/hkrkizum/scrinium-bib/blob/coverage/summary.md)から，測定したコミット，実行した試験，ファイル別の行数を確認できます。
+
+[専用ワークフロー](../.github/workflows/coverage.yml)は毎週木曜 03:47（日本時間）に実行します。[Rust coverage](https://github.com/hkrkizum/scrinium-bib/actions/workflows/coverage.yml) から手動でも実行できます。開発ブランチでの測定は Actions の実行概要と30日間保持する成果物で確認します。計測ジョブは読取専用です。main の先頭コミットの成功時だけ，公開ジョブが独立した `coverage` ブランチの `coverage.svg`，`summary.md`，`report.json` を更新します。失敗時は前回の成功日と数値を残します。
+
+- **対象**　製品と CLI の13パッケージです。コアとデスクトップの nextest で検出した試験を JUnit と照合し，LLVM で結果を統合します。GUI 操作，Windows 配布，実モデルの試験は別途確認します。
+- **集計方法**　測定版2では，LLVM が記録したソースの行番号をファイルごとに一度ずつ数え，実行回数が正の行数を対象行数で割ります。インラインテストも実行し，試験専用の行を分子・分母から除きます。テスト専用ファイル，結合テストのソース，QA ツール，比較実験，依存先とビルド生成物は対象外です。旧版とは行の数え方も異なります。[比較結果と除外規則](internal/research/coverage-engines-84-ja.md)を参照してください。
+- **未実行行の確認**　Actions の実行画面で `rust-lines-*` をダウンロードし，展開した `index.html` でパッケージを開きます。行番号を選択すると，測定したコミットの該当箇所を GitHub で確認できます。`report.json` にも各ファイルの未実行行番号を `missed` として収録します。
+- **手元での再現**　Linux x86_64 のデスクトップ用 Nix シェルで `mise run coverage:rust` を実行します。初回は Rust 公式の LLVM ツールを取得し，固定した SHA-256 と毎回照合します。ビルド用の一時領域に空きが必要です。実行ごとに別の出力先を作り，結果は `target/coverage/report-*/` に残します。依存方向を検査する `lint:coverage` は別のタスクです。
+- **生成試験**　通常の QA は既定でシード83，1つの生成試験につき256ケースを使います。[規則ごとの試験方針](internal/research/domain-properties-83-ja.md)も確認してください。定期測定では `PROPTEST_CASES=512`，`PROPTEST_RNG_SEED` は Actions の実行 ID です。再現するには同じコミットで，実行概要に記録した件数とシードを両方指定してください。
+- **保守**　Rust の版を上げるときは [計測ツール](../scripts/qa/coverage.nu)の版，配布日，アーカイブの SHA-256 も [rust-overlay](../flake.lock) の固定版と照合して更新します。集計対象や除外規則を変更する場合は [集計結果](../scripts/qa/coverage-report.nu)の `schema` も上げ，異なる条件での比較を避けます。
 
 ## 差分の扱い
 

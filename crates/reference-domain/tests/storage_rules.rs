@@ -92,6 +92,7 @@ fn evidence_compares_unicode_scalar_ranges_and_allows_unindexed_pages() {
 #[test]
 fn relink_requires_confirmation_even_when_restoring_the_expected_bytes_after_an_edit() {
     let file = Attachment {
+        source: reference_domain::attachment::AttachmentSource::new(()),
         id: 1,
         work_id: ReferenceId(1),
         name: "x.pdf".into(),

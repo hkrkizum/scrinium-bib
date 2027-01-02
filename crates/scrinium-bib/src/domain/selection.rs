@@ -20,7 +20,7 @@ pub struct Selection {
     /// Works checked on this page.
     pub checked: BTreeSet<ReferenceId>,
     links: BTreeSet<(ReferenceId, LabelId)>,
-    trash: BTreeMap<ReferenceId, i64>,
+    trash: BTreeMap<ReferenceId, TrashEntry>,
     pending_delete: Option<Vec<TrashEntry>>,
 }
 
@@ -34,7 +34,7 @@ impl Selection {
     ) {
         self.cancel_delete();
         let visible: BTreeSet<_> = visible.into_iter().collect();
-        let trash: BTreeMap<_, _> = entries.into_iter().map(|e| (e.work_id, e.id)).collect();
+        let trash: BTreeMap<_, _> = entries.into_iter().map(|e| (e.work_id(), e)).collect();
         self.checked
             .retain(|id| visible.contains(id) && self.trash.get(id) == trash.get(id));
         self.trash = trash;
@@ -64,11 +64,7 @@ impl Selection {
         }
         self.checked
             .iter()
-            .map(|&work_id| {
-                self.trash
-                    .get(&work_id)
-                    .map(|&id| TrashEntry { id, work_id })
-            })
+            .map(|work_id| self.trash.get(work_id).copied())
             .collect()
     }
 
@@ -133,8 +129,9 @@ mod tests {
     fn deletion_needs_a_second_action_for_the_same_selection() {
         let mut selection = Selection::default();
         let (a, b) = (ReferenceId(1), ReferenceId(2));
-        let first = TrashEntry { work_id: a, id: 17 };
-        let second = TrashEntry { work_id: b, id: 18 };
+        let session = reference_domain::TrashSession::default();
+        let first = session.issue(a, 17);
+        let second = session.issue(b, 18);
         selection.refresh([a, b], vec![], vec![first, second]);
         selection.set(a, true);
         assert_eq!(selection.trash_targets(), Some(vec![first]));
@@ -154,19 +151,33 @@ mod tests {
     fn reloading_the_page_invalidates_confirmation_and_replaced_trash_entries() {
         let mut selection = Selection::default();
         let a = ReferenceId(1);
-        let entry = TrashEntry { work_id: a, id: 17 };
+        let session = reference_domain::TrashSession::default();
+        let entry = session.issue(a, 17);
         selection.refresh([a], vec![], vec![entry]);
         selection.set(a, true);
         selection.request_delete();
         selection.refresh([a], vec![], vec![entry]);
         assert!(selection.confirm_delete().is_none());
         assert_eq!(selection.trash_targets(), Some(vec![entry]));
-        selection.refresh([a], vec![], vec![TrashEntry { id: 18, ..entry }]);
+        selection.refresh([a], vec![], vec![session.issue(a, 18)]);
         assert!(selection.checked.is_empty());
         assert!(selection.trash_targets().is_none());
         selection.refresh([a], vec![], vec![]);
         selection.set(a, true);
         selection.request_delete();
+        assert!(selection.confirm_delete().is_none());
+    }
+
+    #[test]
+    fn equal_row_numbers_from_another_session_invalidate_checked_items() {
+        let a = ReferenceId(1);
+        let mut selection = Selection::default();
+        let receipt = || reference_domain::TrashSession::default().issue(a, 17);
+        selection.refresh([a], vec![], vec![receipt()]);
+        selection.set(a, true);
+        selection.request_delete();
+        selection.refresh([a], vec![], vec![receipt()]);
+        assert!(selection.checked.is_empty());
         assert!(selection.confirm_delete().is_none());
     }
 
