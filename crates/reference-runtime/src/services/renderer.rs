@@ -2,6 +2,7 @@
 //! page-local glyph bounds go to the caller.
 
 pub mod queue;
+pub mod reader;
 use super::{
     child::{self, Managed, WorkerProgram},
     semantic::{
