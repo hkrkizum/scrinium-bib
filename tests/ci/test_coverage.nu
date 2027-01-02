@@ -2,16 +2,62 @@ use std/assert
 use ../read.nu [read-config read-text]
 use ../../scripts/qa/coverage.nu [coverage-groups measured-binaries]
 use ../../scripts/qa/coverage-report.nu [aggregate write-report]
+use ../../scripts/qa/coverage-html.nu html-report
+
+def check-html []: nothing -> nothing {
+    let sha = 'a' | fill --width 40 --character a
+    let a = {
+        package: a
+        path: crates/a/src/catalog/items.rs
+        count: 9
+        covered: 4
+        missed: [3 4 5 8 12]
+    }
+    let b = {
+        package: a
+        path: crates/a/src/lib.rs
+        count: 1
+        covered: 1
+        missed: []
+    }
+    let page = html-report $sha [$a $b]
+    let base = $"https://github.com/hkrkizum/scrinium-bib/blob/($sha)/($a.path)"
+    assert (
+        $"($base)#L3-L5" in $page and $"($base)#L8" in $page and $"($base)#L12" in $page
+    )
+    assert equal ($page | split row '<a href=' | length) 4
+    assert ('5 / 10' in $page and '4 / 9' in $page and $b.path in $page)
+    assert ('<script' not-in $page and $env.PWD not-in $page)
+    let blank = $b | update count 0 | update covered 0
+    assert ("No measurable lines" in (html-report $sha [$a $blank]))
+    assert error { html-report 'bad"sha' [$a] }
+    for bad in [
+        ($a | update path crates/a/src/../evil.rs)
+        ($a | update path crates/a/src/<script>.rs)
+        ($a | update package <script>)
+        ($a | update covered <script>)
+        ($a | update missed [1 2 3 4 <script>])
+        ($a | update missed [0 1 2 3 4])
+        ($a | update missed [1 2 3 3 4])
+        ($a | update missed [1 2])
+    ] {
+        assert error { html-report $sha [$bad] }
+    }
+}
 
 def check-lines []: nothing -> nothing {
-    let file = {|path, hits, total| {
-        filename: ($env.PWD | path join $path)
-        summary: {
-            lines: {covered: $hits, count: $total}
+    let file = {|path, hits, total|
+        {
+            filename: ($env.PWD | path join $path)
+            missed: []
+            summary: {
+                lines: {covered: $hits, count: $total}
+            }
         }
-    } }
+    }
     let a = do $file crates/a/src/lib.rs 1 1
-    let b = do $file crates/b/src/model.rs 2 9
+    let missing = seq 3 9
+    let b = do $file crates/b/src/model.rs 2 9 | update missed $missing
     let all = [
         $a
         $b
@@ -76,6 +122,13 @@ def check-lines []: nothing -> nothing {
         assert ('30.0%' in $page and '](report.json)' in $page)
         assert ('artifacts' in $result and '/blob/coverage/' not-in $result)
         assert equal (open ($tmp | path join report.json) | get totals.count) 10
+        let data = open ($tmp | path join report.json)
+        assert equal $data.schema 2
+        assert ("inline tests" in $data.scope and "including inline" not-in $data.scope)
+        assert equal $data.files.1.missed $missing
+        let html = open --raw ($tmp | path join index.html)
+        assert ("model.rs#L3-L9" in $html and "index.html" in $result)
+        assert ("index.html" not-in $page)
     } finally { rm --recursive $tmp }
 }
 
@@ -166,7 +219,7 @@ def check-publication []: nothing -> nothing {
         {sha: $sha} | to json | save --raw site/report.json
         'first' | save site/summary.md
         'badge' | save site/coverage.svg
-        'do not publish' | save site/other
+        'artifact only' | save site/index.html
         let publish = {||
             nu --no-config-file $script site | complete
         }
@@ -194,6 +247,7 @@ def check-publication []: nothing -> nothing {
 }
 
 def main []: nothing -> nothing {
+    check-html
     check-lines
     check-measurement
     check-workflow

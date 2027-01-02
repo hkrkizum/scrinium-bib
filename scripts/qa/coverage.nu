@@ -112,8 +112,13 @@ def --wrapped main [compiler: string, ...args: string] {
         let objects = $batch.objects | flatten | uniq | each {|path| ['-object' $path] } | flatten
         let merged = $tmp | path join tests.profdata
         ^$profdata merge -sparse -o $merged ...($batch.profiles | flatten)
-        let summary = ^$cov export -summary-only $"-instr-profile=($merged)" ...$objects | from json
-        let report = aggregate ($summary.data | get 0.files) ...($groups.packages | flatten)
+        # Export physical lines once, after counter merging. A broken export
+        # must never be mistaken for a complete stream with fewer files.
+        let export = ^$cov export -format=lcov -skip-functions -skip-branches $"-instr-profile=($merged)" ...$objects | complete
+        if $export.exit_code != 0 { error make --unspanned $"LLVM export failed: ($export.stderr)" }
+        hide-env --ignore-errors RUSTC_WORKSPACE_WRAPPER LLVM_PROFILE_FILE
+        let files = $export.stdout | cargo run --quiet --locked -p scrinium-qa --bin qa-tool -- coverage | from json
+        let report = aggregate $files ...($groups.packages | flatten)
         let parent = 'target/coverage' | path expand
         mkdir $parent
         let site = mktemp --directory --tmpdir-path $parent report-XXXXXXXX
