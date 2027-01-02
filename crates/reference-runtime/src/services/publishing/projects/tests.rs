@@ -3,6 +3,7 @@ mod seed;
 mod word;
 use super::super::EXTERNAL;
 use super::*;
+use crate::config::changes::Batch;
 use crate::services::samples::samples;
 use reference_application::Library;
 
@@ -33,7 +34,12 @@ fn retry_recovers_confirmed_output_after_the_final_catalog_rename_fails() -> Tes
     let reopened = Store::at(dir.path(), &store.registry.db)?;
     let output = fs::read(&path)?;
     fs::remove_file(&path)?;
-    let suspended = reopened.load()?;
+    let startup = Batch {
+        all: true,
+        ..Batch::default()
+    };
+    reopened.registry.refresh_projects(&startup)?;
+    let suspended = reopened.published()?;
     assert!(suspended.waiting("Paper"));
     assert!(!catalog.with_extension("pending").exists());
     let project = suspended.active().ok_or("missing project")?;
@@ -42,7 +48,8 @@ fn retry_recovers_confirmed_output_after_the_final_catalog_rename_fails() -> Tes
         Err("repair36-waiting")
     );
     fs::write(&path, output)?;
-    assert_eq!(reopened.load()?, after);
+    reopened.registry.refresh_projects(&startup)?;
+    assert_eq!(reopened.published()?, after);
     assert_eq!(reopened.publish("Paper", &[a, b])?.added, 1);
     Ok(())
 }
@@ -704,6 +711,30 @@ fn recording_and_repair_share_the_same_verified_public_ids() -> Test {
 }
 
 #[test]
+fn startup_refresh_skips_manuscripts_without_competing_with_a_copy() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let startup = Batch {
+        all: true,
+        ..Batch::default()
+    };
+    assert!(store.registry.refresh_projects(&startup)?.is_empty());
+    assert!(!store.registry.projects.exists());
+    let path = dir.path().join("draft.docx");
+    fs::write(&path, b"draft")?;
+    store.enroll("Draft", &path, ProjectFormat::Word, None, Syntax::Standard)?;
+    let lock = store.lock()?;
+    assert!(store.registry.refresh_projects(&startup)?.is_empty());
+    assert_eq!(store.publish("Draft", &[a]).err(), Some(LOCAL));
+    drop(lock);
+    assert_eq!(store.publish("Draft", &[a])?.added, 1);
+    let _lock = store.lock()?;
+    assert!(store.registry.refresh_projects(&startup)?.is_empty());
+    assert_eq!(fs::read(path)?, b"draft");
+    Ok(())
+}
+
+#[test]
 fn committed_projects_are_readable_during_writes_without_replaying_recovery() -> Test {
     let dir = tempfile::tempdir()?;
     let (store, a, _) = fixture(dir.path())?;
@@ -715,6 +746,11 @@ fn committed_projects_are_readable_during_writes_without_replaying_recovery() ->
     let pending = store.catalog_path()?.with_extension("pending");
     fs::write(&pending, b"interrupted publication")?;
     assert_eq!(store.published(), Err(BUSY));
+    let startup = Batch {
+        all: true,
+        ..Batch::default()
+    };
+    assert_eq!(store.registry.refresh_projects(&startup).err(), Some(LOCAL));
     assert_eq!(fs::read(pending)?, b"interrupted publication");
     Ok(())
 }

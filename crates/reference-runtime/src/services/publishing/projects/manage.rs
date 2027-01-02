@@ -158,7 +158,17 @@ impl Registry {
         let store = Store {
             registry: self.clone(),
         };
-        let mut catalog = store.load()?;
+        // Startup enumeration must not take the writer lock away from a copy.
+        // Recovery, preview and apply still lock and recheck the live catalog.
+        if !self.projects.try_exists().map_err(|_| LOCAL)? {
+            return Ok(Vec::new());
+        }
+        let mut catalog = match store.committed_snapshot() {
+            Ok(None) => return Ok(Vec::new()),
+            Ok(Some(catalog)) if catalog.deferred.is_empty() => catalog,
+            Ok(Some(_)) | Err(BUSY) => store.load()?,
+            Err(error) => return Err(error),
+        };
         let mut checked = Vec::new();
         for project in std::mem::take(&mut catalog.projects) {
             if project.is_manuscript()
