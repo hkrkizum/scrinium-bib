@@ -160,6 +160,8 @@ export def verify-files [dir: path]: nothing -> list<any> {
         if $result.lines not-in [
             [$"($result.hash)  ($name)"]
             [$"($result.hash) *($name)"]
+            # cargo-dist ends its binary-mode record with two newlines.
+            [$"($result.hash) *($name)" ""]
         ] {
             error make --unspanned $"Release checksum mismatch for ($name)"
         }
