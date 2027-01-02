@@ -103,7 +103,7 @@ allow = [
   "scenarios",
   "workloads",
   "architecture",
-  "coverage",
+  "line_coverage",
   "product",
 ]
 dependency_mode = "opt-in"
@@ -121,7 +121,7 @@ allow = [
   "performance",
   "baseline",
   "architecture",
-  "coverage",
+  "line_coverage",
   "product",
 ]
 dependency_mode = "opt-in"
@@ -135,5 +135,5 @@ allow           = ["error"]
 dependency_mode = "opt-in"
 external_allow  = ["proc_macro2", "serde_json", "syn", "tempfile"]
 external_mode   = "opt-in"
-name            = "coverage"
+name            = "line_coverage"
 paths           = ["src/line_coverage.rs", "src/line_coverage/**"]
