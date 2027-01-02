@@ -8,42 +8,6 @@ pub(super) fn text(key: &'static str) -> &'static str {
     crate::i18n::reconcile(key).unwrap_or(key)
 }
 
-#[derive(Clone, Copy)]
-enum Edit {
-    Fill,
-    Toggle(Field, bool),
-    Clear,
-}
-
-fn select(row: &PreviewRow<'_>, mut selected: Selection, edit: Edit) -> (Action, Selection) {
-    match edit {
-        Edit::Fill => selected = row.fill_blanks(),
-        Edit::Clear => selected.clear(),
-        Edit::Toggle(field, on) => {
-            if on {
-                selected.insert(field);
-            } else {
-                selected.remove(&field);
-            }
-            // Taking or dropping Authors can make a linked occurrence unavailable.
-            let available = row
-                .changes(&selected)
-                .into_iter()
-                .map(|c| c.field)
-                .collect::<Selection>();
-            selected.retain(|field| available.contains(field));
-        }
-    }
-    (
-        if selected.is_empty() {
-            Action::Skip
-        } else {
-            Action::Reconcile
-        },
-        selected,
-    )
-}
-
 fn author(value: &Author) -> String {
     match value {
         Author::Organization(name) => name.clone(),
@@ -85,25 +49,6 @@ fn describe(work: &Bibliography, field: Field) -> Option<(String, String)> {
 }
 
 impl ImportView {
-    fn choose_fields(&mut self, index: usize, edit: Edit, cx: &mut Context<Self>) {
-        if self.busy || index != self.selected {
-            return;
-        }
-        let Some(row) = self.plan.as_ref().and_then(|plan| plan.row(index)) else {
-            return;
-        };
-        let Some(choice) = self.actions.get_mut(index) else {
-            return;
-        };
-        let (action, picks) = select(&row, self.fields.remove(&index).unwrap_or_default(), edit);
-        *choice = action;
-        if !picks.is_empty() {
-            self.fields.insert(index, picks);
-        }
-        self.confirm = false;
-        cx.notify();
-    }
-
     fn check_field(
         &self,
         index: usize,
@@ -138,7 +83,7 @@ impl ImportView {
                         .checked(active)
                         .disabled(self.busy)
                         .on_change(cx.listener(move |this, value: &bool, _, cx| {
-                            this.choose_fields(row_index, Edit::Toggle(choice.field, *value), cx)
+                            this.edit(row_index, Edit::Toggle(choice.field, *value), cx)
                         })),
                 )
                 .child(
@@ -157,11 +102,16 @@ impl ImportView {
     }
 
     /// Show eligible choices and the preserved citation key.
-    pub(super) fn reconciler(&self, row: &PreviewRow<'_>, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn reconciler(
+        &self,
+        review: &Review,
+        row: &PreviewRow<'_>,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let existing = row.existing?;
         let current = self.selected;
         let empty = Selection::new();
-        let picked = self.fields.get(&current).unwrap_or(&empty);
+        let picked = review.selection(current).unwrap_or(&empty);
         let changes = row.changes(picked);
         if changes.is_empty() {
             return None;
@@ -213,7 +163,7 @@ impl ImportView {
                                 .label(text("fill"))
                                 .disabled(self.busy || fill.is_empty() || *picked == fill)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.choose_fields(current, Edit::Fill, cx)
+                                    this.edit(current, Edit::Fill, cx)
                                 })),
                         )
                         .child(
@@ -223,7 +173,7 @@ impl ImportView {
                                 .label(text("clear"))
                                 .disabled(self.busy || picked.is_empty())
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.choose_fields(current, Edit::Clear, cx)
+                                    this.edit(current, Edit::Clear, cx)
                                 })),
                         ),
                 )
@@ -236,86 +186,5 @@ impl ImportView {
                     ),
                 ),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn field_review_preserves_notes_and_resets_to_skip_when_cleared()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let db = dir.path().join("library.sqlite3");
-        drop(crate::services::operations::fixtures::SqliteStore::open(
-            &db,
-        )?);
-        let file = dir.path().join("data.ris");
-        let run = |request: Request| {
-            request.run(&db, &AtomicBool::new(false), async_channel::bounded(1).0)
-        };
-        let preview = || Request::Preview {
-            file: file.clone(),
-            format: Format::Ris,
-            source: "Example".to_owned(),
-            root: None,
-            resume: None,
-        };
-        std::fs::write(
-            &file,
-            "TY  - JOUR\nID  - A\nTI  - Local\nN1  - Private\nER  -\n",
-        )?;
-        let Reply::Preview(plan) = run(preview())? else {
-            return Err("missing preview".into());
-        };
-        run(
-            Request::approved(plan, vec![Action::Insert], Selections::new(), false)
-                .ok_or("insert")?,
-        )?;
-        std::fs::write(
-            &file,
-            "TY  - JOUR\nID  - A\nTI  - New\nAB  - Added\nER  -\n",
-        )?;
-        let Reply::Preview(changed) = run(preview())? else {
-            return Err("missing change".into());
-        };
-        let row = &changed.row(0).ok_or("row")?;
-        let (action, filled) = select(row, Selection::new(), Edit::Fill);
-        assert_eq!(action, Action::Reconcile);
-        assert_eq!(filled, Selection::from([Field::Abstract]));
-        let (_, title) = select(row, filled.clone(), Edit::Toggle(Field::Title, true));
-        assert_eq!(title.len(), 2);
-        assert_eq!(
-            select(row, title, Edit::Clear),
-            (Action::Skip, Selection::new())
-        );
-        let Reply::Completed(summary) =
-            run(
-                Request::approved(changed, vec![action], Selections::from([(0, filled)]), true)
-                    .ok_or("reconcile")?,
-            )?
-        else {
-            return Err("missing summary".into());
-        };
-        assert_eq!(summary.updated, 1);
-        let Reply::Preview(replay) = run(preview())? else {
-            return Err("missing replay".into());
-        };
-        let existing = &replay
-            .row(0)
-            .ok_or("row")?
-            .existing
-            .ok_or("missing work")?
-            .bibliography;
-        assert_eq!(existing.title, "Local");
-        assert_eq!(existing.abstract_text.as_deref(), Some("Added"));
-        assert!(
-            existing
-                .metadata
-                .iter()
-                .any(|m| m.name == "notes" && m.value == "Private")
-        );
-        Ok(())
     }
 }

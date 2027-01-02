@@ -1,8 +1,10 @@
 //! Preview, approve and execute imports independently of window lifetime.
 mod lookup;
 mod preview;
+mod review;
 pub use self::lookup::Lookup;
 pub use self::preview::{Preview, PreviewRow};
+pub use self::review::{Completion, Counts, Edit, Review};
 
 use crate::{
     config,
@@ -58,8 +60,12 @@ pub struct Impact {
 
 impl Decisions {
     pub fn defaults(plan: &Preview) -> Self {
+        Self::from_statuses(plan.rows().map(|r| r.status))
+    }
+
+    fn from_statuses(rows: impl Iterator<Item = Status>) -> Self {
         Self {
-            actions: plan.rows().map(|r| choices(r.status)[0]).collect(),
+            actions: rows.map(|status| choices(status)[0]).collect(),
             cached: Default::default(),
         }
     }

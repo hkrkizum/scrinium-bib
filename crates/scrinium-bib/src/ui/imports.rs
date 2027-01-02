@@ -3,7 +3,8 @@ mod profiles;
 mod reconcile;
 
 use crate::services::imports::{
-    Decisions, Format, Impact, Lookup, Preview, PreviewRow, Reply, Request, choices, source_id,
+    Completion, Counts, Edit, Format, Impact, Lookup, PreviewRow, Reply, Request, Review, choices,
+    source_id,
 };
 use crate::ui::theme::rgb;
 use gpui::{
@@ -17,7 +18,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
-use reference_application::transfer::{Action, Selections, Status, Summary};
+use reference_application::transfer::{Action, Status, Summary};
 use reference_domain::{Author, Bibliography, ReferenceId};
 use std::{
     collections::BTreeMap,
@@ -45,7 +46,7 @@ struct ImportEvents;
 
 struct Applied {
     committed: bool,
-    result: Result<(Summary, bool, Duration), &'static str>,
+    result: Result<(Summary, Duration), &'static str>,
 }
 
 impl EventEmitter<Applied> for ImportEvents {}
@@ -59,9 +60,8 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
         }
         let prefs = &this.prefs.app;
         let notice = match &applied.result {
-            Ok((summary, stopped, elapsed)) => import_notice(
+            Ok((summary, elapsed)) => import_notice(
                 summary,
-                *stopped,
                 *elapsed,
                 prefs.notifications,
                 prefs.import_threshold_seconds,
@@ -135,12 +135,9 @@ struct ImportView {
     source: Entity<InputState>,
     root: Entity<InputState>,
     format: Format,
-    plan: Option<Arc<Preview>>,
-    actions: Decisions,
-    fields: Selections,
+    review: Option<Review>,
     selected: usize,
     previous: Option<(ReferenceId, String)>,
-    counts: Counts,
     history: Vec<Summary>,
     message: &'static str,
     changed_pdf: Option<String>,
@@ -198,13 +195,10 @@ impl ImportView {
             source,
             root,
             format: Format::Nbib,
-            plan: None,
-            actions: Decisions::default(),
-            fields: Selections::new(),
+            review: None,
             selected: 0,
             previous: None,
             history: Vec::new(),
-            counts: Counts::default(),
             message: "",
             changed_pdf: None,
             confirm: false,
@@ -289,17 +283,25 @@ impl ImportView {
         );
     }
 
+    fn edit(&mut self, index: usize, edit: Edit, cx: &mut Context<Self>) {
+        if self.busy || index != self.selected {
+            return;
+        }
+        if let Some(review) = &mut self.review
+            && let Err(message) = review.edit(index, edit)
+        {
+            self.message = message;
+        }
+        self.confirm = false;
+        cx.notify();
+    }
+
     fn apply(&mut self, cx: &mut Context<Self>) {
-        let Some(plan) = &self.plan else {
+        let Some(review) = &self.review else {
             return;
         };
-        let Some(request) = Request::approved(
-            plan.clone(),
-            self.actions.snapshot(),
-            self.fields.clone(),
-            self.confirm,
-        ) else {
-            self.confirm = self.actions.impact(plan).updates > 0;
+        let Some(request) = review.request(self.confirm) else {
+            self.confirm = review.impact().updates > 0;
             cx.notify();
             return;
         };
@@ -342,18 +344,11 @@ impl ImportView {
             // A closed preview window no longer needs the read result.
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
-                let stopped = this
-                    .applying
-                    .take()
-                    .is_some_and(|flag| flag.load(Ordering::Relaxed));
+                this.applying = None;
                 match result {
                     Ok(Reply::Preview(plan)) => {
-                        this.actions = Decisions::defaults(&plan);
-                        this.fields.clear();
-                        this.counts = Counts::from_rows(plan.rows().map(|r| (r.status, r.missing)));
-                        this.counts.conflicts =
-                            plan.rows().filter(|r| r.identifier_conflict()).count();
-                        this.plan = Some(plan);
+                        this.review = Some(Review::new(plan));
+                        this.selected = 0;
                         this.history.clear();
                     }
                     Ok(Reply::AttachmentChanged(file)) => {
@@ -372,11 +367,11 @@ impl ImportView {
                     }
                     Ok(Reply::Completed(summary)) => {
                         this.reset();
-                        this.message = completion_label(summary.pending + summary.missing, stopped);
+                        this.message = completion_label(&summary);
                         this.events.update(cx, |_, cx| {
                             cx.emit(Applied {
                                 committed,
-                                result: Ok((summary.clone(), stopped, started.elapsed())),
+                                result: Ok((summary.clone(), started.elapsed())),
                             })
                         });
                         this.history = vec![summary];
@@ -393,7 +388,7 @@ impl ImportView {
                         }
                         this.history = history;
                     }
-                    Err(message) if !applying && this.plan.is_some() => {
+                    Err(message) if !applying && this.review.is_some() => {
                         this.message = message;
                     }
                     Err(message) => {
@@ -418,11 +413,9 @@ impl ImportView {
     }
 
     fn reset(&mut self) {
-        self.plan = None;
+        self.review = None;
         self.previous = None;
         self.selected = 0;
-        self.actions = Decisions::default();
-        self.fields.clear();
         self.confirm = false;
         self.message = "";
     }
@@ -932,9 +925,9 @@ impl ImportView {
         &self,
         index: usize,
         row: &PreviewRow<'_>,
+        action: Action,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let action = self.actions.get(index).copied().unwrap_or(Action::Skip);
         let review =
             row.missing > 0 || !row.record.warnings.is_empty() || row.identifier_conflict();
         h_flex()
@@ -984,37 +977,27 @@ impl ImportView {
             }))
     }
 
-    fn details(&self, row: &PreviewRow<'_>, cx: &Context<Self>) -> Div {
+    fn details(&self, review: &Review, row: &PreviewRow<'_>, cx: &Context<Self>) -> Div {
         let item = row.record;
         let selected = self.selected;
-        let retry_pdf = self.plan.as_ref().is_some_and(|p| p.pdf_retry(selected));
-        let projected = self
-            .fields
-            .get(&selected)
+        let plan = review.preview();
+        let retry_pdf = plan.pdf_retry(selected);
+        let projected = review
+            .selection(selected)
             .map(|selection| row.reconciled(selection));
         let options = choices(row.status)
             .iter()
             .copied()
             .enumerate()
             .map(|(index, action)| {
-                let active = self.actions.get(selected) == Some(&action);
+                let active = review.action(selected) == Some(action);
                 Button::new(("import-choice", index))
                     .small()
                     .label(action_text(action))
                     .map(|b| if active { b.primary() } else { b.outline() })
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(choice) = this.actions.get_mut(selected) {
-                            *choice = action;
-                            if action == Action::Skip
-                                && let Some(plan) = &mut this.plan
-                            {
-                                Arc::make_mut(plan).clear_row_approvals(selected);
-                            }
-                            this.fields.remove(&selected);
-                        }
-                        this.confirm = false;
-                        cx.notify();
+                        this.edit(selected, Edit::Action(action), cx)
                     }))
             });
         let mut details = v_flex()
@@ -1028,7 +1011,7 @@ impl ImportView {
             .child(format!(
                 "{}  {}     {}  {}",
                 label("key"),
-                if self.actions.get(selected) == Some(&Action::Reconcile) {
+                if review.action(selected) == Some(Action::Reconcile) {
                     row.existing
                         .as_ref()
                         .map(|r| r.citation_key.as_str())
@@ -1056,18 +1039,9 @@ impl ImportView {
                 row.missing
             )))
             .children(item.attachments.iter().enumerate().map(|(slot, path)| {
-                let verify = self
-                    .plan
-                    .as_ref()
-                    .is_some_and(|p| p.recheck_copy(selected, slot));
-                let ask = self
-                    .plan
-                    .as_ref()
-                    .is_some_and(|p| p.requires_approval(selected, slot));
-                let approved = self
-                    .plan
-                    .as_ref()
-                    .is_some_and(|p| p.attachment_approved(selected, slot));
+                let verify = plan.recheck_copy(selected, slot);
+                let ask = plan.requires_approval(selected, slot);
+                let approved = plan.attachment_approved(selected, slot);
                 v_flex()
                     .gap_1()
                     .text_color(rgb(MUTED))
@@ -1088,26 +1062,11 @@ impl ImportView {
                                         redact(path)
                                     ))
                                     .disabled(
-                                        self.busy
-                                            || self.actions.get(selected) != Some(&Action::Keep),
+                                        self.busy || review.action(selected) != Some(Action::Keep),
                                     )
                                     .checked(approved)
                                     .on_change(cx.listener(move |this, checked: &bool, _, cx| {
-                                        if this.busy
-                                            || this.selected != selected
-                                            || this.actions.get(selected) != Some(&Action::Keep)
-                                        {
-                                            return;
-                                        }
-                                        if let Some(plan) = &mut this.plan
-                                            && Arc::make_mut(plan)
-                                                .approve_attachment(selected, slot, *checked)
-                                                .is_err()
-                                        {
-                                            this.message = "import-stale";
-                                        }
-                                        this.confirm = false;
-                                        cx.notify();
+                                        this.edit(selected, Edit::Attachment(slot, *checked), cx)
                                     })),
                                 )
                                 .child(
@@ -1199,7 +1158,9 @@ impl ImportView {
                     .pr_3()
                     .child(details)
                     .when(retry_pdf, |panel| panel.child(caption("recovery36-pdf")))
-                    .when(!retry_pdf, |panel| panel.children(self.reconciler(row, cx)))
+                    .when(!retry_pdf, |panel| {
+                        panel.children(self.reconciler(review, row, cx))
+                    })
                     .child(match projected.as_ref() {
                         Some(Ok(work)) => comparison(row, Some(work)),
                         Some(Err(_)) => div().text_color(rgb(WARNING)).child(label("import-stale")),
@@ -1215,13 +1176,18 @@ impl ImportView {
             )
     }
 
-    fn review(&self, plan: &Preview, cx: &Context<Self>) -> Div {
+    fn review_panel(&self, review: &Review, cx: &Context<Self>) -> Div {
+        let plan = review.preview();
         let list = uniform_list(
             "import-rows",
             plan.rows().len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 range
-                    .filter_map(|i| this.plan.as_ref()?.row(i).map(|row| this.row(i, &row, cx)))
+                    .filter_map(|i| {
+                        let review = this.review.as_ref()?;
+                        let row = review.preview().row(i)?;
+                        Some(this.row(i, &row, review.action(i)?, cx))
+                    })
                     .collect::<Vec<_>>()
             }),
         )
@@ -1233,7 +1199,7 @@ impl ImportView {
             conflict,
             updates,
             overwrites,
-        } = self.actions.impact(plan);
+        } = review.impact();
         let file = self.file.read(cx).value();
         let summary = if self.lookup_mode {
             Lookup::parse(&self.identifier.read(cx).value())
@@ -1309,7 +1275,7 @@ impl ImportView {
                     .child(
                         Button::new("import-apply")
                             .primary()
-                            .label(if self.confirm && !self.fields.is_empty() {
+                            .label(if self.confirm && review.has_selection() {
                                 reconcile::text("confirm")
                             } else if self.confirm {
                                 label("import-confirm")
@@ -1328,12 +1294,12 @@ impl ImportView {
             .min_h_0()
             .gap_3()
             .child(div().text_color(rgb(MUTED)).truncate().child(summary))
-            .child(self.counts.summary())
-            .when(self.counts.conflicts > 0, |panel| {
+            .child(preview_summary(review.counts()))
+            .when(review.counts().conflicts > 0, |panel| {
                 panel.child(div().text_color(rgb(WARNING)).child(format!(
                     "{} {}",
                     label("review-id-review-count"),
-                    self.counts.conflicts
+                    review.counts().conflicts
                 )))
             })
             .child(
@@ -1359,10 +1325,8 @@ impl ImportView {
                                             .outline()
                                             .disabled(self.busy)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(plan) = &mut this.plan {
-                                                    Arc::make_mut(plan).clear_approvals();
-                                                    this.fields.clear();
-                                                    this.actions = Decisions::defaults(plan);
+                                                if let Some(review) = &mut this.review {
+                                                    review.defaults();
                                                 }
                                                 this.confirm = false;
                                                 cx.notify();
@@ -1373,11 +1337,9 @@ impl ImportView {
                                             .ghost()
                                             .disabled(self.busy)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.actions.skip_all();
-                                                if let Some(plan) = &mut this.plan {
-                                                    Arc::make_mut(plan).clear_approvals();
+                                                if let Some(review) = &mut this.review {
+                                                    review.skip_all();
                                                 }
-                                                this.fields.clear();
                                                 this.confirm = false;
                                                 cx.notify();
                                             })),
@@ -1386,7 +1348,7 @@ impl ImportView {
                             .child(list),
                     )
                     .when_some(plan.row(self.selected), |panel, row| {
-                        panel.child(self.details(&row, cx))
+                        panel.child(self.details(review, &row, cx))
                     }),
             )
             .when_some(conflict, |panel, index| {
@@ -1396,7 +1358,7 @@ impl ImportView {
                     reconcile::text("conflict")
                 )))
             })
-            .when(self.confirm && !self.fields.is_empty(), |panel| {
+            .when(self.confirm && review.has_selection(), |panel| {
                 panel.child(
                     div()
                         .text_color(rgb(WARNING))
@@ -1427,7 +1389,7 @@ impl Render for ImportView {
                 div()
                     .text_size(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(label(if self.plan.is_some() {
+                    .child(label(if self.review.is_some() {
                         "import-preview"
                     } else if self.lookup_mode {
                         "lookup-open"
@@ -1435,8 +1397,8 @@ impl Render for ImportView {
                         "import-title"
                     })),
             )
-            .child(match &self.plan {
-                Some(plan) => self.review(plan, cx),
+            .child(match &self.review {
+                Some(review) => self.review_panel(review, cx),
                 None if self.lookup_mode => self.lookup_settings(cx),
                 None => self.settings(cx),
             })
@@ -1459,82 +1421,41 @@ fn warning(message: &str) -> &str {
     }
 }
 
-#[derive(Clone, Default, Debug, Eq, PartialEq)]
-struct Counts {
-    new: usize,
-    existing: usize,
-    review: usize,
-    invalid: usize,
-    missing: usize,
-    conflicts: usize,
+fn preview_summary(counts: &Counts) -> Div {
+    let numbers = [
+        ("import-new", counts.new),
+        ("import-existing", counts.existing),
+        ("import-review", counts.review),
+        ("import-invalid", counts.invalid),
+        ("import-missing", counts.missing),
+    ];
+    h_flex()
+        .gap_4()
+        .flex_shrink_0()
+        .children(numbers.map(|(key, count)| {
+            let warning =
+                count > 0 && matches!(key, "import-invalid" | "import-missing" | "import-review");
+            div()
+                .text_color(rgb(if warning { WARNING } else { MUTED }))
+                .child(format!("{}  {}", label(key), count))
+        }))
 }
 
-impl Counts {
-    fn from_rows(rows: impl Iterator<Item = (Status, usize)>) -> Self {
-        let mut result = Self::default();
-        for (status, missing) in rows {
-            match status {
-                Status::New => result.new += 1,
-                Status::Existing => result.existing += 1,
-                Status::Invalid => result.invalid += 1,
-                Status::Changed
-                | Status::Ambiguous
-                | Status::KeyConflict
-                | Status::Trashed
-                | Status::Merged => result.review += 1,
-            }
-            result.missing += missing;
-        }
-        result
+fn completion_label(summary: &Summary) -> &'static str {
+    match Completion::from(summary) {
+        Completion::Done => "import-done",
+        Completion::Issues => "import-issues",
+        Completion::Stopped => "import-stopped",
     }
-
-    fn summary(&self) -> Div {
-        let numbers = [
-            ("import-new", self.new),
-            ("import-existing", self.existing),
-            ("import-review", self.review),
-            ("import-invalid", self.invalid),
-            ("import-missing", self.missing),
-        ];
-        h_flex()
-            .gap_4()
-            .flex_shrink_0()
-            .children(numbers.map(|(key, count)| {
-                let warning = count > 0
-                    && matches!(key, "import-invalid" | "import-missing" | "import-review");
-                div()
-                    .text_color(rgb(if warning { WARNING } else { MUTED }))
-                    .child(format!("{}  {}", label(key), count))
-            }))
-    }
-}
-fn completion_label(pending: usize, stopped: bool) -> &'static str {
-    if stopped && pending > 0 {
-        "import-stopped"
-    } else {
-        "import-done"
-    }
-}
-
-fn show_notice(title: &str, elapsed: Duration, enabled: bool, threshold: u64) -> bool {
-    title != "import-done" || (enabled && elapsed >= Duration::from_secs(threshold))
 }
 
 fn import_notice(
     summary: &Summary,
-    stopped: bool,
     elapsed: Duration,
     enabled: bool,
     threshold: u64,
 ) -> Option<(&'static str, String)> {
-    let title = if stopped && (summary.pending > 0 || summary.missing > 0) {
-        "import-stopped"
-    } else if summary.failed + summary.review + summary.missing > 0 {
-        "import-issues"
-    } else {
-        "import-done"
-    };
-    if !show_notice(title, elapsed, enabled, threshold) {
+    if !Completion::from(summary).notify(elapsed, enabled, threshold) {
         return None;
     }
     let counts = [
@@ -1554,36 +1475,12 @@ fn import_notice(
     .chain(mismatch_notice(summary.mismatched))
     .collect::<Vec<_>>()
     .join("   ");
-    Some((title, counts))
+    Some((completion_label(summary), counts))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn preview_counts_every_record_once_and_missing_links_independently() {
-        let rows = [
-            (Status::New, 3),
-            (Status::Existing, 0),
-            (Status::Invalid, 1),
-            (Status::Changed, 1),
-            (Status::Ambiguous, 0),
-            (Status::KeyConflict, 0),
-            (Status::Trashed, 0),
-        ];
-        assert_eq!(
-            Counts::from_rows(rows.into_iter()),
-            Counts {
-                new: 1,
-                existing: 1,
-                invalid: 1,
-                review: 4,
-                missing: 5,
-                conflicts: 0
-            }
-        );
-    }
 
     #[test]
     fn held_pdfs_and_normalized_identifiers_are_visible_without_secrets()
@@ -1593,8 +1490,7 @@ mod tests {
             missing: 2,
             ..Default::default()
         };
-        let notice =
-            import_notice(&issues, false, Duration::ZERO, false, 2).ok_or("missing notice")?;
+        let notice = import_notice(&issues, Duration::ZERO, false, 2).ok_or("missing notice")?;
         assert_eq!(notice.0, "import-issues");
         assert!(notice.1.contains(&format!("{} 1", label("review-id-held"))));
         let mut work = crate::services::imports::identifier_fixture()?;
@@ -1611,25 +1507,6 @@ mod tests {
     }
 
     #[test]
-    fn deliberately_skipped_rows_are_not_a_cancellation() {
-        assert_eq!(completion_label(1, false), "import-done");
-        assert_eq!(completion_label(1, true), "import-stopped");
-        assert_eq!(completion_label(0, true), "import-done");
-    }
-
-    #[test]
-    fn configured_notifications_only_filter_successes() {
-        let slow = Duration::from_secs(6);
-        assert!(!show_notice("import-done", slow, false, 0));
-        assert!(!show_notice("import-done", slow, true, 7));
-        assert!(show_notice("import-done", slow, true, 6));
-        assert!(show_notice("import-done", Duration::ZERO, true, 0));
-        for title in ["import-incomplete", "import-issues", "import-stopped"] {
-            assert!(show_notice(title, Duration::ZERO, false, 10));
-        }
-    }
-
-    #[test]
     fn import_notifications_distinguish_fast_slow_and_incomplete_batches() {
         use std::time::Duration;
         let complete = Summary {
@@ -1640,25 +1517,27 @@ mod tests {
             ..Default::default()
         };
         let fast = Duration::from_millis(1999);
-        assert!(import_notice(&complete, false, fast, true, 2).is_none());
-        let notice = import_notice(&complete, false, Duration::from_secs(2), true, 2);
+        assert!(import_notice(&complete, fast, true, 2).is_none());
+        let notice = import_notice(&complete, Duration::from_secs(2), true, 2);
         assert!(notice.is_some_and(|(title, message)| title == "import-done"
             && message.contains(&format!("{} 2", label("import-new")))
             && message.contains(&format!("{} 3", label("import-updated")))));
         let partial = Summary {
+            stopped: true,
             pending: 1,
             ..Default::default()
         };
         assert!(
-            import_notice(&partial, true, fast, false, 2)
+            import_notice(&partial, fast, false, 2)
                 .is_some_and(|(title, _)| title == "import-stopped")
         );
         let interrupted_pdf = Summary {
+            stopped: true,
             missing: 1,
             ..Default::default()
         };
         assert!(
-            import_notice(&interrupted_pdf, true, fast, false, 2)
+            import_notice(&interrupted_pdf, fast, false, 2)
                 .is_some_and(|(title, _)| title == "import-stopped")
         );
         let issues = Summary {
@@ -1666,7 +1545,7 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            import_notice(&issues, false, fast, false, 2)
+            import_notice(&issues, fast, false, 2)
                 .is_some_and(|(title, message)| title == "import-issues"
                     && message.contains(&format!("{} 1", label("import-failed"))))
         );
@@ -1679,7 +1558,7 @@ mod tests {
             mismatched: 2,
             ..Default::default()
         };
-        let notice = |s: &Summary| import_notice(s, false, Duration::ZERO, false, 2);
+        let notice = |s: &Summary| import_notice(s, Duration::ZERO, false, 2);
         assert!(notice(&issues).is_some_and(|(key, message)| {
             key == "import-issues"
                 && message.contains(&format!("{} 3", label("import-missing")))
