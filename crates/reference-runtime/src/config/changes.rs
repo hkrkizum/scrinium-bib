@@ -190,6 +190,11 @@ mod tests {
         );
         assert!(inbox.events.is_empty());
         crate::config::update_library(&db, |_| Ok(()))?;
+        assert!(inbox.events.is_empty());
+        crate::config::update_library(&db, |cfg| {
+            cfg.searches.insert("Selected".into(), "title:study".into());
+            Ok(())
+        })?;
         assert!(!inbox.events.is_empty());
         changed(&db);
         assert_eq!(inbox.events.len(), 1);

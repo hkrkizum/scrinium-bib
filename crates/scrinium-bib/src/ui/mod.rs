@@ -380,8 +380,9 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (prefs, editor_settings, layout) =
+        let (prefs, editor_settings, mut layout) =
             config::Preferences::read_or_warn(&database, window, cx);
+        layout.background(cx);
         let attachments = config::changes::watch_attachments(&database);
         let listener = cx.spawn(async move |view, cx| {
             while attachments.recv().await.is_ok() {

@@ -162,6 +162,22 @@ pub struct LibraryConfig {
 }
 
 impl LibraryConfig {
+    /// Tracked outputs resolve papers, named filters and their stable bindings.
+    /// Column order, pane geometry and editor preferences never select a work.
+    pub(crate) fn same_sources(&self, other: &Self) -> bool {
+        self.search_ids == other.search_ids
+            && self.view_ids == other.view_ids
+            && self.searches == other.searches
+            && self.papers == other.papers
+            && self.views.len() == other.views.len()
+            && self.views.iter().all(|(name, view)| {
+                other
+                    .views
+                    .get(name)
+                    .is_some_and(|next| next.filters == view.filters)
+            })
+    }
+
     /// Keep only the policy used by the library and preferences windows.
     /// Dialogs read named data on demand. Saving preferences inherits the
     /// latest on-disk tables under the settings lock.

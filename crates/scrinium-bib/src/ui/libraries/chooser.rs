@@ -252,6 +252,10 @@ impl Chooser {
                 .update(cx, |_, win, cx| !win.has_active_dialog(cx))
                 .unwrap_or(false)
         {
+            owner
+                .update(cx, |library, _| library.layout.flush())
+                .map_err(|_| "library-in-use")?
+                .map_err(|_| "preset-write-error")?;
             return Ok(Some(parent));
         }
         Err("library-in-use")

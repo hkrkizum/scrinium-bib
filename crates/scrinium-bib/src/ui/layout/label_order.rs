@@ -85,21 +85,7 @@ impl Layout {
         let Some(next) = self.next_order(items, item, command) else {
             return Ok(());
         };
-        config::update_library(&self.path, |lib| {
-            if lib.list.is_none() {
-                config::legacy::list(&self.path)?;
-            }
-            let list = lib.list.get_or_insert_with(|| self.saved());
-            let disk = match item.kind {
-                LabelKind::Collection => &mut list.collection_order,
-                LabelKind::Tag => &mut list.tag_order,
-            };
-            if disk != self.order(item.kind) {
-                return Err(io::Error::other("sidebar order has changed"));
-            }
-            disk.clone_from(&next);
-            Ok(())
-        })?;
+        config::layout::reorder(&self.path, &self.saved(), item.kind, next.clone())?;
         match item.kind {
             LabelKind::Collection => self.collection_order = next,
             LabelKind::Tag => self.tag_order = next,

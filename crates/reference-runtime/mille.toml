@@ -42,6 +42,7 @@ external_mode = "opt-in"
 name = "desktop-config"
 paths = [
   "src/config/mod.rs",
+  "src/config/layout.rs",
   "src/config/legacy.rs",
   "src/config/shortcuts.rs",
   "src/config/changes.rs",
