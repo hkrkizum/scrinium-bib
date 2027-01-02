@@ -196,6 +196,7 @@ impl SqliteStore {
     }
 
     fn review(&self, include_all: bool) -> Result<Vec<AttachmentReview>> {
+        let library = self.attachment_library()?;
         let digest = missing::digest_column(&self.db)?;
         let mut query = self.db.prepare(&format!(
             "SELECT a.work_id, a.name, a.role, a.mode, a.path, {digest},
@@ -207,7 +208,7 @@ impl SqliteStore {
         let mut rows = query.query([])?;
         let mut review = Vec::new();
         while let Some(row) = rows.next()? {
-            let file = read_attachment(&self.db, row.get(6)?, row)?;
+            let file = read_attachment(&self.db, &library, row.get(6)?, row)?;
             if include_all || file.missing || file.mode == AttachmentMode::External {
                 review.push(AttachmentReview {
                     citation_key: CitationKey::new(row.get::<_, String>(7)?).ok_or(Invalid)?,
@@ -221,6 +222,7 @@ impl SqliteStore {
 
     /// List all associations, including missing files.
     pub fn attachments(&self, work: ReferenceId) -> Result<Vec<Attachment>> {
+        let library = self.attachment_library()?;
         let digest = missing::digest_column(&self.db)?;
         let mut query = self.db.prepare(&format!(
             "SELECT work_id, name, role, mode, path, {digest}, id, origin
@@ -229,7 +231,7 @@ impl SqliteStore {
         let mut rows = query.query([work.0])?;
         let mut items = Vec::new();
         while let Some(row) = rows.next()? {
-            items.push(read_attachment(&self.db, row.get(6)?, row)?);
+            items.push(read_attachment(&self.db, &library, row.get(6)?, row)?);
         }
         Ok(items)
     }
@@ -312,7 +314,7 @@ impl SqliteStore {
     pub fn refresh_if_unchanged(&mut self, original: &Attachment) -> Result<Attachment> {
         let id = original.id;
         let current = load(&self.db, id)?;
-        if current != *original {
+        if !self.file.matches(&self.db) || current != *original {
             return Err(Invalid);
         }
         let stamp = source_stamp(&current.path)?;
@@ -340,11 +342,14 @@ impl SqliteStore {
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         require_active(&tx, original.work_id)?;
-        if load(&tx, original.id)? != *original {
+        if !self.file.matches(&tx) || load(&tx, original.id)? != *original {
             return Err(Invalid);
         }
         retire::queue(&tx, original.id)?;
         if tx.execute("DELETE FROM attachments WHERE id=?1", [original.id])? != 1 {
+            return Err(Invalid);
+        }
+        if !self.file.matches(&tx) {
             return Err(Invalid);
         }
         tx.commit()?;
@@ -373,6 +378,9 @@ impl SqliteStore {
             cancel,
         } = change;
         local_path(source)?;
+        if !self.file.matches(&self.db) {
+            return Err(Invalid);
+        }
         checkpoint(cancel)?;
         let tx = change.writer(&mut self.db)?;
         let prior = change.prior(&tx)?;
@@ -547,6 +555,12 @@ impl SqliteStore {
             )?;
         }
         checkpoint(cancel)?;
+        // A failed readback must roll back the association before publishing
+        // bytes. The staged path becomes available only on successful publish.
+        let mut item = load(&tx, id)?;
+        if !self.file.matches(&tx) || item.work_id != work {
+            return Err(Invalid);
+        }
         if let Some(copy) = staged {
             if let Some(review) = import {
                 (review.record_copy)(
@@ -558,10 +572,11 @@ impl SqliteStore {
                 )?;
             }
             copy.publish(tx)?;
+            item.missing = false;
         } else {
             tx.commit()?;
         }
-        load(&self.db, id)
+        Ok(item)
     }
 
     /// Reconnect only matching bytes or a previously unresolved import.

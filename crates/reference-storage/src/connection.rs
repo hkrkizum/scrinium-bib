@@ -20,6 +20,17 @@ impl SqliteStore {
         )?)
     }
 
+    /// Recheck the pinned library before any startup recovery or file operation.
+    pub fn open_attachment_library(path: &Path, expected: &crate::LibraryFile) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        Self::connect_checked(db, false, |tx| {
+            if !expected.matches(tx) {
+                return Err(StorageError::Attachment);
+            }
+            Ok(())
+        })
+    }
+
     pub(super) fn from_connection(db: Connection) -> Result<Self> {
         Self::connect(db, false)
     }

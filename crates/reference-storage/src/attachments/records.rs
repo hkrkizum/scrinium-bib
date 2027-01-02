@@ -3,10 +3,36 @@ use super::{
     missing,
     paths::{local_entry, local_path, managed_dir, managed_path},
 };
-use crate::{Result, StorageError::Attachment as Invalid};
+use crate::{LibraryFile, Result, SqliteStore, StorageError::Attachment as Invalid};
 use reference_domain::ReferenceId;
+use reference_domain::attachment::AttachmentSource;
 use rusqlite::Connection;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Library(PathBuf, LibraryFile);
+
+// The private source type cannot be reconstructed from public row metadata.
+#[derive(Debug, PartialEq, Eq)]
+struct Selected(Arc<Library>, i64, ReferenceId);
+
+fn library(db: &Connection) -> Result<Arc<Library>> {
+    Ok(Arc::new(Library(
+        super::paths::library_path(db)?.to_owned(),
+        LibraryFile::of(db)?,
+    )))
+}
+
+impl SqliteStore {
+    // One filesystem identity check per list, even for a whole-library index.
+    pub(crate) fn attachment_library(&self) -> Result<Arc<Library>> {
+        let library = library(&self.db)?;
+        if library.1 != self.file {
+            return Err(Invalid);
+        }
+        Ok(library)
+    }
+}
 
 pub use reference_application::pdf::{Attachment, AttachmentMode, AttachmentRole};
 
@@ -46,11 +72,12 @@ pub(crate) fn load(db: &Connection, id: i64) -> Result<Attachment> {
     ))?;
     let mut rows = query.query([id])?;
     let row = rows.next()?.ok_or(Invalid)?;
-    read_attachment(db, id, row)
+    read_attachment(db, &library(db)?, id, row)
 }
 
 pub(crate) fn read_attachment(
     db: &Connection,
+    library: &Arc<Library>,
     id: i64,
     row: &rusqlite::Row<'_>,
 ) -> Result<Attachment> {
@@ -96,9 +123,11 @@ pub(crate) fn read_attachment(
         Some(value) => value.rsplit('/').next().ok_or(Invalid)?.to_owned(),
         None => name.clone(),
     };
+    let work_id = ReferenceId(row.get(0)?);
     Ok(Attachment {
+        source: AttachmentSource::new(Selected(library.clone(), id, work_id)),
         id,
-        work_id: ReferenceId(row.get(0)?),
+        work_id,
         name,
         original_name,
         role,

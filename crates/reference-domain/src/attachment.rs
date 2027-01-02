@@ -1,6 +1,44 @@
 //! Selection policy for local papers, independent of filesystem access.
 use crate::{CitationKey, ReferenceId};
-use std::path::PathBuf;
+use std::{any::Any, path::PathBuf, sync::Arc};
+
+// The adapter owns the representation of physical identity. In particular,
+// comparing a path, database UUID or digest cannot distinguish a copied file.
+trait Origin: Any + Send + Sync + std::fmt::Debug {
+    fn matches(&self, other: &dyn Any) -> bool;
+}
+
+impl<T: Any + Send + Sync + Eq + std::fmt::Debug> Origin for T {
+    fn matches(&self, other: &dyn Any) -> bool {
+        other.downcast_ref::<T>() == Some(self)
+    }
+}
+
+/// Opaque evidence of the library, work and row observed at selection time.
+/// Equality checks the source even across short-lived storage connections.
+#[derive(Clone, Debug)]
+pub struct AttachmentSource(Arc<dyn Origin>);
+
+impl AttachmentSource {
+    /// Bind an adapter's private identity to one selected association.
+    pub fn new(identity: impl Any + Send + Sync + Eq + std::fmt::Debug) -> Self {
+        Self(Arc::new(identity))
+    }
+
+    /// A cloned selection, unlike a second read of the same row, may be used
+    /// to finish a confirmation in the session that displayed it.
+    pub fn same_selection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl PartialEq for AttachmentSource {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_ref().matches(other.0.as_ref())
+    }
+}
+
+impl Eq for AttachmentSource {}
 
 /// Purpose of a PDF within a work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +104,8 @@ pub enum AttachmentMode {
 /// Metadata and current availability of one attachment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachment {
+    /// Library and association that issued this snapshot.
+    pub source: AttachmentSource,
     /// Stable identity, including after relinking.
     pub id: i64,
     /// Parent work.
@@ -204,6 +244,7 @@ mod tests {
     #[test]
     fn never_substitute_a_supplement_for_an_unavailable_or_ambiguous_primary() {
         let mut main = Attachment {
+            source: AttachmentSource::new(()),
             id: 1,
             work_id: ReferenceId(1),
             name: "paper.pdf".into(),

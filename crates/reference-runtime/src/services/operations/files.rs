@@ -3,16 +3,16 @@ pub mod plan;
 use crate::i18n::{cleanup_warning, file_text as text};
 use crate::services::committed::{Commit, Indexing};
 use reference_domain::ReferenceId;
-use reference_domain::attachment::AttachmentHealth as Health;
 pub use reference_domain::attachment::{
     Attachment, AttachmentMatch as Match, AttachmentMode, AttachmentReview, AttachmentRole,
 };
+use reference_domain::attachment::{AttachmentHealth as Health, AttachmentSource};
 pub use reference_domain::attachment::{can_open, default_role, preferred_pdf};
 use reference_services::attachments;
-use reference_storage::{AttachmentAudit, BackupReport, SqliteStore, StorageError};
+use reference_storage::{AttachmentAudit, BackupReport, LibraryFile, SqliteStore, StorageError};
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, Weak},
 };
 
 pub fn pdf_target(file: &Attachment, system: bool) -> (PathBuf, bool) {
@@ -144,11 +144,22 @@ pub fn preferred_mode(settings: &crate::config::LibraryConfig) -> AttachmentMode
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn run_configured(
     db: &Path,
     work: Option<ReferenceId>,
     action: Action,
     settings: &crate::config::LibraryConfig,
+) -> Result<Outcome, StorageError> {
+    apply(db, work, action, settings, &LibraryFile::capture(db)?)
+}
+
+fn apply(
+    db: &Path,
+    work: Option<ReferenceId>,
+    action: Action,
+    settings: &crate::config::LibraryConfig,
+    library: &LibraryFile,
 ) -> Result<Outcome, StorageError> {
     if let Action::Load = action {
         let id = work.ok_or(StorageError::Attachment)?;
@@ -163,7 +174,7 @@ pub fn run_configured(
             ..Default::default()
         });
     }
-    let mut store = SqliteStore::open_existing(db)?;
+    let mut store = SqliteStore::open_attachment_library(db, library)?;
     if let Action::Repair(plan) = action {
         let count = store.repair_external_links(&plan)?;
         return Ok(Outcome {
@@ -347,39 +358,107 @@ impl Report {
     }
 }
 
-pub fn execute(
-    db: &Path,
-    selected: Option<ReferenceId>,
-    action: Action,
-) -> Result<Outcome, FileFailure> {
-    execute_with_indexing(db, selected, action, &Indexing::default())
+/// A manager pins its first work and physical library across background calls.
+/// Clones share only the currently displayed evidence, never a SQLite lock.
+#[derive(Clone, Default)]
+pub struct Session(Arc<Mutex<Displayed>>);
+
+#[derive(Default)]
+struct Displayed {
+    owner: Option<(PathBuf, Option<ReferenceId>, LibraryFile)>,
+    items: Vec<AttachmentSource>,
+    audit: Weak<AttachmentAudit>,
 }
 
-/// Perform one file command and queue its committed changes with these workers.
-pub fn execute_with_indexing(
-    db: &Path,
-    selected: Option<ReferenceId>,
-    action: Action,
-    indexing: &Indexing,
-) -> Result<Outcome, FileFailure> {
-    let settings = if matches!(action, Action::Add(..) | Action::AttachPdf(_)) {
-        crate::config::library(db).map_err(|_| FileFailure::Unavailable)?
-    } else {
-        Default::default()
-    };
-    let repair = matches!(action, Action::Repair(_));
-    let inline = matches!(action, Action::AttachPdf(_));
-    let outcome = run_configured(db, selected, action, &settings)?;
-    if outcome.changed {
-        match selected {
-            Some(id) if !repair => Commit::Attachment(id),
-            _ => Commit::RepairedLinks,
+impl Displayed {
+    fn accepts(&self, action: &Action) -> bool {
+        let file = match action {
+            Action::Relink(file, _) | Action::Remove(file) | Action::Refresh(file) => file,
+            Action::Replace(review) | Action::SavePrevious(review, _) => review.original(),
+            Action::Repair(audit) => return self.audit.ptr_eq(&Arc::downgrade(audit)),
+            _ => return true,
+        };
+        self.items
+            .iter()
+            .any(|source| source.same_selection(&file.source))
+    }
+
+    fn remember(&mut self, outcome: &Outcome) {
+        if outcome.changed {
+            self.items.clear();
+            self.audit = Weak::new();
         }
-        .announce_with_indexing(db, indexing);
-        // Inline writes return their new list directly to the active editor.
-        if !inline {
-            crate::config::changes::attachments(db);
+        if let Some(items) = &outcome.items {
+            self.items = items.iter().map(|item| item.source.clone()).collect();
+        }
+        if let Some(report) = &outcome.audit {
+            self.audit = Arc::downgrade(&report.audit);
         }
     }
-    Ok(outcome)
 }
+
+impl Session {
+    /// Perform one file command with the library's normal indexing workers.
+    pub fn execute(
+        &self,
+        db: &Path,
+        selected: Option<ReferenceId>,
+        action: Action,
+    ) -> Result<Outcome, FileFailure> {
+        self.execute_with_indexing(db, selected, action, &Indexing::default())
+    }
+
+    /// Perform one file command and queue its committed changes with these workers.
+    pub fn execute_with_indexing(
+        &self,
+        db: &Path,
+        selected: Option<ReferenceId>,
+        action: Action,
+        indexing: &Indexing,
+    ) -> Result<Outcome, FileFailure> {
+        let mut displayed = self.0.try_lock().map_err(|_| FileFailure::Busy)?;
+        let file = LibraryFile::capture(db).map_err(|_| FileFailure::Unavailable)?;
+        if !displayed.accepts(&action)
+            || displayed
+                .owner
+                .as_ref()
+                .is_some_and(|(path, work, identity)| {
+                    path != db || *work != selected || identity != &file
+                })
+        {
+            return Err(FileFailure::Unavailable);
+        }
+        displayed
+            .owner
+            .get_or_insert_with(|| (db.to_owned(), selected, file.clone()));
+        let settings = if matches!(action, Action::Add(..) | Action::AttachPdf(_)) {
+            crate::config::library(db).map_err(|_| FileFailure::Unavailable)?
+        } else {
+            Default::default()
+        };
+        let repair = matches!(action, Action::Repair(_));
+        let inline = matches!(action, Action::AttachPdf(_));
+        let outcome = apply(db, selected, action, &settings, &file)?;
+        // A replaced file during a read cannot issue selections to this session.
+        // Never turn an already committed write into a reported failure.
+        if !outcome.changed && LibraryFile::capture(db).ok().as_ref() != Some(&file) {
+            return Err(FileFailure::Unavailable);
+        }
+        displayed.remember(&outcome);
+        if outcome.changed {
+            match selected {
+                Some(id) if !repair => Commit::Attachment(id),
+                _ => Commit::RepairedLinks,
+            }
+            .announce_with_indexing(db, indexing);
+            // Inline writes return their new list directly to the active editor.
+            if !inline {
+                crate::config::changes::attachments(db);
+            }
+        }
+        Ok(outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests;

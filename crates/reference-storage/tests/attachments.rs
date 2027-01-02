@@ -694,3 +694,80 @@ fn cleanup_after_commit_keeps_failed_jobs_and_retries() -> TestResult {
     assert_eq!(fs::read(source)?, PDF);
     Ok(())
 }
+
+#[test]
+fn an_attachment_selection_and_relink_cannot_cross_copied_libraries() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let second = dir.path().join("copy.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("main.pdf");
+    let replacement = dir.path().join("new.pdf");
+    fs::write(&source, PDF)?;
+    fs::write(&replacement, b"%PDF-1.7 changed")?;
+    let item = store.attach(work, &source, Role::Main, Mode::External)?;
+    let review = store.review_relink(&item, &replacement)?;
+    assert!(review.requires_confirmation());
+    drop(store);
+    fs::copy(&path, &second)?;
+    fs::rename(&path, dir.path().join("old.sqlite"))?;
+    fs::copy(&second, &path)?;
+    for db in [&second, &path] {
+        let mut other = SqliteStore::open_existing(db)?;
+        assert!(other.relink_reviewed(&review).is_err());
+        assert!(other.review_relink(&item, &replacement).is_err());
+        assert!(other.refresh_if_unchanged(&item).is_err());
+        assert!(other.remove_attachment(&item).is_err());
+        assert_eq!(other.attachments(work)?[0].path, source);
+        assert_eq!(other.pending_attachment_cleanup()?, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_attachment_readback_rolls_back_before_publishing_managed_bytes() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("main.pdf");
+    fs::write(&source, PDF)?;
+    Connection::open(&path)?.execute_batch(
+        "CREATE TRIGGER lose_new_row AFTER INSERT ON attachments BEGIN
+            DELETE FROM attachments WHERE id=NEW.id; END;",
+    )?;
+    assert!(
+        store
+            .attach(work, &source, Role::Main, Mode::Managed)
+            .is_err()
+    );
+    let managed = dir.path().join("library.sqlite.files");
+    assert!(!managed.exists() || fs::read_dir(managed)?.next().is_none());
+    assert!(store.attachments(work)?.is_empty());
+    assert_eq!(store.pending_attachment_cleanup()?, 0);
+    Ok(())
+}
+
+#[test]
+fn saving_previous_pdf_requires_the_same_active_library_and_work() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("main.pdf");
+    let target = dir.path().join("saved.pdf");
+    fs::write(&source, PDF)?;
+    let item = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    fs::write(&source, b"%PDF-1.7 changed")?;
+    let review = store.review_relink(&item, &source)?;
+    assert!(review.preserves_copy());
+    drop(store);
+    fs::rename(&path, dir.path().join("old.sqlite"))?;
+    fs::copy(dir.path().join("old.sqlite"), &path)?;
+    let mut other = SqliteStore::open_existing(&path)?;
+    assert!(other.save_previous_pdf(&review, &target).is_err());
+    let current = other.attachments(work)?.remove(0);
+    let fresh = other.review_relink(&current, &source)?;
+    other.move_to_trash(&[work])?;
+    assert!(other.save_previous_pdf(&fresh, &target).is_err());
+    assert!(!target.exists());
+    Ok(())
+}
