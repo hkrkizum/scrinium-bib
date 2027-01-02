@@ -529,6 +529,7 @@ run = [
   "nu --no-config-file tests/ci/test_performance.nu",
   "nu --no-config-file tests/ci/test_release.nu",
   "nu --no-config-file tests/ci/test_scope.nu",
+  "nu --no-config-file tests/ci/test_coverage.nu",
   "nu --no-config-file tests/qa/test-desktop-build.nu",
   "nu --no-config-file tests/qa/test-external.nu",
   "nu --no-config-file tests/qa/test-isolation.nu",
@@ -566,6 +567,10 @@ run = [
 [tasks."qa:setup"]
 description = "Check tools, SQLite FTS5 and GUI prerequisites"
 run         = "nu --no-config-file scripts/dev/check-setup.nu --desktop"
+
+[tasks."coverage:rust"]
+description = "Measure Linux Rust lines in a fresh workspace target and render a badge"
+run         = "nu --no-config-file scripts/qa/coverage.nu"
 
 [tasks."qa:test:core"]
 description = "Test core crates, services, CLI and integration tests"

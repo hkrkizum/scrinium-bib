@@ -20,6 +20,17 @@ mise run qa:full
 - **配布** は CI が Linux で両 OS 向けにビルドし，Ubuntu 2版と Windows で実物を検証します。CI の Full 合格にはローカル共通検査，外部資産，配布のすべてが必要です。
 - **長時間測定** は [Performance](performance-ja.md) の別枠です。`perf:standard` と `perf:weekly` を定期実行し，原因調査には `perf:diagnose`，結果の確認には `perf:report` を使います。測定版と CPU が異なる結果を混ぜません。
 
+## Rust の行カバレッジ
+
+[README のバッジ](../README.md)には，Linux で最後に成功した main の測定値と UTC の日付を表示します。初回の測定までは準備中です。[クレート別の結果](https://github.com/hkrkizum/scrinium-bib/blob/coverage/summary.md)から，測定したコミット，実行した試験，ファイル別の行数を確認できます。
+
+[専用ワークフロー](../.github/workflows/coverage.yml)は毎週木曜 03:47（日本時間）に実行します。[Rust coverage](https://github.com/hkrkizum/scrinium-bib/actions/workflows/coverage.yml) から手動でも実行できます。開発ブランチでの測定は Actions の実行概要と30日間保持する成果物で確認します。計測ジョブは読取専用です。main の先頭コミットの成功時だけ，公開ジョブが独立した `coverage` ブランチの `coverage.svg`，`summary.md`，`report.json` を更新します。失敗時は前回の成功日と数値を残します。
+
+- **対象**　製品と CLI の13パッケージです。コアとデスクトップの nextest で実行した行を LLVM で統合します。対象の全ファイルの実行済み行数を計測可能な行数で割ります。インラインテストは含みます。テスト専用モジュール，結合テストのソース，QA ツール，比較実験，依存先とビルド生成物は集計から外します。GUI 操作，Windows 配布，実モデルの試験は別途確認します。
+- **手元での再現**　Linux x86_64 のデスクトップ用 Nix シェルで `mise run coverage:rust` を実行します。初回は Rust 公式の LLVM ツールを取得し，固定した SHA-256 と毎回照合します。ビルド用の一時領域に空きが必要です。実行ごとに別の出力先を作り，結果は `target/coverage/report-*/` に残します。依存方向を検査する `lint:coverage` は別のタスクです。
+- **生成試験**　定期測定では `PROPTEST_CASES=512`，`PROPTEST_RNG_SEED` は Actions の実行 ID です。再現するには同じコミットで，実行概要に記録した件数とシードを両方指定してください。
+- **保守**　Rust の版を上げるときは [計測ツール](../scripts/qa/coverage.nu)の版，配布日，アーカイブの SHA-256 も [rust-overlay](../flake.lock) の固定版と照合して更新します。集計対象や除外規則を変更する場合は [集計結果](../scripts/qa/coverage-report.nu)の `schema` も上げ，異なる条件での比較を避けます。
+
 ## 差分の扱い
 
 | 差分・イベント | 範囲 |

@@ -31,10 +31,11 @@ export def check-execution [
     print $"Verified ($executed | length) tests across ($executed.target | uniq | length) nextest targets."
 }
 
-def main [
-    ...args: string # Locked nextest selection followed by --no-tests fail
-]: nothing -> nothing {
+# A coverage consumer needs precisely the executables whose tests just passed.
+export def verified-suites [...args: string]: nothing -> record {
     if ($args | last 2) != ['--no-tests' fail] { error make --unspanned "Expected --no-tests fail" }
+    # Keep ordinary runs reproducible and allow the scheduled sweep to vary.
+    if $env.PROPTEST_RNG_SEED? == null { $env.PROPTEST_RNG_SEED = '83' }
     let selection = $args | drop 2
     let tmp = mktemp --directory
     try {
@@ -51,5 +52,13 @@ def main [
         let discovery = cargo nextest list --message-format json ...$shared | from json
         cargo nextest run ...$shared --no-tests fail
         check-execution $discovery.rust-suites (open --raw $report) --include-ignored=('--run-ignored' in $selection)
+        $discovery.rust-suites
     } finally { rm --recursive $tmp }
+}
+
+def main [
+    ...args: string # Locked nextest selection followed by --no-tests fail
+]: nothing -> nothing {
+    let discovered = verified-suites ...$args
+    print $"Discovery included ($discovered | columns | length) targets including empty and ignored suites."
 }

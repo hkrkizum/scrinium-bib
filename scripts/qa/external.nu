@@ -38,7 +38,8 @@ def download [url: string, temp: path]: nothing -> nothing {
     }
 }
 
-def acquire [asset: record, dest: path]: nothing -> nothing {
+# Reuse pinned archives only after checking their content.
+export def acquire [asset: record, dest: path]: nothing -> nothing {
     let digest = $asset.sha256
     let url = $asset.url
     if not ($dest | path exists) {
