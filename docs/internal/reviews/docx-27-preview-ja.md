@@ -31,7 +31,7 @@ Word の執筆先では [ページ](../../../crates/scrinium-bib/src/ui/word_pan
 
 [ページ内の文字位置](../../../crates/reference-runtime/src/services/word_pages/map.rs)を段落番号と UTF-8 のバイト範囲で本文と照合する。組版の本文と一致しない場合，同じ文面の複数の候補から推測しない。30 万個を超える文字のまとまりなど，対応表の上限を超えた場合は用紙の寸法だけを送り，検索結果は本文で確認する。選択範囲のコピーは紙面に描いた文字に限定する。
 
-[閲覧位置](../../../crates/scrinium-bib/src/ui/word_panel/pages/history.rs)は設定ディレクトリの `word-preview` に原稿ごとの JSON として保存する。原稿パスのハッシュをファイル名にし，ページ番号，ページ内の位置，ページと本文の倍率だけを記録する。パスの変更で別の履歴になる。履歴がない場合や読み取れない場合は初期表示に戻る。
+[閲覧位置](../../../crates/reference-runtime/src/services/operations/documents/history.rs)は設定ディレクトリの `word-preview` に原稿ごとの JSON として保存する。原稿パスのハッシュをファイル名にし，ページ番号，ページ内の位置，ページと本文の倍率だけを記録する。パスの変更で別の履歴になる。履歴がない場合や読み取れない場合は初期表示に戻る。
 
 ### 不完全な原稿と古い結果
 

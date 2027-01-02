@@ -32,7 +32,8 @@ impl Panel {
         if let Some(path) = &self.source
             && self.live.is_some()
         {
-            self.pages.remember(self.text_scale).save(path);
+            // The manuscript is unaffected if the profile cannot save the view.
+            let _ = self.pages.remember(self.text_scale).save(path);
         }
     }
 
@@ -74,7 +75,7 @@ impl Panel {
             });
             return;
         }
-        if let Some(saved) = self.source.as_deref().and_then(pages::history::Saved::read) {
+        if let Some(saved) = preview.saved_position() {
             self.pages.restore(saved);
             self.text_scale = saved.text_scale;
         }

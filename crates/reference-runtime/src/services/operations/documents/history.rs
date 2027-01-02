@@ -1,6 +1,5 @@
 //! Per-manuscript reading position. No path, text or citation is stored.
 
-use super::flow::Zoom;
 use crate::config;
 use sha2::{Digest, Sha256};
 use std::{
@@ -8,13 +7,30 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Page magnification remembered independently of the viewport size.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Zoom {
+    /// Fit the page width to the available space.
+    #[default]
+    Width,
+    /// Fit the entire page to the available space.
+    Whole,
+    /// Use the specified zoom percentage.
+    Percent(u16),
+}
+
+/// A manuscript's view preferences. Invalid values cannot overwrite valid settings.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::ui::word_panel) struct Saved {
-    pub(in crate::ui::word_panel) page: usize,
-    pub(in crate::ui::word_panel) fraction: f32,
-    pub(in crate::ui::word_panel) zoom: Zoom,
-    pub(in crate::ui::word_panel) text_scale: u16,
+pub struct Saved {
+    /// Zero-based page number.
+    pub page: usize,
+    /// Reading position within the page, from zero through one.
+    pub fraction: f32,
+    /// Page magnification.
+    pub zoom: Zoom,
+    /// Text preview magnification in percent.
+    pub text_scale: u16,
 }
 
 fn file_for(root: &Path, path: &Path) -> PathBuf {
@@ -28,16 +44,16 @@ fn file_for(root: &Path, path: &Path) -> PathBuf {
 }
 
 impl Saved {
-    pub(in crate::ui::word_panel) fn read(path: &Path) -> Option<Self> {
+    /// Treat an unreadable or out-of-range position as a first visit.
+    pub fn read(path: &Path) -> Option<Self> {
         path.file_name()?;
         Self::read_file(&file_for(&config::config_dir(), path))
     }
 
-    pub(in crate::ui::word_panel) fn save(&self, path: &Path) {
-        if path.file_name().is_some() {
-            // Saving view preferences is best effort even on read-only profiles.
-            let _ = self.save_file(&file_for(&config::config_dir(), path));
-        }
+    /// Persist only the view in the profile. The manuscript is never opened.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        self.save_file(&file_for(&config::config_dir(), path))
     }
 
     fn valid(&self) -> bool {

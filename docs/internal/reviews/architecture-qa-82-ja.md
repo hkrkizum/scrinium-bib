@@ -76,7 +76,7 @@
 |---|---|
 | Cargo と依存方向 | ルートの製品・CLI・QA 15 パッケージと独立比較実験3件は維持する。通常依存で reference-services は reference-application と reference-domain，reference-application は reference-domain を参照する。SQLite と GPUI はこの経路に入らない。CLI は SQLite の構築に直接依存する。 |
 | ドメインとサービス | 参照先の同一性と承認範囲を型とドメイン規則で表現し，サービスが操作の順序を保証する。SQLite は制約，現在値の再確認，原子的な反映を担当する。公開されている `files::run_configured` は確定通知を通らないので，通常呼出側には `execute` 系だけを公開する。 |
-| 画面と実行環境 | [原稿位置の保存](../../../crates/scrinium-bib/src/ui/word_panel/pages/history.rs) は画面がハッシュ化，JSON 化，ファイル操作を担う。画面には位置と倍率の取得を残し，保存先・復旧は runtime に寄せる。[原稿出力](../../../crates/scrinium-bib/src/ui/word_panel/export.rs) は元のビューが閉じると完了や警告の通知先を失う可能性がある。遅い出力中にタブと独立窓の閉じる操作を試す。後者は静的な指摘。 |
+| 画面と実行環境 | [原稿位置の保存](https://github.com/hkrkizum/scrinium-bib/blob/07146feadb590bc97600fe979dd72c7530f37b16453c8e276d8ec4fdce4e169b/crates/scrinium-bib/src/ui/word_panel/pages/history.rs) は画面がハッシュ化，JSON 化，ファイル操作を担う。画面には位置と倍率の取得を残し，保存先・復旧は runtime に寄せる。[原稿出力](../../../crates/scrinium-bib/src/ui/word_panel/export.rs) は元のビューが閉じると完了や警告の通知先を失う可能性がある。遅い出力中にタブと独立窓の閉じる操作を試す。後者は静的な指摘。 |
 | 保存後の失敗 | [添付保存](../../../crates/reference-storage/src/attachments.rs) はコミット後に行を再読込する。ここで読込が失敗すると，保存済みでも索引更新の通知を飛ばす可能性がある。障害を注入し，確定と再表示の失敗が分離されることを試す。未再現。 |
 | ディレクトリ | `ui::presets` は取込・保存ビュー・詳細検索で共用している。今回 `ui/imports/presets.rs` を `ui/presets.rs` に移し，パス指定を撤去して Mille とファイルからのモジュール解決を揃えた。 |
 | 大きなモジュール | 対象版の `ui/imports.rs` は 1,694 行，`ui/viewer.rs` は 1,311 行，`services/worker.rs` は 1,188 行。試験を含む。分割は取込の判断と描画，閲覧の資源管理と入力，ワーカーの受付と確定通知の境界で行う。ファイル数だけを基準にしない。 |

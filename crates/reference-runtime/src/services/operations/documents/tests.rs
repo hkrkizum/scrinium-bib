@@ -166,6 +166,83 @@ fn review(request: Refresh<'_>) -> Result<Reviewed> {
 }
 
 #[test]
+fn headless_manuscript_refresh_reads_the_saved_position_without_touching_the_draft() -> Check {
+    isolated(|root| {
+        let target = manuscript(root, "Position")?;
+        let source = std::fs::read(&target.path)?;
+        let first = review(refresh(&target))?;
+        assert_eq!(first.saved_position(), None);
+        let position = history::Saved {
+            page: 2,
+            fraction: 0.25,
+            zoom: history::Zoom::Percent(175),
+            text_scale: 125,
+        };
+        position.save(&target.path)?;
+        assert_eq!(review(refresh(&target))?.saved_position(), Some(position));
+        assert_eq!(std::fs::read(&target.path)?, source);
+        Ok(())
+    })
+}
+
+#[test]
+fn completion_preserves_both_warnings_when_the_requester_disappears() {
+    let result = Ok(Published {
+        path: PathBuf::from("review.docx"),
+        rendering_unverified: true,
+        privacy: Err(Failure::Missing),
+    });
+    let mut recipients = Vec::new();
+    assert!(deliver(&result, |recipient, outcome| {
+        recipients.push(recipient);
+        if recipient == Recipient::Requester {
+            return false;
+        }
+        let Ok(saved) = outcome else {
+            return false;
+        };
+        assert_eq!(saved.path, Path::new("review.docx"));
+        assert_eq!(saved.warnings(), [Warning::Rendering, Warning::Metadata]);
+        true
+    }));
+    assert_eq!(recipients, [Recipient::Requester, Recipient::Application]);
+}
+
+#[test]
+fn accepted_results_are_not_duplicated_and_rejections_are_not_lost() {
+    let result = Ok(Published {
+        path: PathBuf::from("review.docx"),
+        rendering_unverified: false,
+        privacy: Ok(Some("Creator".into())),
+    });
+    // A visible panel may replace its inline message during the next poll.
+    for important in [result, Err(Failure::Missing)] {
+        let mut recipients = Vec::new();
+        assert!(deliver(&important, |recipient, _| {
+            recipients.push(recipient);
+            true
+        }));
+        assert_eq!(recipients, [Recipient::Requester, Recipient::Application]);
+    }
+    let ordinary = Ok(Published {
+        path: PathBuf::from("review.docx"),
+        rendering_unverified: false,
+        privacy: Ok(None),
+    });
+    assert!(deliver(&ordinary, |recipient, _| {
+        assert_eq!(recipient, Recipient::Requester);
+        true
+    }));
+    let mut calls = 0;
+    assert!(!deliver(&Err(Failure::Missing), |_, outcome| {
+        calls += 1;
+        assert!(matches!(outcome, Err(Failure::Missing)));
+        false
+    }));
+    assert_eq!(calls, 2);
+}
+
+#[test]
 fn mixed_manuscripts_create_neither_output_nor_receipt() -> Check {
     isolated(|root| {
         let a = manuscript(root, "A")?;

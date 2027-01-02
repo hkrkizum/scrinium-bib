@@ -106,6 +106,11 @@ pub(super) fn is_main(window: &Window, cx: &App) -> bool {
         .is_some_and(|h| h.main.window_id() == window.window_handle().window_id())
 }
 
+/// Application-owned destination for jobs that can outlive a docked tool.
+pub(super) fn main_handle(cx: &App) -> AnyWindowHandle {
+    cx.global::<Host>().main
+}
+
 /// Return the editor origin and width in logical window coordinates.
 /// A floating window always owns its whole viewport.
 pub(super) fn pane_bounds(window: &Window, id: EntityId, cx: &App) -> (gpui::Pixels, gpui::Pixels) {

@@ -2,7 +2,7 @@
 
 mod budget;
 mod cache;
-pub(super) mod history;
+use crate::services::operations::documents::history;
 mod hits;
 mod navigation;
 mod overlay;
@@ -378,7 +378,7 @@ impl Pages {
     }
 
     pub(super) fn percent(&self) -> u16 {
-        (self.zoom.scale(self.available(), self.sheet()) * 100.)
+        (flow::scale(self.zoom, self.available(), self.sheet()) * 100.)
             .round()
             .max(1.) as u16
     }
