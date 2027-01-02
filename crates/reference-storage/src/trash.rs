@@ -1,6 +1,7 @@
 use reference_application::{Cleanup, TrashEntry, TrashError, TrashStore};
 use reference_domain::ReferenceId;
 use rusqlite::Transaction;
+use std::collections::HashSet;
 
 use crate::{SqliteStore, StorageError, migration::check_schema};
 
@@ -11,6 +12,29 @@ fn storage(error: impl Into<StorageError>) -> TrashError<StorageError> {
 }
 
 impl SqliteStore {
+    fn issued_here(&self, entries: &[TrashEntry]) -> bool {
+        !entries.is_empty()
+            && entries.iter().all(|entry| self.trash.owns(*entry))
+            && self.file.matches(&self.db)
+    }
+
+    // Read the entire selection in one snapshot before any backup hook.
+    // Release it before backup; remove_receipts rechecks under the writer.
+    fn current_receipts(&self, entries: &[TrashEntry]) -> rusqlite::Result<bool> {
+        let tx = self.db.unchecked_transaction()?;
+        {
+            let mut seen = HashSet::with_capacity(entries.len());
+            let mut lookup = tx.prepare("SELECT 1 FROM trash WHERE id=?1 AND work_id=?2")?;
+            for entry in entries {
+                if !seen.insert(entry.id()) || !lookup.exists([entry.id(), entry.work_id().0])? {
+                    return Ok(false);
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(self.file.matches(&self.db))
+    }
+
     fn write_trash(
         &mut self,
         change: impl FnOnce(&Transaction<'_>) -> crate::Result<bool>,
@@ -64,13 +88,11 @@ impl TrashStore for SqliteStore {
     }
 
     fn owns_trash(&self, entries: &[TrashEntry]) -> bool {
-        !entries.is_empty()
-            && entries.iter().all(|entry| self.trash.owns(*entry))
-            && self.file.matches(&self.db)
+        self.issued_here(entries) && matches!(self.current_receipts(entries), Ok(true))
     }
 
     fn restore(&mut self, entries: &[TrashEntry]) -> WriteResult {
-        if !self.owns_trash(entries) {
+        if !self.issued_here(entries) {
             return Err(TrashError::Conflict);
         }
         self.write_trash(|tx| Ok(remove_receipts(tx, entries)?))
@@ -80,7 +102,7 @@ impl TrashStore for SqliteStore {
         &mut self,
         entries: &[TrashEntry],
     ) -> Result<Cleanup, TrashError<StorageError>> {
-        if !self.owns_trash(entries) {
+        if !self.issued_here(entries) {
             return Err(TrashError::Conflict);
         }
         self.write_trash(|tx| {

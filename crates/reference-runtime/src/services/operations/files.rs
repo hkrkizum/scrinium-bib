@@ -34,7 +34,7 @@ pub fn row_pdf(db: &Path, id: ReferenceId) -> Option<(PathBuf, bool)> {
 
 /// The caller may inspect a proposal or send it back, never edit its evidence.
 #[derive(Clone)]
-pub struct RelinkReview(reference_storage::RelinkReview);
+pub struct RelinkReview(Arc<reference_storage::RelinkReview>);
 
 impl RelinkReview {
     pub fn original(&self) -> &Attachment {
@@ -231,7 +231,7 @@ fn apply(
             let review = store.review_relink(&item, path)?;
             if review.requires_confirmation() {
                 return Ok(Outcome {
-                    relink: Some(RelinkReview(review)),
+                    relink: Some(RelinkReview(Arc::new(review))),
                     ..Default::default()
                 });
             }
@@ -367,6 +367,7 @@ pub struct Session(Arc<Mutex<Displayed>>);
 struct Displayed {
     owner: Option<(PathBuf, Option<ReferenceId>, LibraryFile)>,
     items: Vec<AttachmentSource>,
+    proposal: Weak<reference_storage::RelinkReview>,
     audit: Weak<AttachmentAudit>,
 }
 
@@ -374,7 +375,12 @@ impl Displayed {
     fn accepts(&self, action: &Action) -> bool {
         let file = match action {
             Action::Relink(file, _) | Action::Remove(file) | Action::Refresh(file) => file,
-            Action::Replace(review) | Action::SavePrevious(review, _) => review.original(),
+            Action::Replace(review) | Action::SavePrevious(review, _) => {
+                if !self.proposal.ptr_eq(&Arc::downgrade(&review.0)) {
+                    return false;
+                }
+                review.original()
+            }
             Action::Repair(audit) => return self.audit.ptr_eq(&Arc::downgrade(audit)),
             _ => return true,
         };
@@ -390,6 +396,9 @@ impl Displayed {
         }
         if let Some(items) = &outcome.items {
             self.items = items.iter().map(|item| item.source.clone()).collect();
+        }
+        if let Some(review) = &outcome.relink {
+            self.proposal = Arc::downgrade(&review.0);
         }
         if let Some(report) = &outcome.audit {
             self.audit = Arc::downgrade(&report.audit);
@@ -431,6 +440,9 @@ impl Session {
         displayed
             .owner
             .get_or_insert_with(|| (db.to_owned(), selected, file.clone()));
+        // A confirmation is single-use. Starting another operation retires
+        // the old candidate even when the next file cannot be read.
+        displayed.proposal = Weak::new();
         let settings = if matches!(action, Action::Add(..) | Action::AttachPdf(_)) {
             crate::config::library(db).map_err(|_| FileFailure::Unavailable)?
         } else {

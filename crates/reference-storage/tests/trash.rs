@@ -69,6 +69,7 @@ fn stale_receipts_do_not_delete_or_restore_a_later_trash_entry() -> TestResult {
     let old = library.trash_entry(id)?;
     let mut other = Library::new(SqliteStore::open(&path)?);
     other.restore(&[other.trash_entry(id)?])?;
+    assert!(!library.owns_trash(&[old]));
     assert!(matches!(
         library.delete_permanently(&[old]),
         Err(TrashError::Conflict)
@@ -76,12 +77,40 @@ fn stale_receipts_do_not_delete_or_restore_a_later_trash_entry() -> TestResult {
     other.move_to_trash(&[id])?;
     let latest = library.trash_entry(id)?;
     assert_ne!(latest, old);
+    assert!(!library.owns_trash(&[old]));
+    assert!(library.owns_trash(&[latest]));
     assert!(matches!(library.restore(&[old]), Err(TrashError::Conflict)));
     assert!(matches!(
         library.delete_permanently(&[old]),
         Err(TrashError::Conflict)
     ));
     assert_eq!(library.trash_entry(id)?, latest);
+    Ok(())
+}
+
+#[test]
+fn trash_preflight_rejects_duplicates_and_recycled_receipts_without_a_write() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let works = library.list()?;
+    let (a, b) = (works[0].id, works[1].id);
+    library.move_to_trash(&[a, b])?;
+    let first = library.trash_entry(a)?;
+    let old = library.trash_entry(b)?;
+    library.restore(&[old])?;
+    library.move_to_trash(&[b])?;
+    let current = library.trash_entry(b)?;
+    // The backup gate must work without acquiring a writer lease.
+    let before = std::fs::read(&path)?;
+    let other = Connection::open(&path)?;
+    other.execute_batch("BEGIN IMMEDIATE")?;
+    assert!(library.owns_trash(&[current, first]));
+    assert!(!library.owns_trash(&[]));
+    assert!(!library.owns_trash(&[first, current, first]));
+    assert!(!library.owns_trash(&[first, old]));
+    other.execute_batch("ROLLBACK")?;
+    assert_eq!(std::fs::read(&path)?, before);
     Ok(())
 }
 
@@ -147,6 +176,7 @@ fn invalid_selections_roll_back_all_three_batch_operations() -> TestResult {
         [before[2].id.0, second.id()],
     )?;
     let wrong_pair = second;
+    assert!(!library.owns_trash(&[first, wrong_pair]));
     assert!(matches!(
         library.restore(&[wrong_pair]),
         Err(TrashError::Conflict)
