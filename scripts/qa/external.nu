@@ -1,4 +1,4 @@
-use ../build/desktop.nu prepare-desktop
+use ../build/desktop.nu [prepare-desktop host-output]
 
 # Credentials and user libraries are unnecessary for these public artifacts.
 export def verify-file [file: path, expected: string]: nothing -> nothing {
@@ -97,10 +97,16 @@ def "main verify" [
         }
     }
     let targets = model-targets --product=$product
-    let filter = 'package(=reference-runtime) & test(=services::semantic::tests::rten_candidate_round_trip)'
-    try {
-        cargo nextest run --locked ...$targets --no-tests fail --success-output immediate -E $filter
-    } catch {|err| error make $err.raw }
+    # A single union filter can still succeed if one of the cases is missing.
+    for name in [
+        rten_candidate_round_trip
+        rten_real_graph_is_single_input_and_repeatable_when_requested
+    ] {
+        let filter = 'package(=reference-runtime) & test(=services::semantic::tests::' + $name + ')'
+        try {
+            cargo nextest run --locked ...$targets --ignore-default-filter --no-tests fail --success-output immediate -E $filter
+        } catch {|err| error make $err.raw }
+    }
 }
 
 def "main rten" []: nothing -> nothing {
@@ -119,8 +125,7 @@ def "main rten" []: nothing -> nothing {
         let manifest = "crates/scrinium-bib/Cargo.toml"
         prepare-desktop
         cargo build --locked --manifest-path $manifest --features library --bin scrinium-bib
-        let output = cargo metadata --locked --no-deps --format-version 1 --manifest-path $manifest | from json | get target_directory
-        let binary = $output | path join debug scrinium-bib
+        let binary = host-output | path join debug scrinium-bib
         with-env {SCRINIUM_TEST_RTEN: $weights SCRINIUM_RTEN_CANDIDATE: $binary} { main verify --product }
     } catch {|err| error make --unspanned $err.msg }
 }

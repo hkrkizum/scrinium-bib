@@ -57,6 +57,34 @@ def --wrapped main [...args: string] {
         assert equal (open --raw $env.CALLS | lines) [
             ($expected | str replace x86_64-unknown-linux-gnu $host)
         ]
+        # Both paths can exist after switching targets. Never run a stale driver.
+        for output in [
+            $temp
+            ($temp | path join $host)
+        ] {
+            let driver = $output | path join debug desktop-qa
+            mkdir ($driver | path dirname)
+            '#!/usr/bin/env -S nu --no-config-file
+def --wrapped main [...args: string] {
+    print ($args | to json --raw)
+}
+' | save --raw $driver
+            chmod +x $driver
+            let result = nu --no-config-file scripts/qa/e2e.nu pandoc | from json
+            assert equal $result [
+                quarto
+                ($output | path join debug examples quarto_fixture)
+                '--pandoc'
+            ]
+            $env.CARGO_BUILD_TARGET = $host
+        }
+        rm ($temp | path join $host debug desktop-qa)
+        assert ((nu --no-config-file scripts/qa/e2e.nu pandoc | complete).exit_code != 0)
+        $env.CARGO_BUILD_TARGET = 'wasm32-unknown-unknown'
+        let unsupported = nu --no-config-file scripts/qa/e2e.nu pandoc | complete
+        assert (
+            $unsupported.exit_code != 0 and 'native CARGO_BUILD_TARGET' in $unsupported.stderr
+        )
     } finally {
         rm --recursive $temp
     }

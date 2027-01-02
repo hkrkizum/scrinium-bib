@@ -1,4 +1,4 @@
-use ../build/desktop.nu [desktop-metadata-args prepare-desktop]
+use ../build/desktop.nu [desktop-metadata-args prepare-desktop host-output]
 
 # Warm only the executables and test targets used by this serial plan.
 export def components [...cases: string]: nothing -> list<any> {
@@ -105,7 +105,7 @@ def main [
 ]: nothing -> nothing {
     try {
         cargo build --locked --quiet -p scrinium-qa --bin qa-tool
-        let root = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
+        let root = host-output
         let tool = $root | path join debug qa-tool
         if $action == report {
             ^$tool report

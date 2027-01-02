@@ -1,3 +1,5 @@
+use ../build/desktop.nu host-output
+
 def release-tag []: nothing -> string {
     let result = nu --no-config-file scripts/release/release_version.nu check | complete
     if $result.exit_code != 0 {
@@ -45,7 +47,9 @@ def verify [platform: string]: nothing -> nothing {
     let stage = "target/dist-stage" | path expand
     let temp = mktemp --directory | str trim
     try {
-        let smoke = cargo metadata --format-version 1 --locked --no-deps | from json | get target_directory | path join debug desktop-qa
+        let smoke = if $linux {
+            host-output | path join debug desktop-qa
+        }
         if $linux { cargo build --locked -p scrinium-e2e --bin desktop-qa }
         cd target/distrib
         sha256sum --check $"($file).sha256"

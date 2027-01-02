@@ -12,6 +12,8 @@ mise run qa:full
 
 上の3行はそれぞれ単独で使えます。Full は Fast を1回含みます。Full の前に Fast を手動で済ませる必要はありません。従来の `QA` は `qa:fast`，`QA-full` と `QA-ci` は `qa:full` の別名です。コミット時のフックは Fast を実行します。プッシュ用のフックは不要です。
 
+実行ファイルを使うローカル QA では，`CARGO_BUILD_TARGET` を未設定にするか，`rustc --print host-tuple` と同じ値にします。明示した場合は Cargo の出力先の下にあるターゲット別のディレクトリを参照します。以前のビルドが別のディレクトリに残っていても代用しません。
+
 - **Fast** は書式，コアの Clippy，Mille，安全規約，文書と見本，配置と依存，CI と QA 自体の試験を行います。GUI や外部モデルを起動しません。
 - **Full** は環境確認，Fast，`qa:test`，`qa:audit`，`qa:e2e`，`perf:quick`，`perf:manuscripts` の順です。各グループは個別にも実行できます。デスクトップの試験だけなら `mise run qa:test:desktop` を使います。
 - **外部資産** は `mise run qa:external` で公開元から [Quarto と RTen のモデル，トークナイザー](../qa/external.toml)を取得します。アーカイブとファイルの SHA-256 を毎回照合します。ネットワークが必要です。

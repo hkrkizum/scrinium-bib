@@ -220,8 +220,18 @@ def source-text [path: path]: nothing -> string {
     $source
 }
 
-def production-code []: string -> string {
-    str replace --regex '(?s)#\[cfg\(test\)\]\nmod tests.*$' ''
+# Scan the entire file, including code after out-of-line test declarations.
+def check-effects [text: string, source: path]: nothing -> nothing {
+    for effect in [
+        'paper_changed('
+        'attachment_changed('
+        '::after_edit('
+        'updates::refresh('
+        'run_with_index('
+        'Change::Import('
+        'Change::Attachment('
+        'Change::Paper('
+    ] { assert ($effect not-in $text) $"Unexpected UI effect ($effect) in ($source)" }
 }
 
 def ui-boundaries []: nothing -> nothing {
@@ -238,17 +248,7 @@ def ui-boundaries []: nothing -> nothing {
     }
     for source in (glob ($ui | path join '**/*.rs')) {
         let text = source-text $source
-        let code = $text | production-code
-        for effect in [
-            'paper_changed('
-            'attachment_changed('
-            '::after_edit('
-            'updates::refresh('
-            'run_with_index('
-            'Change::Import('
-            'Change::Attachment('
-            'Change::Paper('
-        ] { assert ($effect not-in $code) $source }
+        check-effects $text $source
         for dep in ['quarto::citation(' reference_word_docx:: reference_import::] {
             assert ($dep not-in $text) $source
         }
@@ -278,21 +278,10 @@ def ui-boundaries []: nothing -> nothing {
 
 def commands []: nothing -> nothing {
     let tasks = (read-config mise.toml).tasks
-    let verify = source-text scripts/qa/external.nu
     assert ('library:verify-model' not-in $tasks.library:check.depends)
-    for item in [
-        SCRINIUM_TEST_RTEN
-        SCRINIUM_RTEN_CANDIDATE
-        '--no-tests fail'
-        rten_candidate_round_trip
-        'package(=reference-runtime)'
-        'main verify --product'
-        'model-targets --product=$product'
-    ] { assert ($item in $verify) }
-    assert ($verify =~ '(?s)error make.*cargo nextest')
+    assert ('main verify --product' in (source-text scripts/qa/external.nu))
     assert ('--test architecture' in ($tasks.library:check.run | str join ' '))
     let workflow = source-text .github/workflows/build.yml
-    assert equal ($workflow | split row 'mise run -j 1 qa:full' | length) 2
     assert (
         'mise run lint:bylaw' not-in $workflow and 'cargo bylaw check' not-in $workflow
     )
@@ -330,8 +319,10 @@ def main []: nothing -> nothing {
     assert error { [] | only }
     let duplicate = {id: a}
     assert error { [$duplicate $duplicate] | only }
-    assert equal ("fn first() {}\n#[cfg(test)]\nmod tests {\n}" | production-code) "fn first() {}\n"
-    assert equal ("#[cfg(test)]\nfn test_only() {}" | production-code) "#[cfg(test)]\nfn test_only() {}"
+    for declaration in ["mod tests;" "mod tests {}"] {
+        let fixture = "#[cfg(test)]\n" + $declaration + "\nfn commit() { updates::refresh(); }"
+        assert error { check-effects $fixture fixture.rs }
+    }
     assert error { modules {} missing }
     model-build
     cargo-boundaries

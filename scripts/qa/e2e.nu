@@ -1,4 +1,4 @@
-use ../build/desktop.nu prepare-desktop
+use ../build/desktop.nu [prepare-desktop host-output]
 
 # Locate workspace binaries, including any explicit target directories.
 def main [
@@ -8,7 +8,7 @@ def main [
         if $action in [build manuscripts] and $env.SCRINIUM_QA_BUILT? != '1' {
             prepare-desktop
         }
-        let root = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
+        let root = host-output
         let app = $root | path join debug scrinium-bib
         let driver = $root | path join debug desktop-qa
         let fixture = $root | path join debug examples quarto_fixture
