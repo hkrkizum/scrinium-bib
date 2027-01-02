@@ -74,6 +74,9 @@ pub enum EditError<E> {
     /// The new title is blank.
     #[error("a title is required")]
     InvalidTitle,
+    /// The new display label is invalid.
+    #[error("invalid citation label")]
+    InvalidCitationLabel,
     /// The selected record is missing or in the trash.
     #[error("reference not found")]
     NotFound,
@@ -124,6 +127,10 @@ impl<S: ReferenceEditor> Library<S> {
     ) -> Result<(), EditError<S::Error>> {
         if !work.has_title() {
             return Err(EditError::InvalidTitle);
+        }
+        if label != original.citation_key.label() && !reference_domain::valid_citation_label(label)
+        {
+            return Err(EditError::InvalidCitationLabel);
         }
         match self
             .0

@@ -204,6 +204,7 @@ where
                 EditError::NotFound => Failure::NotFound,
                 EditError::Conflict => Failure::Conflict,
                 EditError::InvalidTitle => Failure::InvalidTitle,
+                EditError::InvalidCitationLabel => Failure::InvalidKey,
                 EditError::Storage(error) => classify(error),
             },
         )),

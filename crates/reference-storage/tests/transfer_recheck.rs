@@ -1,6 +1,7 @@
 use std::{fs, sync::atomic::AtomicBool};
 
-use reference_application::ReferenceStore;
+use reference_application::{ReferenceStore, TrashStore};
+use reference_domain::CitationKey;
 use reference_import::Format;
 use reference_storage::{
     SqliteStore,
@@ -302,5 +303,42 @@ fn illegal_last_decision_preserves_the_durable_prefix_for_recovery() -> TestResu
     assert_eq!(saved[0].bibliography.title, "First");
     let history = transfer::history(&db)?;
     assert_eq!((history[0].added, history[0].pending), (1, 1));
+    Ok(())
+}
+
+#[test]
+fn ris_classification_is_independent_of_insertion_order() -> TestResult {
+    let mut results = Vec::new();
+    for first_trashed in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("in.ris");
+        let path = dir.path().join("db");
+        fs::write(&file, "TY  - JOUR\nTI  - Same title\nPY  - 2024\nER  -\n")?;
+        let mut work = reference_application::transfer::ImportedRecord::new(
+            "sample",
+            reference_domain::ReferenceKind::JournalArticle,
+        )
+        .work;
+        work.title = "Same title".into();
+        work.year = Some(2024);
+        let mut store = SqliteStore::open(&path)?;
+        for first in [true, false] {
+            let to_trash = first == first_trashed;
+            let key = CitationKey::new(if to_trash { "trash" } else { "live" }).ok_or("key")?;
+            let id = store.insert(&key, &work)?.ok_or("reference")?;
+            if to_trash {
+                store.move_to_trash(&[id])?
+            }
+        }
+        let p = transfer::preview(
+            &path,
+            &file,
+            reference_import::parser(reference_import::Format::Ris),
+            "test",
+            None,
+        )?;
+        results.push(p.rows[0].status);
+    }
+    assert_eq!(results, [Status::Ambiguous; 2]);
     Ok(())
 }

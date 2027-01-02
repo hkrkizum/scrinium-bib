@@ -9,7 +9,7 @@ use crate::{Result, schema, sort_keys};
 
 pub(super) const SCHEMA: &str = include_str!("search_index.sql");
 // Bump when normalization rules change, independently of the source schema.
-const REVISION: i64 = 2;
+const REVISION: i64 = 3;
 
 // A full canonical ID is authoritative even when another work's local key
 // or display label spells it exactly. Decode the bound ID once and seek the

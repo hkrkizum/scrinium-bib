@@ -261,8 +261,23 @@ fn revision_one_rebuilds_identifier_keys_without_rewriting_originals() -> TestRe
         assert_eq!(
             db.query_row("SELECT revision FROM search_state", [], |r| r
                 .get::<_, i64>(0))?,
-            2
+            3
         );
     }
+    Ok(())
+}
+
+#[test]
+fn revision_two_rebuilds_combining_keys_without_changing_source() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut work = fixtures()?[0].bibliography();
+    work.title = "J\u{030c}ournal".into();
+    Library::new(SqliteStore::open(&path)?).register("J", &work)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch("UPDATE search_index SET title='j\u{030c}ournal'; DELETE FROM search_dirty; UPDATE search_state SET revision=2;")?;
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    assert_eq!(library.search(query("\u{01f0}ournal"))?.total, 1);
+    assert_eq!(library.list()?[0].bibliography, work);
     Ok(())
 }

@@ -25,7 +25,8 @@ impl ReferenceRegistration for Catalog {
 
 impl ReferenceEditor for Catalog {
     type Error = io::Error;
-    fn replace(&mut self, _: &Reference, _: &Bibliography, _: &str) -> io::Result<EditOutcome> {
+    fn replace(&mut self, _: &Reference, _: &Bibliography, label: &str) -> io::Result<EditOutcome> {
+        assert!(reference_domain::valid_citation_label(label));
         Ok(EditOutcome::Conflict)
     }
 }
@@ -57,6 +58,18 @@ fn non_desktop_client_observes_success_unavailable_and_stale_edits()
         revise(&mut library, &old, &work, "label"),
         Err(EditError::Conflict)
     ));
+    for invalid in ["a\nb", " ", &"z".repeat(513)] {
+        assert!(matches!(
+            revise(&mut library, &old, &work, invalid),
+            Err(EditError::InvalidCitationLabel)
+        ));
+    }
+    for valid in ["", &"z".repeat(512), "survey"] {
+        assert!(matches!(
+            revise(&mut library, &old, &work, valid),
+            Err(EditError::Conflict)
+        ));
+    }
     assert_eq!(
         register(
             &mut Library::new(Catalog(false)),

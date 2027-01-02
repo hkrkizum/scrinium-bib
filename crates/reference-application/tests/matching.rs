@@ -65,7 +65,12 @@ fn a_merge_redirect_needs_a_source_link_and_a_unique_identifier() -> Test<()> {
         origin: None,
     };
     let lookup = |db: &Fixture| candidate(db, &incoming.work);
-    assert_eq!(lookup(&db)?.status, Status::Trashed);
+    for _ in 0..2 {
+        let ambiguous = lookup(&db)?;
+        assert_eq!(ambiguous.status, Status::Ambiguous);
+        assert!(ambiguous.existing.is_none() && !ambiguous.verified);
+        db.rows.reverse();
+    }
     db.origin = Some(Source::Linked(ReferenceId(1), false));
     let merged = lookup(&db)?;
     assert_eq!(merged.status, Status::Merged);
