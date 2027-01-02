@@ -103,6 +103,7 @@ allow = [
   "scenarios",
   "workloads",
   "architecture",
+  "coverage",
   "product",
 ]
 dependency_mode = "opt-in"
@@ -120,6 +121,7 @@ allow = [
   "performance",
   "baseline",
   "architecture",
+  "coverage",
   "product",
 ]
 dependency_mode = "opt-in"
@@ -127,3 +129,11 @@ external_allow = ["scrinium_qa", "serde_json"]
 external_mode = "opt-in"
 name = "qa-tool"
 paths = ["src/bin/qa-tool.rs"]
+
+[[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["proc_macro2", "serde_json", "syn", "tempfile"]
+external_mode   = "opt-in"
+name            = "coverage"
+paths           = ["src/line_coverage.rs", "src/line_coverage/**"]

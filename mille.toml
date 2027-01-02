@@ -509,6 +509,8 @@ external_allow = [
   "nix",
   "serde_json",
   "tempfile",
+  "proc_macro2",
+  "syn",
   "scrinium_qa",
 ]
 external_mode = "opt-in"

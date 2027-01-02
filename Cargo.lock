@@ -7710,9 +7710,11 @@ version = "0.13.2"
 dependencies = [
  "image",
  "nix",
+ "proc-macro2",
  "regex",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
 ]
