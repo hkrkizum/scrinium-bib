@@ -277,7 +277,8 @@ mod tests {
     fn restore_needs_the_same_checked_trash_entries_without_pending_deletion() {
         let mut panel = Classification::default();
         let a = ReferenceId(5);
-        let entry = TrashEntry { id: 12, work_id: a };
+        let session = reference_domain::TrashSession::default();
+        let entry = session.issue(a, 12);
         panel.selection.refresh([a], vec![], vec![entry]);
         panel.selection.set(a, true);
         let restore = Action::Restore(vec![entry]);
@@ -288,7 +289,7 @@ mod tests {
         assert!(!restore.enabled(&panel, Scope::Trash, true));
         panel
             .selection
-            .refresh([a], vec![], vec![TrashEntry { id: 13, work_id: a }]);
+            .refresh([a], vec![], vec![session.issue(a, 13)]);
         panel.selection.set(a, true);
         assert!(!restore.enabled(&panel, Scope::Trash, true));
     }

@@ -293,10 +293,9 @@ fn v4_upgrade_preserves_details_authors_and_trash_and_keeps_a_recovery_copy() ->
     let copy = Connection::open(dir.path().join("details.sqlite.v4.sqlite3"))?;
     assert_eq!(version(&copy)?, 4);
     check_trash(&copy)?;
-    library.restore(&[reference_application::TrashEntry {
-        work_id: ReferenceId(17),
-        id: 42,
-    }])?;
+    let receipt = library.trash_entry(ReferenceId(17))?;
+    assert_eq!(receipt.id(), 42);
+    library.restore(&[receipt])?;
     let work = &library.list()?[0];
     assert_eq!(work.id, ReferenceId(17));
     assert_eq!(work.citation_key.as_str(), "guide");

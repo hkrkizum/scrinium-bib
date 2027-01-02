@@ -176,7 +176,7 @@ impl SqliteStore {
     /// Read the pending count without creating a database or retrying deletion.
     pub fn read_pending_attachment_cleanup(path: &Path) -> Result<usize> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        Self { db }.pending_attachment_cleanup()
+        Self::bind(db)?.pending_attachment_cleanup()
     }
 
     /// Read one work from a library already opened by the application.
@@ -186,7 +186,7 @@ impl SqliteStore {
         work: ReferenceId,
     ) -> Result<Vec<Attachment>> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        Self { db }.attachments(work)
+        Self::bind(db)?.attachments(work)
     }
 
     /// Check availability across the library in citation-key order. Include

@@ -1,6 +1,6 @@
 mod support;
 
-use reference_application::{Library, ReferenceStore, RegistrationError, TrashEntry};
+use reference_application::{Library, ReferenceStore, RegistrationError};
 use reference_domain::{Author, CitationKey};
 use reference_import::Format;
 use reference_storage::{
@@ -65,10 +65,7 @@ fn only_missing_keys_generate_and_active_trashed_and_retired_keys_stay_reserved(
     register(&mut library, "", &work, "{author}{year}")?;
     library.move_to_trash(&[first])?;
     register(&mut library, "", &work, "{author}{year}")?;
-    library.delete_permanently(&[TrashEntry {
-        work_id: first,
-        id: 1,
-    }])?;
+    library.delete_permanently(&[library.trash_entry(first)?])?;
     register(&mut library, "", &work, "{author}{year}")?;
     register(&mut library, "Original:2024/A", &work, "{title}")?;
     assert!(matches!(

@@ -32,6 +32,12 @@ pub trait TrashStore {
     /// Move active works into the trash without removing their data.
     fn move_to_trash(&mut self, ids: &[ReferenceId]) -> Result<(), TrashError<Self::Error>>;
 
+    /// Read a receipt for review in the current session before asking for consent.
+    fn trash_entry(&self, work: ReferenceId) -> Result<TrashEntry, Self::Error>;
+
+    /// Whether the entire selection belongs to this open catalog.
+    fn owns_trash(&self, entries: &[TrashEntry]) -> bool;
+
     /// Restore only the given trash receipts.
     fn restore(&mut self, entries: &[TrashEntry]) -> Result<(), TrashError<Self::Error>>;
 
@@ -46,6 +52,16 @@ impl<S: TrashStore> Library<S> {
     /// Hide active works while retaining identities, bibliographies and memberships.
     pub fn move_to_trash(&mut self, ids: &[ReferenceId]) -> Result<(), TrashError<S::Error>> {
         self.0.move_to_trash(ids)
+    }
+
+    /// Capture an individual receipt before displaying the confirmation.
+    pub fn trash_entry(&self, work: ReferenceId) -> Result<TrashEntry, S::Error> {
+        self.0.trash_entry(work)
+    }
+
+    /// Check the selection owner before starting a backup or other side effect.
+    pub fn owns_trash(&self, entries: &[TrashEntry]) -> bool {
+        self.0.owns_trash(entries)
     }
 
     /// Return the selected trash entries to the active library.

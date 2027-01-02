@@ -2,7 +2,6 @@
 mod identity;
 use reference_application::{
     ListChunk, ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter, SearchRequest,
-    TrashEntry,
 };
 use reference_domain::{LabelId, Reference, ReferenceId, ReferenceKind};
 use rusqlite::{Connection, OpenFlags, Transaction, params, params_from_iter};
@@ -103,7 +102,7 @@ impl SqliteStore {
     fn selection_reader(path: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.pragma_update(None, "trusted_schema", false)?;
-        Ok(Self { db })
+        Self::bind(db)
     }
 
     /// Read complete active references from one snapshot in selection order.
@@ -279,10 +278,9 @@ impl ListStore for SqliteStore {
                     doi: row.get(6)?,
                     pmid: row.get(7)?,
                     labels,
-                    trash: row.get::<_, Option<i64>>(8)?.map(|entry| TrashEntry {
-                        work_id: id,
-                        id: entry,
-                    }),
+                    trash: row
+                        .get::<_, Option<i64>>(8)?
+                        .map(|entry| self.trash.issue(id, entry)),
                     pdf: match row.get::<_, i32>(9)? {
                         4 => ListPdf::Main,
                         3 => ListPdf::Supplement,

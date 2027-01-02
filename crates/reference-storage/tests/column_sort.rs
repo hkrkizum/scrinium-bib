@@ -232,7 +232,7 @@ fn title_blanks_never_lead_and_edit_rebuild_and_restore_refresh_order() -> TestR
         .browse_trash(request(SearchSort::Registration))?
         .trash_entries
         .into_iter()
-        .filter(|e| e.work_id == a)
+        .filter(|e| e.work_id() == a)
         .collect::<Vec<_>>();
     library.restore(&entries)?;
     for column in [Title, Lead, Publication] {

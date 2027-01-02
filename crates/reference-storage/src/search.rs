@@ -274,6 +274,7 @@ impl ReferenceSearch for SqliteStore {
         scope: Scope,
         pdf: PdfFilter,
     ) -> Result<BrowsePage> {
+        let session = self.trash;
         self.with_page(request, scope, pdf, |tx, page| {
             if matches!(scope, Scope::Active(_)) {
                 return browse_page(tx, page, Vec::new());
@@ -281,10 +282,9 @@ impl ReferenceSearch for SqliteStore {
             let mut query = tx.prepare("SELECT id FROM trash WHERE work_id = ?1")?;
             let mut entries = Vec::with_capacity(page.records.len());
             for record in &page.records {
-                entries.push(TrashEntry {
-                    id: query.query_row([record.id.0], |row| row.get(0))?,
-                    work_id: record.id,
-                });
+                entries.push(
+                    session.issue(record.id, query.query_row([record.id.0], |row| row.get(0))?),
+                );
             }
             browse_page(tx, page, entries)
         })

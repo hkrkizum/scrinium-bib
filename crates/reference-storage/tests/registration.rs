@@ -1,6 +1,6 @@
 mod support;
 
-use reference_application::{Library, RegistrationError, TrashEntry};
+use reference_application::{Library, RegistrationError};
 use reference_domain::{Author, Bibliography, ReferenceKind};
 use reference_storage::SqliteStore;
 use rusqlite::Connection;
@@ -89,19 +89,11 @@ fn optional_details_preserve_spelling_and_line_breaks_until_purge() -> TestResul
     library.move_to_trash(&[work_id])?;
     drop(library);
     let db = Connection::open(&path)?;
-    let entry = || -> TestResult<TrashEntry> {
-        let id = db.query_row(
-            "SELECT id FROM trash WHERE work_id = ?1",
-            [work_id.0],
-            |row| row.get(0),
-        )?;
-        Ok(TrashEntry { work_id, id })
-    };
     let mut library = Library::new(SqliteStore::open(&path)?);
-    library.restore(&[entry()?])?;
+    library.restore(&[library.trash_entry(work_id)?])?;
     assert_eq!(library.list()?[0].bibliography, work);
     library.move_to_trash(&[work_id])?;
-    library.delete_permanently(&[entry()?])?;
+    library.delete_permanently(&[library.trash_entry(work_id)?])?;
     assert!(!db.prepare("SELECT 1 FROM work_details")?.exists([])?);
     let token = db.query_row(
         "SELECT token FROM citation_ids WHERE work_id=?1",

@@ -17,7 +17,7 @@ impl SqliteStore {
     ) -> WriteResult {
         let tx = crate::writers::foreground(&mut self.db).map_err(storage)?;
         check_schema(&tx, false).map_err(storage)?;
-        if !change(&tx).map_err(storage)? {
+        if !self.file.matches(&tx) || !change(&tx).map_err(storage)? || !self.file.matches(&tx) {
             tx.rollback().map_err(storage)?;
             return Err(TrashError::Conflict);
         }
@@ -29,7 +29,7 @@ impl SqliteStore {
 fn remove_receipts(tx: &Transaction<'_>, entries: &[TrashEntry]) -> rusqlite::Result<bool> {
     let mut delete = tx.prepare("DELETE FROM trash WHERE id = ?1 AND work_id = ?2")?;
     for entry in entries {
-        if delete.execute([entry.id, entry.work_id.0])? != 1 {
+        if delete.execute([entry.id(), entry.work_id().0])? != 1 {
             return Ok(false);
         }
     }
@@ -54,7 +54,25 @@ impl TrashStore for SqliteStore {
         })
     }
 
+    fn trash_entry(&self, work: ReferenceId) -> crate::Result<TrashEntry> {
+        let receipt =
+            self.db
+                .query_row("SELECT id FROM trash WHERE work_id=?1", [work.0], |row| {
+                    row.get(0)
+                })?;
+        Ok(self.trash.issue(work, receipt))
+    }
+
+    fn owns_trash(&self, entries: &[TrashEntry]) -> bool {
+        !entries.is_empty()
+            && entries.iter().all(|entry| self.trash.owns(*entry))
+            && self.file.matches(&self.db)
+    }
+
     fn restore(&mut self, entries: &[TrashEntry]) -> WriteResult {
+        if !self.owns_trash(entries) {
+            return Err(TrashError::Conflict);
+        }
         self.write_trash(|tx| Ok(remove_receipts(tx, entries)?))
     }
 
@@ -62,6 +80,9 @@ impl TrashStore for SqliteStore {
         &mut self,
         entries: &[TrashEntry],
     ) -> Result<Cleanup, TrashError<StorageError>> {
+        if !self.owns_trash(entries) {
+            return Err(TrashError::Conflict);
+        }
         self.write_trash(|tx| {
             if !remove_receipts(tx, entries)? {
                 return Ok(false);
@@ -74,8 +95,8 @@ impl TrashStore for SqliteStore {
             let mut authors = tx.prepare("DELETE FROM authors WHERE work_id = ?1")?;
             let mut works = tx.prepare("DELETE FROM works WHERE id = ?1")?;
             for entry in entries {
-                let id = [entry.work_id.0];
-                crate::attachments::queue_work(tx, entry.work_id.0)?;
+                let id = [entry.work_id().0];
+                crate::attachments::queue_work(tx, entry.work_id().0)?;
                 if retire.execute(id)? != 1 {
                     return Ok(false);
                 }
@@ -94,7 +115,7 @@ impl TrashStore for SqliteStore {
 
 #[cfg(test)]
 mod tests {
-    use reference_application::{IndexMaintenance, TrashEntry, TrashStore};
+    use reference_application::{IndexMaintenance, TrashStore};
     use reference_domain::ReferenceId;
 
     use crate::SqliteStore;
@@ -110,16 +131,10 @@ mod tests {
         )?;
         store.rebuild_search_index()?;
         store.move_to_trash(&[ReferenceId(1), ReferenceId(3)])?;
-        let entries = store
-            .db
-            .prepare("SELECT id, work_id FROM trash")?
-            .query_map([], |row| {
-                Ok(TrashEntry {
-                    id: row.get(0)?,
-                    work_id: ReferenceId(row.get(1)?),
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let entries = [
+            store.trash_entry(ReferenceId(1))?,
+            store.trash_entry(ReferenceId(3))?,
+        ];
         store.delete_permanently(&entries)?;
         let remaining = store
             .db

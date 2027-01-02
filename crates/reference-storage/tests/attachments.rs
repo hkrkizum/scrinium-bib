@@ -5,7 +5,7 @@ mod audit;
 
 use std::{fs, path::Path};
 
-use reference_application::{ReferenceStore, TrashEntry, TrashStore};
+use reference_application::{ReferenceStore, TrashStore};
 use reference_domain::{CitationKey, ReferenceId};
 use reference_storage::{AttachmentMode as Mode, AttachmentRole as Role, SqliteStore};
 use rusqlite::Connection;
@@ -165,22 +165,13 @@ fn same_names_distinct_copies_external_relink_and_purge() -> TestResult {
             .is_err()
     );
     assert!(store.relink_attachment(link.id, &source).is_err());
-    let db = Connection::open(path)?;
-    let receipt = || -> rusqlite::Result<TrashEntry> {
-        db.query_row("SELECT id FROM trash WHERE work_id=?1", [work.0], |row| {
-            Ok(TrashEntry {
-                work_id: work,
-                id: row.get(0)?,
-            })
-        })
-    };
-    store.restore(&[receipt()?])?;
+    store.restore(&[store.trash_entry(work)?])?;
     assert_eq!(
         store.attachments(work)?,
         [main.clone(), supplement.clone(), updated]
     );
     store.move_to_trash(&[work])?;
-    store.delete_permanently(&[receipt()?])?;
+    store.delete_permanently(&[store.trash_entry(work)?])?;
     assert!(store.attachments(work)?.is_empty());
     assert!(!main.path.exists() && !supplement.path.exists());
     assert!(source.is_file() && moved.is_file());
@@ -563,13 +554,7 @@ fn edited_copy_blocks_detach_and_permanent_deletion_even_if_length_matches() -> 
     fs::write(&copy.path, edited)?;
     assert!(store.remove_attachment(&copy).is_err());
     store.move_to_trash(&[work])?;
-    let db = Connection::open(&path)?;
-    let receipt = db.query_row("SELECT id FROM trash WHERE work_id=?1", [work.0], |r| {
-        Ok(TrashEntry {
-            work_id: work,
-            id: r.get(0)?,
-        })
-    })?;
+    let receipt = store.trash_entry(work)?;
     assert!(store.delete_permanently(&[receipt]).is_err());
     store.restore(&[receipt])?;
     assert_eq!(store.pending_attachment_cleanup()?, 0);
@@ -694,11 +679,8 @@ fn cleanup_after_commit_keeps_failed_jobs_and_retries() -> TestResult {
     assert_eq!(store.remove_attachment(&link)?, Cleanup::Pending);
     assert!(store.attachments(work)?.is_empty());
     store.move_to_trash(&[work])?;
-    let id = con.query_row("SELECT id FROM trash WHERE work_id=?1", [work.0], |r| {
-        r.get(0)
-    })?;
     assert_eq!(
-        store.delete_permanently(&[TrashEntry { id, work_id: work }])?,
+        store.delete_permanently(&[store.trash_entry(work)?])?,
         Cleanup::Pending
     );
     assert!(!con.prepare("SELECT 1 FROM works")?.exists([])?);

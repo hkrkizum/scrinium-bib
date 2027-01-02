@@ -94,7 +94,7 @@ pub(crate) fn jump_target(paged: bool, text: &str, total: u64) -> Option<u32> {
 mod tests {
     use super::*;
     use crate::ui::table::Table;
-    use reference_application::{ListPdf, ListRow, TrashEntry};
+    use reference_application::{ListPdf, ListRow};
     use reference_domain::ReferenceKind;
 
     fn trash_table() -> (Table, Selection) {
@@ -110,10 +110,7 @@ mod tests {
         checks.refresh(
             [first],
             vec![],
-            vec![TrashEntry {
-                work_id: first,
-                id: 12,
-            }],
+            vec![reference_domain::TrashSession::default().issue(first, 12)],
         );
         checks.set(first, true);
         checks.request_delete();

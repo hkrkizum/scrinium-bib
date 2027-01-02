@@ -80,6 +80,19 @@ pub(super) type Result<T> = std::result::Result<T, StorageError>;
 /// SQLite connection for a single library file.
 pub struct SqliteStore {
     pub(super) db: Connection,
+    pub(super) file: LibraryFile,
+    pub(super) trash: reference_domain::TrashSession,
+}
+
+impl SqliteStore {
+    pub(super) fn bind(db: Connection) -> Result<Self> {
+        let file = LibraryFile::of(&db)?;
+        Ok(Self {
+            db,
+            file,
+            trash: Default::default(),
+        })
+    }
 }
 
 /// Physical identity of a SQLite file. A copied backup can have the same
@@ -88,6 +101,18 @@ pub struct SqliteStore {
 pub struct LibraryFile(FileId);
 
 impl LibraryFile {
+    pub(super) fn of(db: &Connection) -> Result<Self> {
+        let path = db
+            .path()
+            .filter(|path| !path.is_empty())
+            .ok_or(StorageError::TemporaryDatabase)?;
+        Ok(Self::capture(Path::new(path))?)
+    }
+
+    pub(super) fn matches(&self, db: &Connection) -> bool {
+        Self::of(db).as_ref().ok() == Some(self)
+    }
+
     /// Capture without interfering with SQLite's process-wide locks.
     pub fn capture(path: &Path) -> std::io::Result<Self> {
         file_id(path).map(Self)

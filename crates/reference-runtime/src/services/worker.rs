@@ -11,7 +11,7 @@ use crate::contracts::{PublicationSession, PublishRequest};
 pub use crate::contracts::{Query, Scope, SearchField};
 use reference_application::Library;
 #[cfg(test)]
-use reference_application::{BrowsePage, PdfFilter, SearchFilter, SearchSort, TrashEntry};
+use reference_application::{BrowsePage, PdfFilter, SearchFilter, SearchSort};
 #[cfg(test)]
 use reference_domain::{Bibliography, LabelKind, ReferenceId};
 pub use reference_services::catalog::{Command, Event, Failure};
@@ -526,7 +526,8 @@ mod tests {
             ),
             Event::TrashChanged(Ok(()))
         ));
-        let purge = || Command::DeletePermanently(vec![TrashEntry { work_id: a, id: 1 }]);
+        let receipt = library.trash_entry(a)?;
+        let purge = || Command::DeletePermanently(vec![receipt]);
         assert!(matches!(
             execute(&mut library, purge(), no_publish, blocked),
             Event::TrashChanged(Err(Failure::Backup))
@@ -1076,6 +1077,38 @@ mod tests {
     }
 
     #[test]
+    fn copied_library_never_runs_the_backup_hook_for_a_foreign_purge() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("original.sqlite");
+        let copy = dir.path().join("copy.sqlite");
+        let (worker, events) = start_new(path.clone())?;
+        let submit = submitter(&worker, &events);
+        let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
+            return Err("registration failed".into());
+        };
+        assert!(matches!(
+            submit(Command::MoveToTrash(vec![id]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        let receipts = browse(submit, Scope::Trash)?.trash_entries;
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        std::fs::copy(&path, &copy)?;
+        let (worker, events) = Worker::start(copy, no_publish, |_| Err(Failure::Backup))?;
+        let submit = submitter(&worker, &events);
+        assert!(matches!(
+            submit(Command::DeletePermanently(receipts))?,
+            Event::TrashChanged(Err(Failure::Conflict))
+        ));
+        let current = browse(submit, Scope::Trash)?;
+        assert_eq!(current.page.total, 1);
+        assert!(matches!(
+            submit(Command::DeletePermanently(current.trash_entries))?,
+            Event::TrashChanged(Err(Failure::Backup))
+        ));
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+    #[test]
     fn trash_survives_restart_and_stale_entries_cannot_delete_restored_works() -> TestResult {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
@@ -1096,12 +1129,27 @@ mod tests {
         let [entry] = trashed.trash_entries.as_slice() else {
             return Err("expected one trash entry".into());
         };
-        assert_eq!(entry.work_id, id);
+        assert_eq!(entry.work_id(), id);
         worker.shutdown().map_err(|_| "shutdown failed")?;
 
         let (worker, events) = start_test(path)?;
         let submit = submitter(&worker, &events);
-        assert_eq!(browse(submit, Scope::Trash)?, trashed);
+        let reopened = browse(submit, Scope::Trash)?;
+        assert_eq!(reopened.page, trashed.page);
+        assert_ne!(reopened.trash_entries, trashed.trash_entries);
+        for invalid in [
+            Command::Restore(vec![*entry]),
+            Command::DeletePermanently(vec![*entry]),
+        ] {
+            assert!(matches!(
+                submit(invalid)?,
+                Event::TrashChanged(Err(Failure::Conflict))
+            ));
+        }
+        let entry = reopened
+            .trash_entries
+            .first()
+            .ok_or("missing fresh receipt")?;
         assert!(matches!(
             submit(Command::Restore(vec![*entry]))?,
             Event::TrashChanged(Ok(()))
