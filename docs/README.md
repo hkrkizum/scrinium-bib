@@ -1,6 +1,6 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.13.2（Alpha）向けです。[インストール](installation-ja.md) · [学習済みモデルのダウンロードと配置](installation-ja.md#学習済みモデルのダウンロード) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [開発環境](development-ja.md)
+このマニュアルは v0.13.3（Alpha）向けです。[インストール](installation-ja.md) · [学習済みモデルのダウンロードと配置](installation-ja.md#学習済みモデルのダウンロード) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [開発環境](development-ja.md)
 
 | 目的 | 使う場所 | 保存されるもの |
 | --- | --- | --- |
@@ -79,6 +79,6 @@ Word・Writer の標準は `[[cite:ID--青木2024]]`，Quarto の初期設定は
 
 ## 以前の版
 
-[v0.13.1 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.13.1/docs) · [v0.13.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.13.0/docs) · [v0.12.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.12.0/docs) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
+[v0.13.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.13.2/docs) · [v0.13.1 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.13.1/docs) · [v0.13.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.13.0/docs) · [v0.12.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.12.0/docs) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
