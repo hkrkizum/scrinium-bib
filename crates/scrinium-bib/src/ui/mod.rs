@@ -34,7 +34,6 @@ mod metadata_editor;
 mod naming;
 use crate::services::papers;
 mod preferences;
-#[path = "imports/presets.rs"]
 mod presets;
 mod projects;
 mod research;
