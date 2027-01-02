@@ -4,6 +4,27 @@
 
 **次の修正で優先するのは，承認した対象と変更する対象を一致させること**。文献の完全削除，PDF の再リンク，書誌の更新で，別の対象への変更が成立した。次に，利用者に見える取込の判定差と未登録の引用キーを直す。Cargo のワークスペース構成とドメインへの依存方向は維持できる。
 
+## 修正後の確認
+
+以下の再現手順はレビュー時の記録。現行の契約を確認する際は次の回帰試験と[ドメイン規則ごとの試験設計](../research/domain-properties-83-ja.md)を使う。
+
+| 対象 | 変更後の契約と検査箇所 |
+|---|---|
+| P1 ごみ箱 | 開いたセッションが発行した確認情報と現在のファイルを照合し，重複・旧版・別ライブラリの確認が混じる操作はバックアップ開始前に退け，書込み時にも照合する。[実 DB の削除・復元](../../../crates/reference-storage/tests/trash.rs)，[ワーカー](../../../crates/reference-runtime/src/services/worker/tests.rs) |
+| P1 PDF | 選択した文献・添付行・ファイル・画面の確認を結び付ける。後から選び直した場合は直前の承認を無効にする。[選択から適用まで](../../../crates/reference-runtime/src/services/operations/files/tests.rs)，[移動後の再選択](../../../crates/reference-storage/tests/backup_v2.rs) |
+| P1 書誌の出力先 | 承認の内部状態を非公開にし，所有元・版・出力内容を確認する。[別プロジェクトへの転用](../../../crates/reference-runtime/src/services/publishing/projects/tests.rs) |
+| P2 RIS | 履歴のない複数候補は登録順にかかわらず曖昧とする。[順列](../../../crates/reference-application/tests/matching.rs)，[実際の取込](../../../crates/reference-storage/tests/transfer_recheck.rs) |
+| P2 Quarto | コピーできるキーをプロジェクト内の有効なキーと承認済みの既存書誌のキーに制限する。[既存書誌](../../../crates/reference-runtime/src/services/publishing/projects/tests/seed.rs) |
+| P2 編集 | 不正なラベル変更は保存前に拒否し，ラベルを変えない編集は維持する。[公開 API](../../../crates/reference-services/tests/public.rs) |
+| P2 検索 | 小文字化後の正規化を安定させ，旧版の派生索引を再構築する。[索引の移行](../../../crates/reference-storage/tests/persistent_index.rs) |
+| P2 表示設定 | 表示の変更では全出力を再検査しない。連続した幅変更は保留中の最新値を残し，保存ビューの適用，移動，切替前に書込みを待つ。[通知と保存順](../../../crates/reference-runtime/src/config/tests.rs) |
+
+### 画面と実行環境
+
+- 画面が担うのは表示，入力，ファイル選択，ウィンドウの状態。取込の照合・承認と通知判定は [Runtime の取込レビュー](../../../crates/reference-runtime/src/services/imports/review.rs) を単体で呼び出せる。
+- [原稿の表示位置](../../../crates/reference-runtime/src/services/operations/documents/history.rs)と[PDF の要求処理](../../../crates/reference-runtime/src/services/renderer/reader.rs)を Runtime に移した。原稿出力を承認した後に表示元がなくなる場合，アプリケーションが完了と警告を受け取る。確認前にウィンドウを閉じた場合は書き込まない。警告とエラーは自動読込で消えないようにメイン画面にも通知する。
+- [確定後の通知](../../../crates/reference-runtime/src/services/worker/delivery.rs)は受付キューから分離した。受信側を閉じても書込みを完了し，不要な検索は中止する。添付の読戻しはコミット前に行い，確定後の読込失敗で索引通知を失わないようにした。
+
 ## 根拠と限界
 
 対象時点の追跡ファイルは 1,407 件，Rust は 764 ファイル。3つの独立したサブエージェントが，画面・サービス・依存性，保存・取込・復旧，QA・配布を別々に点検した。指摘を集約し，対象版の Rust コードに対して隔離した検証を実施した。前回の [R01〜R14](../plans/merge-fixes-80-ja.md) は修正済みの経路と隣接する経路を区別した。

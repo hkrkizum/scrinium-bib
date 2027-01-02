@@ -73,7 +73,8 @@ def check-lines []: nothing -> nothing {
         assert ('30.0%' in $svg and '2026-07-01' in $svg)
         assert ('30.0%' in $result and '3 / 10' in $result)
         let page = open --raw ($tmp | path join summary.md)
-        assert ('30.0%' in $page and 'report.json' in $page)
+        assert ('30.0%' in $page and '](report.json)' in $page)
+        assert ('artifacts' in $result and '/blob/coverage/' not-in $result)
         assert equal (open ($tmp | path join report.json) | get totals.count) 10
     } finally { rm --recursive $tmp }
 }
@@ -122,10 +123,7 @@ def check-workflow []: nothing -> nothing {
     assert equal $deploy.needs measure
     assert equal $deploy.permissions {contents: write}
     assert ('success()' in $deploy.if)
-    assert equal $policy.on.push.branches [review/82-architecture-qa]
-    assert ('.github/workflows/coverage.yml' in $policy.on.push.paths)
-    assert ('scripts/qa/coverage*.nu' in $policy.on.push.paths)
-    assert ('main' not-in $policy.on.push.branches)
+    assert ('push' not-in $policy.on)
     assert ("github.ref == 'refs/heads/main'" in $deploy.if)
     assert ("github.repository == 'hkrkizum/scrinium-bib'" in $deploy.if)
     let calls = $measure.steps | where uses? == ./.github/actions/setup

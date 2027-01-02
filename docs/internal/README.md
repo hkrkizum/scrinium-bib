@@ -6,7 +6,7 @@
 
 ## v0.13.2 公開後の独立レビュー
 
-[設計・データ保全・QA の再レビュー](reviews/architecture-qa-82-ja.md) · [行カバレッジとプロパティベーステストの試行](research/coverage-properties-82-ja.md)
+[設計・データ保全・QA の再レビュー](reviews/architecture-qa-82-ja.md) · [行カバレッジとプロパティベーステストの試行](research/coverage-properties-82-ja.md) · [ドメイン規則の試験設計と対象範囲](research/domain-properties-83-ja.md)
 
 ## マージ前の独立レビュー
 

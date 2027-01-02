@@ -22,6 +22,8 @@ v0.13.2 の Linux x86_64，Rust 1.100.1，LLVM 23.1.5 で `reference-domain` の
 
 ## GitHub Actions と README の導入案
 
+以下は試行時の提案。実装した [QA 手順](../../qa-ja.md) では固定した Rust 公式 LLVM ツールで集計し，専用の coverage ブランチに公開する。Pages の有効化権限は不要。生成試験は [ドメイン規則の試験設計](domain-properties-83-ja.md) を参照。
+
 1. **独立した定期ジョブ**　Ubuntu 24.04，週1回と手動実行。例として水曜 18:47 UTC（木曜 03:47 JST）なら現行 Performance の月・木・土曜 18:17 UTC と同じ日を避けられる。通常の PR，リリース，性能測定には追加しない。手動の開発ブランチは確認専用にする。
 2. **ツール**　専用の Nix シェルで rust-toolchain.toml と整合する llvm-tools-preview と [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) を固定する。既存の `lint:coverage` と区別し，入口を `mise run coverage:rust` とする。デスクトップ依存の準備を先に行い，計測対象の Cargo 出力，生プロファイル，集計先は実行ごとに分ける。共有の Nix・取得済み依存を使い，通常ビルドのキャッシュへ計測版を書き戻さない。
 3. **測定範囲**　ルートの 15 件から scrinium-qa と scrinium-e2e を除く製品・CLI の 13 件を対象とする。比較用3件は元から別管理。コアと製品で nextest の対象を明示し，両方の計測結果をまとめて1回集計する。標準の除外条件と実行したテスト一覧を残す。外部資料が必要な手動試験や長時間計測を一律で有効にしない。GUI 操作 E2E の子プロセスは環境変数を制限しており，通常は計測情報を引き継がない。Windows・実モデル・GUI 操作の網羅率は別指標にする。

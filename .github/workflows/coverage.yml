@@ -4,13 +4,6 @@ name: Rust coverage
   schedule:
     - cron: "47 18 * * 3"
   workflow_dispatch:
-  # Exercise the workflow before its first merge. This ref cannot publish.
-  push:
-    branches: [review/82-architecture-qa]
-    paths:
-      - .github/workflows/coverage.yml
-      - scripts/qa/coverage*.nu
-      - scripts/ci/publish-coverage.nu
 permissions:
   contents: read
 concurrency:

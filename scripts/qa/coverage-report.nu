@@ -71,7 +71,6 @@ export def write-report [site: path, report: record]: record -> string {
         '| --- | ---: | ---: |'
         ...$overview
         ''
-        '[File counts, tests and toolchain (JSON)](https://github.com/hkrkizum/scrinium-bib/blob/coverage/report.json)'
     ] | str join (char nl)
     let svg = '<svg xmlns="http://www.w3.org/2000/svg" width="257" height="20" role="img" aria-label="Linux Rust lines: ' + $percent + ' on ' + $day + '">
 <title>Linux Rust lines: ' + $percent + ' on ' + $day + '</title>
@@ -89,7 +88,7 @@ export def write-report [site: path, report: record]: record -> string {
             | insert schema 1
         ) | to json | save --raw ($site | path join report.json)
         $svg | save --raw ($site | path join coverage.svg)
-        $summary | save --raw ($site | path join summary.md)
+        ($summary + '[Files, tests and toolchain (JSON)](report.json)') | save --raw ($site | path join summary.md)
     } catch {|err| error make $err.raw }
-    $summary
+    $summary + 'See report.json in the artifacts of this run.'
 }
