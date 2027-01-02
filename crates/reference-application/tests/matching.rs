@@ -100,3 +100,40 @@ fn reserve_later_requested_keys_and_flag_the_first_row_of_a_conflict() -> Test<(
     assert_eq!(second.key, "ref123456789012");
     Ok(())
 }
+
+#[test]
+fn history_free_catalog_is_independent_of_all_orders_through_three_hits() -> Test<()> {
+    let incoming = row("Article", "10.1234/abc");
+    for order in [
+        [1, 2, 3],
+        [1, 3, 2],
+        [2, 1, 3],
+        [2, 3, 1],
+        [3, 1, 2],
+        [3, 2, 1],
+    ] {
+        let mut db = Fixture::default();
+        for id in order {
+            db.rows.push(Reference {
+                id: ReferenceId(id),
+                citation_key: CitationKey::new(format!("Key{id}")).ok_or("invalid key")?,
+                bibliography: incoming.work.clone(),
+            });
+            let result = candidate(&db, &incoming.work)?;
+            let (expected, verified) = match (db.rows.len(), id) {
+                (1, 1) => (Status::Trashed, false),
+                (1, _) => (Status::Existing, true),
+                _ => (Status::Ambiguous, false),
+            };
+            assert_eq!(result.status, expected);
+            assert_eq!(result.status.choices(), expected.choices());
+            assert_eq!(result.verified, verified);
+            assert_eq!(
+                result.existing.map(|r| r.id),
+                (db.rows.len() == 1).then_some(ReferenceId(id))
+            );
+            assert!(result.merged.is_none());
+        }
+    }
+    Ok(())
+}
