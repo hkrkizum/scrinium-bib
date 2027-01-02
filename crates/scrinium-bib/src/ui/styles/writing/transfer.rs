@@ -233,10 +233,11 @@ impl Render for Transfer {
                 if !review.changed() {
                     return panel.child(label("sync-same"));
                 }
+                let (old_text, new_text) = review.excerpts();
                 let added = review
-                    .keys
+                    .keys()
                     .iter()
-                    .skip(review.before.count())
+                    .skip(review.before().count())
                     .map(|key| format!("@{key}"))
                     .collect::<Vec<_>>();
                 panel.child(
@@ -250,9 +251,9 @@ impl Render for Transfer {
                             added.len(),
                             added.join(", "),
                             label("paper-before"),
-                            review.old_text,
+                            old_text,
                             label("paper-after"),
-                            review.new_text
+                            new_text
                         )),
                 )
             })

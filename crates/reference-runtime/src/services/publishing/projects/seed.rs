@@ -134,12 +134,11 @@ impl Project {
 
     /// Quarto identifiers in file order, including adopted entries.
     pub fn all_keys(&self) -> Vec<String> {
-        self.seed
-            .iter()
-            .flat_map(|s| &s.keys)
-            .chain(&self.keys)
-            .cloned()
-            .collect()
+        self.published_keys().cloned().collect()
+    }
+
+    pub(super) fn published_keys(&self) -> impl Iterator<Item = &String> {
+        self.seed.iter().flat_map(|s| &s.keys).chain(&self.keys)
     }
 
     /// Confirm a read-only report still refers to the last published bytes.

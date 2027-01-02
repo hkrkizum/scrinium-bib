@@ -260,7 +260,9 @@ impl Project {
         self.verify_output()?;
         if self.is_manuscript() {
             let index = self.keys.iter().position(|item| item == key).ok_or(KEY)?;
-            self.word_keys(db, &[self.ids[index]])?;
+            self.word_keys(db, &[*self.ids.get(index).ok_or(KEY)?])?;
+        } else if !self.published_keys().any(|item| item == key) {
+            return Err(KEY);
         }
         Ok(())
     }

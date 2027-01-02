@@ -5,6 +5,7 @@ use crate::{
     config::changes::Batch,
     contracts::{PublicationChange, Update},
 };
+use reference_storage::LibraryFile;
 
 /// Requested membership change in the displayed project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,23 +37,72 @@ pub enum Setting {
     Relocate(PathBuf),
 }
 
-/// Immutable preview with bounded changed-line excerpts.
+/// The catalog path includes both the canonical library path and the local
+/// export identity. Also check the physical file, even after a byte-for-byte
+/// replacement at the same path.
+#[derive(Debug, Clone, Eq, PartialEq)]
+struct Owner {
+    catalog: PathBuf,
+    library: LibraryFile,
+}
+
+/// Immutable preview with bounded changed-line excerpts. The caller cannot
+/// transplant the approval to another project with identical output.
+///
+/// ```compile_fail,E0616
+/// use reference_runtime::services::publishing::projects::{Project, Review};
+/// fn retarget(review: &mut Review, other: Project) {
+///     review.before = other;
+/// }
+/// ```
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct Review {
-    /// Exact original catalog entry.
-    pub before: Project,
-    /// Published keys in the proposed order.
-    pub keys: Vec<String>,
-    /// Previous text excerpt.
-    pub old_text: String,
-    /// Proposed text excerpt.
-    pub new_text: String,
+    owner: Owner,
+    before: Project,
+    keys: Vec<String>,
+    old_text: String,
+    new_text: String,
     pub(super) change: Change,
     pub(super) proof: Option<repair::Proof>,
+    revision: Option<[u8; 32]>,
     digest: String,
 }
 
 impl Review {
+    /// Exact original catalog entry.
+    pub fn before(&self) -> &Project {
+        &self.before
+    }
+
+    /// Published keys in the proposed order.
+    pub fn keys(&self) -> &[String] {
+        &self.keys
+    }
+
+    /// Previous and proposed text excerpts.
+    pub fn excerpts(&self) -> (&str, &str) {
+        (&self.old_text, &self.new_text)
+    }
+
+    /// Added keys in publication order and removed keys in original order.
+    pub fn key_changes(&self) -> (Vec<&str>, Vec<&str>) {
+        let original = self.before.published_keys().collect::<HashSet<_>>();
+        let proposed = self.keys.iter().collect::<HashSet<_>>();
+        let added = self
+            .keys
+            .iter()
+            .filter(|key| !original.contains(*key))
+            .map(String::as_str)
+            .collect();
+        let removed = self
+            .before
+            .published_keys()
+            .filter(|key| !proposed.contains(*key))
+            .map(String::as_str)
+            .collect();
+        (added, removed)
+    }
+
     /// Whether applying this preview would replace the file.
     pub fn changed(&self) -> bool {
         self.before.digest != self.digest || self.proof.is_some()
@@ -133,6 +183,13 @@ impl Registry {
 }
 
 impl Store {
+    fn owner(&self) -> Outcome<Owner> {
+        Ok(Owner {
+            library: LibraryFile::capture(&self.registry.db).map_err(|_| LIBRARY)?,
+            catalog: self.catalog_path()?,
+        })
+    }
+
     fn refresh(&self, project: &Project) -> Outcome<PublicationChange> {
         let review = self.preview(project, Change::Refresh)?;
         if !review.changed() {
@@ -163,10 +220,11 @@ impl Store {
 
     pub(super) fn preview(&self, before: &Project, change: Change) -> Outcome<Review> {
         let _lock = self.lock()?;
-        if !self.read(&self.catalog_path()?)?.projects.contains(before) {
+        let owner = self.owner()?;
+        if !self.read(&owner.catalog)?.projects.contains(before) {
             return Err(CHANGED);
         }
-        let (next, data, _) = self.prepare(before, &change)?;
+        let (next, data, revision) = self.prepare(before, &change)?;
         let old = if before.is_manuscript() {
             before.word_entries()?
         } else {
@@ -177,6 +235,8 @@ impl Store {
         }
         let (old_text, new_text) = excerpts(&old, &data);
         Ok(Review {
+            owner,
+            revision,
             before: before.clone(),
             keys: next.all_keys(),
             proof: next.proof(&self.registry.db, &change)?,
@@ -189,16 +249,21 @@ impl Store {
 
     pub(super) fn apply(&self, review: &Review) -> Outcome<Catalog> {
         let _lock = self.lock()?;
-        let file = self.catalog_path()?;
-        let mut catalog = self.read(&file)?;
+        if self.owner()? != review.owner {
+            return Err(CHANGED);
+        }
+        let file = &review.owner.catalog;
+        let mut catalog = self.read(file)?;
         if !catalog.projects.contains(&review.before) {
             return Err(CHANGED);
         }
-        let (next, data, _) = self.prepare(&review.before, &review.change)?;
-        if next.proof(&self.registry.db, &review.change)? != review.proof {
+        let (next, data, revision) = self.prepare(&review.before, &review.change)?;
+        if revision != review.revision
+            || next.proof(&self.registry.db, &review.change)? != review.proof
+        {
             return Err(CHANGED);
         }
-        self.write_output(&file, &mut catalog, next, &data, Some(review))?;
+        self.write_output(file, &mut catalog, next, &data, Some(review))?;
         Ok(catalog)
     }
 
@@ -308,9 +373,6 @@ impl Store {
         data: &str,
         approval: Option<&Review>,
     ) -> Outcome<()> {
-        if approval.is_some_and(|r| next.digest != r.digest || next.all_keys() != r.keys) {
-            return Err(CHANGED);
-        }
         if self.catalog_path()? != file {
             return Err(LIBRARY);
         }
@@ -320,6 +382,15 @@ impl Store {
             .find(|p| p.name == next.name)
             .ok_or(CHANGED)?;
         if p.format != next.format || p.path != next.path {
+            return Err(CHANGED);
+        }
+        if let Some(review) = approval
+            && (*p != review.before
+                || next.digest != review.digest
+                || !next.published_keys().eq(&review.keys)
+                || LibraryFile::capture(&self.registry.db).map_err(|_| LIBRARY)?
+                    != review.owner.library)
+        {
             return Err(CHANGED);
         }
         if next.is_manuscript() {

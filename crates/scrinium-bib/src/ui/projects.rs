@@ -92,7 +92,7 @@ impl Writing {
         let review = self
             .review
             .take()
-            .filter(|(review, _)| catalog.projects.contains(&review.before));
+            .filter(|(review, _)| catalog.projects.contains(review.before()));
         if self
             .displayed()
             .is_some_and(|old| catalog.projects.contains(old))

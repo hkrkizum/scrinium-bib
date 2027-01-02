@@ -49,7 +49,8 @@ fn an_adopted_bibliography_returns_to_its_exact_original_after_removal() -> Test
         assert_eq!(reopened.publish("Review", &[a])?.added, 0);
         assert_eq!(fs::read_to_string(&path)?, current);
         let reviewed = reopened.preview(project, Change::Remove(a))?;
-        assert_eq!(reviewed.keys, ["42"]);
+        assert_eq!(reviewed.keys(), ["42"]);
+        assert_eq!(reviewed.key_changes(), (vec![], vec![key.as_str()]));
         assert_eq!(reopened.apply(&reviewed)?, first);
         assert_eq!(fs::read_to_string(&path)?, original);
     }

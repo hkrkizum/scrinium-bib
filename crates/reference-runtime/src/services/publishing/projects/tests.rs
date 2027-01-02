@@ -291,6 +291,99 @@ fn a_replaced_database_cannot_publish_using_previous_local_authority() -> Test {
 }
 
 #[test]
+fn preview_must_not_follow_a_copy_of_the_library_and_catalog() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let file = dir.path().join("proof.json");
+    let created = store.create("Paper", &file, Format::CslJson)?;
+    let proof = store.configure(created.active().ok_or(LOCAL)?, Setting::Stage(Stage::Proof))?;
+    let review = store.preview(proof.active().ok_or(LOCAL)?, Change::Add(vec![a]))?;
+    let key = public_id(&store, a)?;
+    assert_eq!(review.key_changes(), (vec![key.as_str()], vec![]));
+
+    let copy = dir.path().join("copy.sqlite3");
+    fs::copy(&store.registry.db, &copy)?;
+    let other = Store::at(dir.path(), &copy)?;
+    fs::create_dir_all(&other.registry.projects)?;
+    fs::copy(store.catalog_path()?, other.catalog_path()?)?;
+    assert_eq!(other.load()?, proof);
+    assert_eq!(other.apply(&review), Err(CHANGED));
+    assert_eq!(other.load()?, proof);
+    assert_eq!(fs::read_to_string(&file)?, "[]\n");
+    assert_eq!(store.apply(&review)?.projects[0].ids, [a]);
+    Ok(())
+}
+
+#[test]
+fn identical_file_replacement_does_not_inherit_a_preview() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let file = dir.path().join("proof.json");
+    let created = store.create("Paper", &file, Format::CslJson)?;
+    let before = created.active().ok_or(LOCAL)?;
+    let review = store.preview(before, Change::Add(vec![a]))?;
+    let db = &store.registry.db;
+    let old = dir.path().join("moved.sqlite3");
+    fs::rename(db, &old)?;
+    fs::copy(&old, db)?;
+    assert_eq!(store.load()?, created);
+    assert_eq!(store.apply(&review), Err(CHANGED));
+    assert_eq!(store.load()?, created);
+    assert_eq!(fs::read_to_string(&file)?, "[]\n");
+    Ok(())
+}
+
+#[test]
+fn preview_checks_the_source_revision_when_public_bytes_are_unchanged() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let file = dir.path().join("proof.json");
+    let created = store.create("Paper", &file, Format::CslJson)?;
+    let before = created.active().ok_or(LOCAL)?;
+    let review = store.preview(before, Change::Add(vec![a]))?;
+    let db = &store.registry.db;
+    let original = SqliteStore::read_selection(db, &[a])?.remove(0);
+    let mut library = Library::new(SqliteStore::open_existing(db)?);
+    library.edit_labeled(&original, &original.bibliography, "a different hint")?;
+    assert_eq!(store.apply(&review), Err(CHANGED));
+    assert_eq!(fs::read_to_string(&file)?, "[]\n");
+    Ok(())
+}
+
+#[test]
+fn registered_quarto_keys_exclude_unknown_removed_and_other_project_keys() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let db = &store.registry.db;
+    let path = dir.path().join("first.json");
+    fs::write(&path, r#"[{"type":"book","id":"Existing"}]"#)?;
+    let format = Format::CslJson;
+    let first = store.adopt("First", &path, format, &inspect(&path, format)?)?;
+    let before = first.active().ok_or(LOCAL)?;
+    before.verify_registered(db, "Existing")?;
+    assert_eq!(before.verify_registered(db, "Ghost"), Err(KEY));
+    store.configure(before, Setting::Labeled(true))?;
+    let published = store.publish("First", &[a])?;
+    let project = published.catalog.active().ok_or(LOCAL)?;
+    let key = public_id(&store, a)?;
+    project.verify_registered(db, &key)?;
+    assert_eq!(
+        project.citation_for(db, std::slice::from_ref(&key), None)?,
+        format!("[@{{{key}--alpha}}]")
+    );
+    store.create("Second", &dir.path().join("second.json"), format)?;
+    store.publish("Second", &[b])?;
+    assert_eq!(
+        project.verify_registered(db, &public_id(&store, b)?),
+        Err(KEY)
+    );
+    let after = store.apply(&store.preview(project, Change::Remove(a))?)?;
+    after.projects[0].verify_registered(db, "Existing")?;
+    assert_eq!(after.projects[0].verify_registered(db, &key), Err(KEY));
+    Ok(())
+}
+
+#[test]
 fn reviewed_removal_is_scoped_and_revalidates_the_exact_output() -> Test {
     use super::manage::Change;
     let dir = tempfile::tempdir()?;
@@ -300,7 +393,11 @@ fn reviewed_removal_is_scoped_and_revalidates_the_exact_output() -> Test {
     let before = store.publish("One", &[a, b])?.catalog.projects.remove(0);
     store.create("Two", &dir.path().join("two.json"), Format::CslJson)?;
     let review = store.preview(&before, Change::Remove(b))?;
-    assert_eq!(review.keys, [public_id(&store, a)?]);
+    assert_eq!(review.keys(), [public_id(&store, a)?]);
+    assert_eq!(
+        review.key_changes(),
+        (vec![], vec![before.keys[1].as_str()])
+    );
     assert!(fs::read_to_string(&path)?.contains(&public_id(&store, b)?));
     let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
     let old = SqliteStore::read_selection(&store.registry.db, &[a])?.remove(0);

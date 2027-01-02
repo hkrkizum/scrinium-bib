@@ -113,7 +113,7 @@ impl Action {
                 .map(Box::new)
                 .map(Update::Review),
             Self::Write(review) => {
-                if review.before != *p {
+                if review.before() != p {
                     return Err(repair::CHANGED);
                 }
                 let catalog = store::apply(db, &review)?;
