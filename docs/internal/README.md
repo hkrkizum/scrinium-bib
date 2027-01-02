@@ -4,6 +4,10 @@
 
 [見本・実験・文書の移行記録](reviews/documentation-77-ja.md) · [比較実験の再現手順](../../experiments/README.md)
 
+## v0.13.2 公開後の独立レビュー
+
+[設計・データ保全・QA の再レビュー](reviews/architecture-qa-82-ja.md) · [行カバレッジとプロパティベーステストの試行](research/coverage-properties-82-ja.md)
+
 ## マージ前の独立レビュー
 
 [発見した問題と再現結果](reviews/merge-review-79-ja.md) · [R01〜R14 の修正計画](plans/merge-fixes-80-ja.md)
